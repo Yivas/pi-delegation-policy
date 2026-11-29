@@ -11,6 +11,13 @@
  * check, and nothing in this module may claim one.
  */
 export const PROVIDER_EXTENSION_ADVISOR_AGENT = "pi-delegation-policy.advisor-provider-extension";
+/**
+ * The same profile with one tool, `read`, so an Advisor served by an admitted provider can open the
+ * paths its brief names. Reading is a profile, not a launch option, and one profile carries one tool
+ * allowlist, so the reading Advisor that loads the package needs a profile of its own.
+ */
+export const PROVIDER_EXTENSION_ADVISOR_READ_AGENT =
+  "pi-delegation-policy.advisor-provider-extension-read";
 
 /**
  * The packages the review covered, one profile each, and the single tool of each one that could

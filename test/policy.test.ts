@@ -68,6 +68,7 @@ import {
 import { readProviderAdmissions, writeProviderAdmissions } from "../src/provider-admissions.ts";
 import { getRoleEntriesPath, readRoleEntries } from "../src/role-entries.ts";
 import { getAdvisorReadPath } from "../src/advisor-read-mode.ts";
+import { REVIEWED_PACKAGE } from "../src/advisor-provider-extension.ts";
 import { getAdvisorFiltersPath } from "../src/advisor-filter-mode.ts";
 import {
   CURRENT_SCHEMA_VERSION,
@@ -2571,6 +2572,44 @@ test("status reports the advisor token and its provenance without renaming exist
   assert.match(configured, /advisor-1=example\/advisor; profile=pi-delegation-policy\.advisor/);
   assert.doesNotMatch(configured, /thinking-advisor=|thinking=fixed/);
   assert.match(configured, /^.*small=example\/small \(global\).*$/m);
+
+  // The reading token states what the profile does. A flag the slot cannot use is not a read, and
+  // both reading profiles report on, whichever provider serves the model.
+  const reading = (global: GlobalDefaults, launch: "role" | "tool" = "role", read = [true]) => {
+    const current = runtime(
+      { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" },
+      { ...global, advisorMode: "on", advisorLaunch: launch },
+    );
+    current.advisorRead = read;
+    return current;
+  };
+  assert.match(
+    statusText(reading({ ...defaults, advisor })),
+    /advisor-1=example\/advisor; profile=pi-delegation-policy\.advisor-read; reading=on;/,
+  );
+  // Anthropic's opt-in keeps its tool-free profile, so the same stored flag reads off.
+  assert.match(
+    statusText(
+      reading({
+        ...defaults,
+        advisors: [
+          { provider: "anthropic", model: "advisor", providerExtension: "anthropic-auth" },
+        ],
+      }),
+    ),
+    /advisor-1=anthropic\/advisor; profile=pi-delegation-policy\.advisor-anthropic-auth; reading=off;/,
+  );
+  const admitted = reading({ ...defaults, advisor });
+  admitted.admissions = { example: { package: REVIEWED_PACKAGE.package, version: "1.0.0" } };
+  assert.match(
+    statusText(admitted),
+    /profile=pi-delegation-policy\.advisor-provider-extension-read; reading=on;/,
+  );
+  // Tool launch runs the packaged tool-free profile, so the same stored flag reads off there too.
+  assert.match(
+    statusText(reading({ ...defaults, advisor }, "tool")),
+    /advisor-1=example\/advisor; profile=pi-delegation-policy\.advisor; reading=off;/,
+  );
 });
 
 test("the delegate panel is responsive and exposes values with all sources", () => {
@@ -3180,6 +3219,8 @@ test("a saved admission is named when the correction step fails", async () => {
       KEY_DOWN,
       KEY_ENTER,
     );
+    // The reading question follows the package step, and it is answered by leaving it as it is.
+    sendKeys(harness.panel, KEY_ESCAPE);
     // Then the global correction row, staged to block, and Apply.
     focusField(harness.panel, "launchCorrection");
     sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
@@ -3874,6 +3915,7 @@ test("public package contents exclude private planning, tests, archives, and old
     "README.md",
     "SECURITY.md",
     "agents/pi-delegation-policy.advisor-anthropic-auth.md",
+    "agents/pi-delegation-policy.advisor-provider-extension-read.md",
     "agents/pi-delegation-policy.advisor-provider-extension.md",
     "agents/pi-delegation-policy.advisor-read.md",
     "agents/pi-delegation-policy.advisor.md",
@@ -4045,6 +4087,7 @@ test("every packaged profile that must not change state opens with the fixed env
     "pi-delegation-policy.advisor.md",
     "pi-delegation-policy.advisor-anthropic-auth.md",
     "pi-delegation-policy.advisor-provider-extension.md",
+    "pi-delegation-policy.advisor-provider-extension-read.md",
     "pi-delegation-policy.advisor-read.md",
     "pi-delegation-policy.bulk-reader.md",
     "pi-delegation-policy.context-shunt-inline-reader.md",
@@ -5532,11 +5575,179 @@ test("the reading step is offered after an Advisor model and writes its flag", a
   // Open the selector, skip the three pinned actions, choose a plain model: reading follows.
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   assert.match(harness.panel.render(100).join("\n"), /Advisor 1 reading/);
+  // The plain profile is the one that reads nothing else, and the step still says so.
+  assert.match(
+    harness.panel.render(160).join("\n").replace(/\s+/g, " "),
+    /has one tool, read, and no shell, write, network or extensions/,
+  );
   sendKeys(harness.panel, KEY_DOWN, KEY_ENTER);
   assert.match(harness.panel.render(100).join("\n"), /^> Advisor 1\s+example\/\S+ · reads files/m);
   sendKeys(harness.panel, "a");
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(saved.at(-1), [true]);
+});
+
+test("an admitted provider offers the reading step after the package step and records it", async () => {
+  const saved: boolean[][] = [];
+  const admissions: unknown[] = [];
+  const harness = createPanelHarness({
+    rows: 30,
+    global: {
+      ...defaults,
+      advisor: { provider: "example-provider", model: "example-model" },
+      advisorMode: "on",
+      advisorLaunch: "role",
+    },
+    candidates: [
+      { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
+    ] as never,
+    admissions: {},
+    // A packaged admission is the one that keeps the profile loading the package: any other one
+    // falls back to the plain reading profile, which is a different question to ask.
+    extensionCandidates: [{ package: REVIEWED_PACKAGE.package, version: "1.0.0" }],
+    extensionProviders: ["example-provider"],
+    onSaveAdmissions: async (next) => {
+      admissions.push(next);
+      return true;
+    },
+    onSaveAdvisorRead: async (flags) => {
+      saved.push(flags);
+      return "saved";
+    },
+  });
+  // Advisor 1 row, the three pinned selector actions, and the one model on that provider.
+  focusField(harness.panel, "advisor");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  // The package step comes first, and admitting a package no longer ends the questions for the slot.
+  sendKeys(harness.panel, KEY_DOWN, KEY_ENTER);
+  assert.match(harness.panel.render(100).join("\n"), /Advisor 1 reading/);
+  // The step describes the profile this slot would run. It loads the admitted package, so it cannot
+  // promise "no extensions", and the fixed rule is what forbids the write.
+  const step = harness.panel.render(160).join("\n").replace(/\s+/g, " ");
+  assert.match(step, /exactly one Pi tool, read/);
+  assert.match(step, /only the fixed rule stops it from changing a file/);
+  assert.doesNotMatch(step, /no shell, write, network or extensions/);
+  sendKeys(harness.panel, KEY_DOWN, KEY_ENTER);
+  focusField(harness.panel, "advisor");
+  // A wide render keeps the whole row: the package name pushes the reading note past 100 columns.
+  assert.match(
+    harness.panel.render(160).join("\n"),
+    /^> Advisor 1\s+example-provider\/example-model · pi-antigravity-acp-provider 1\.0\.0 · reads files/m,
+  );
+  sendKeys(harness.panel, "a");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(saved.at(-1), [true]);
+  assert.deepEqual(admissions.at(-1), {
+    "example-provider": { package: REVIEWED_PACKAGE.package, version: "1.0.0" },
+  });
+});
+
+test("the reading step opens on the flag the slot already has and keeps it", async () => {
+  const saved: boolean[][] = [];
+  const harness = createPanelHarness({
+    rows: 30,
+    global: {
+      ...defaults,
+      advisor: { provider: "example-provider", model: "example-model" },
+      advisorMode: "on",
+      advisorLaunch: "role",
+    },
+    candidates: [
+      { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
+    ] as never,
+    admissions: {},
+    extensionCandidates: [{ package: REVIEWED_PACKAGE.package, version: "1.0.0" }],
+    extensionProviders: ["example-provider"],
+    advisorRead: [true],
+    onSaveAdmissions: async () => true,
+    onSaveAdvisorRead: async (flags) => {
+      saved.push(flags);
+      return "saved";
+    },
+  });
+  focusField(harness.panel, "advisor");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, KEY_DOWN, KEY_ENTER);
+  // The question opens on the answer the slot already had: no model choice clears it.
+  assert.match(
+    harness.panel.render(160).join("\n"),
+    /^> On: it may open only the paths the brief names/m,
+  );
+  sendKeys(harness.panel, KEY_ESCAPE);
+  focusField(harness.panel, "advisor");
+  assert.match(
+    harness.panel.render(160).join("\n"),
+    /^> Advisor 1\s+example-provider\/example-model · pi-antigravity-acp-provider 1\.0\.0 · reads files/m,
+  );
+  sendKeys(harness.panel, "a");
+  await new Promise((resolve) => setImmediate(resolve));
+  // The draft still equals what the file holds, so Apply writes no flag: nothing cleared it.
+  assert.deepEqual(saved, []);
+});
+
+test("the global-default row clears the reading flag only when its model cannot read", async () => {
+  const saved: boolean[][] = [];
+  const harness = (globalAdvisor: ModelRef) =>
+    createPanelHarness({
+      rows: 30,
+      global: { ...defaults, advisor: globalAdvisor, advisorMode: "on", advisorLaunch: "role" },
+      advisorRead: [true],
+      onSaveAdvisorRead: async (flags) => {
+        saved.push(flags);
+        return "saved";
+      },
+    });
+  const apply = async (panel: DelegatePanel) => {
+    sendKeys(panel, "a");
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  // The plain profile reads, so the slot keeps its own answer through this row too.
+  const reading = harness(advisor);
+  focusField(reading.panel, "advisor");
+  sendKeys(reading.panel, KEY_ENTER, KEY_ENTER);
+  assert.match(
+    reading.panel.render(160).join("\n"),
+    /^> Advisor 1\s+example\/advisor · reads files/m,
+  );
+  await apply(reading.panel);
+  assert.deepEqual(saved, [], "nothing changed, so nothing is written");
+
+  // Anthropic's opt-in cannot read, so a flag inherited here would claim a read that never happens.
+  const blind = harness({ provider: "anthropic", model: "claude" });
+  focusField(blind.panel, "advisor");
+  sendKeys(blind.panel, KEY_ENTER, KEY_ENTER);
+  await apply(blind.panel);
+  assert.deepEqual(saved, [[false]]);
+});
+
+test("escaping the package step still asks the reading question", () => {
+  const harness = createPanelHarness({
+    rows: 30,
+    global: {
+      ...defaults,
+      advisor: { provider: "example-provider", model: "example-model" },
+      advisorMode: "on",
+      advisorLaunch: "role",
+    },
+    candidates: [
+      { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
+    ] as never,
+    admissions: {},
+    extensionCandidates: [{ package: "example-provider-extension", version: "1.2.3" }],
+    extensionProviders: ["example-provider"],
+    onSaveAdvisorRead: async () => "saved",
+  });
+  focusField(harness.panel, "advisor");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  // The admission the provider already had is kept, and the reading question is still unanswered.
+  sendKeys(harness.panel, KEY_ESCAPE);
+  assert.match(harness.panel.render(100).join("\n"), /Advisor 1 reading/);
+  sendKeys(harness.panel, KEY_ESCAPE);
+  assert.doesNotMatch(harness.panel.render(100).join("\n"), /· reads files/);
+  assert.deepEqual(harness.panel.getDraft().advisors, [
+    { provider: "example-provider", model: "example-model" },
+  ]);
 });
 
 test("a model that cannot read clears its own flag and keeps the ones after it", async () => {
@@ -5621,6 +5832,19 @@ test("the block names the reading profile in both places and never claims a read
     dependent ?? "",
     /using the exact packaged agent profile specified in each Advisor role line/,
   );
+
+  // An admitted provider reads through its own profile now, and the line keeps saying that the
+  // package the admission selected is what the child loads.
+  const admittedRead = readingState();
+  admittedRead.admissions = { example: { package: REVIEWED_PACKAGE.package, version: "1.0.0" } };
+  const admittedPolicy = buildDelegationPolicy(admittedRead) ?? "";
+  assert.match(
+    admittedPolicy,
+    /agent profile: "pi-delegation-policy\.advisor-provider-extension-read"/,
+  );
+  assert.match(admittedPolicy, /reading: on, open only the paths the brief names/);
+  assert.match(admittedPolicy, /provider extension admitted by the user/);
+  assert.doesNotMatch(admittedPolicy, /"pi-delegation-policy\.advisor-provider-extension"/);
 
   // Tool launch always runs the packaged, tool-free profile: the flag is not a capability it has.
   const tool = buildDelegationPolicy(readingState({ advisorLaunch: "tool" })) ?? "";
@@ -5787,15 +6011,31 @@ test("changing an entry model keeps that entry's thinking policy", () => {
   );
 });
 
-test("an Advisor on an admitted provider never claims reading", () => {
-  const harness = createPanelHarness({
+test("an Advisor on an admitted provider shows the reading flag it actually has", () => {
+  const admitted = { package: "some-ext", version: "1.0.0" };
+  const role = createPanelHarness({
     rows: 30,
-    global: { ...defaults, advisor, advisorMode: "on" },
-    admissions: { example: { package: "some-ext", version: "1.0.0" } },
+    global: { ...defaults, advisor, advisorMode: "on", advisorLaunch: "role" },
+    admissions: { example: admitted },
     advisorRead: [true],
     onSaveAdvisorRead: async () => "saved",
   });
-  assert.doesNotMatch(harness.panel.render(100).join("\n"), /· reads files/);
+  // Both facts in one row, in the order the panel builds it: the package and then the reading flag.
+  focusField(role.panel, "advisor");
+  assert.match(
+    role.panel.render(100).join("\n"),
+    /^> Advisor 1\s+example\/advisor · some-ext 1\.0\.0 · reads files/m,
+  );
+
+  // The flag still changes nothing where the launch is the package's tool-free profile.
+  const tool = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, advisor, advisorMode: "on", advisorLaunch: "tool" },
+    admissions: { example: admitted },
+    advisorRead: [true],
+    onSaveAdvisorRead: async () => "saved",
+  });
+  assert.doesNotMatch(tool.panel.render(100).join("\n"), /· reads files/);
 });
 
 test("the capability line lists Advisors too, and the image fact is stated when nothing can see", () => {

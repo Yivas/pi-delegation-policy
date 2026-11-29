@@ -25,6 +25,7 @@ import {
 import {
   isPackagedAdmission,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
+  PROVIDER_EXTENSION_ADVISOR_READ_AGENT,
   REVIEWED_PACKAGE,
 } from "./advisor-provider-extension.ts";
 import { sessionChildExtensions } from "./advisor-extensions.ts";
@@ -248,9 +249,9 @@ export function advisorProfile(
 
 /**
  * The profile a launch must name. Reading is a separate profile rather than a launch option, because the
- * child's tools come from the profile and nothing here may pass tool overrides. The provider-dependent
- * profiles keep their own identity and stay tool-free: reading is offered on the ordinary advisor only,
- * and the prompt says so instead of promising a capability the child does not have.
+ * child's tools come from the profile and nothing here may pass tool overrides. Anthropic's own opt-in
+ * keeps its identity and stays tool-free: its adapter closes its dispatch when the child has any active
+ * tool, so a reading profile there would not run at all.
  */
 export function advisorAgentName(
   setting: Pick<AdvisorSetting, "provider" | "model" | "providerExtension">,
@@ -261,10 +262,19 @@ export function advisorAgentName(
     case "anthropic-auth":
       return ANTHROPIC_ADVISOR_AGENT;
     case "admitted":
-      return PROVIDER_EXTENSION_ADVISOR_AGENT;
+      return canRead ? PROVIDER_EXTENSION_ADVISOR_READ_AGENT : PROVIDER_EXTENSION_ADVISOR_AGENT;
     default:
       return canRead ? ADVISOR_READ_AGENT_NAME : ADVISOR_AGENT_NAME;
   }
+}
+
+/**
+ * Whether that resolved profile carries the one tool `read`. Reading is a property of the profile, not
+ * of the flag, so everything that reports or describes reading asks this about the profile it resolved
+ * instead of recomputing the answer from the flag.
+ */
+export function isReadingAdvisorProfile(agent: string): boolean {
+  return agent === ADVISOR_READ_AGENT_NAME || agent === PROVIDER_EXTENSION_ADVISOR_READ_AGENT;
 }
 const ANTHROPIC_DEFINITION: AgentLaunchDefinition<AdvisorRequest, string> = {
   ...DEFINITION,

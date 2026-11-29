@@ -10,6 +10,7 @@ import { ANTHROPIC_ADVISOR_AGENT } from "./advisor-anthropic-provider.ts";
 import {
   packagedProfileFor,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
+  PROVIDER_EXTENSION_ADVISOR_READ_AGENT,
   REVIEWED_PACKAGE,
   reviewedPackageFor,
   type ReviewedPackage,
@@ -45,6 +46,7 @@ const ADVISOR_AGENTS: ReadonlySet<string> = new Set([
   ADVISOR_READ_AGENT_NAME,
   ANTHROPIC_ADVISOR_AGENT,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
+  PROVIDER_EXTENSION_ADVISOR_READ_AGENT,
 ]);
 /**
  * The agents `pi-subagents` ships, copied from its own `BUILTIN_AGENT_NAMES`
@@ -790,14 +792,17 @@ function providerProfilePlan(
   agent: string,
   correct: boolean,
 ): ProviderProfilePlan {
-  // An Advisor child is a consultation, never execution, but the profile that serves an admitted
-  // provider still loads the sibling package, so its install is checked here too: a consultation
+  // An Advisor child is a consultation, never execution, but the two profiles that serve an admitted
+  // provider still load the sibling package, so their install is checked here too: a consultation
   // refused with this cause is an Advisor error, not a launch the host will fail later.
-  if (agent === PROVIDER_EXTENSION_ADVISOR_AGENT) {
+  if (
+    agent === PROVIDER_EXTENSION_ADVISOR_AGENT ||
+    agent === PROVIDER_EXTENSION_ADVISOR_READ_AGENT
+  ) {
     const why = siblingFailure(state, REVIEWED_PACKAGE);
     return why
       ? refused(
-          `the Advisor profile "${PROVIDER_EXTENSION_ADVISOR_AGENT}" loads ${REVIEWED_PACKAGE.package}, and that cannot be confirmed: ${why}`,
+          `the Advisor profile "${agent}" loads ${REVIEWED_PACKAGE.package}, and that cannot be confirmed: ${why}`,
         )
       : { kind: "resolved" };
   }

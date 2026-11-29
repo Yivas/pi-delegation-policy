@@ -210,7 +210,9 @@ launches=41 (Small 12, Medium 0, Large 4, Visual Design 0, Advisor 25)
 
 The source is `default`, `global`, or `session`. The optional role tokens `ui-design=` and `advisor=`
 keep their order. `advisor=` repeats the first configured entry while `advisor-N=` reports each entry
-once with its profile and its reading flag, and `thinking-ui-design=` closes the thinking group.
+once with its profile and whether that profile reads, so a stored reading flag the slot cannot use is
+reported as `reading=off` instead of claiming a read that never happens, and `thinking-ui-design=`
+closes the thinking group.
 `advisor-level=` carries its own source, and it can be `session`, `model`, `global`, `reminder` or
 `default`. `advisor-context=` reports `composed` or `manual`. `guard-consult=` reports the user's own
 guard switch as `on (global)`, `off (default)` or `off (invalid)`. `guard-reviewer=` reports the
@@ -259,9 +261,9 @@ lists the sections, the caps and the exclusions, and
 rules, and the retention.
 
 Status adds `advisor-launch=`, `advisor-level=`, `advisor-context=`, `main-model=` and one
-`advisor-N=` token per entry, with its profile, its reading flag, its `filter=cyber|off` flag and its
-source. In tool mode policy text asks for this tool, not the generic subagent launcher, whatever the
-session uses. See [privacy](/limits-and-privacy/#local-content-free-log) for the local metadata log.
+`advisor-N=` token per entry, with its profile, whether that profile reads, its `filter=cyber|off`
+flag and its source. In tool mode policy text asks for this tool, not the generic subagent launcher,
+whatever the session uses. See [privacy](/limits-and-privacy/#local-content-free-log) for the local metadata log.
 
 ## 6. Use ContextShunt safely
 

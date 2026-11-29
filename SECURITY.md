@@ -137,8 +137,8 @@ parent never inspects the provider code.
 
 The parent checks the installed sibling, not the code: the managed user install, the package name, an
 unlinked directory with exactly one extension entry inside it, and that your own settings list the
-package. The check runs at every launch that loads a packaged profile, including the Advisor profile
-that serves an admitted provider, and it reads package metadata only. One race stays open and is not claimed closed: the child loads the package
+package. The check runs at every launch that loads a packaged profile, including the two Advisor
+profiles that serve an admitted provider, and it reads package metadata only. One race stays open and is not claimed closed: the child loads the package
 after the check returns, so a package removed, replaced or re-linked in that interval is loaded by a
 child the parent approved a moment earlier. Nothing repeats the check inside the child, and the
 registry attributes no provider to a package, so a homonymous package that does not register the
@@ -147,7 +147,8 @@ the profile loads the installed package, which is what stops a provider update f
 of this one. Antigravity also keeps native tools that bypass Pi's tool list and Pi's permission system
 entirely, including for the Advisor 3 profile whose Pi tool list is empty: nothing on the Pi side
 disables them. Every packaged profile that must not change state (`advisor`, `advisor-anthropic-auth`,
-`advisor-provider-extension`, `advisor-read`, `context-shunt-inline-reader`, `bulk-reader` and
+`advisor-provider-extension`, `advisor-provider-extension-read`, `advisor-read`,
+`context-shunt-inline-reader`, `bulk-reader` and
 `reader-antigravity-acp`) now opens its system prompt with a fixed environment rule: never create,
 modify, move or delete a file, and never run a command, with any tool at all, the Pi tools or the
 provider's native ones, and refuse and report that step, with no exception the task can lift. The
@@ -250,8 +251,15 @@ grants the tool and the host's permission rules decide what `read` may reach, so
 sensitive path can expose it to the Advisor's provider. The profile instructs the Advisor to open only
 the paths the brief names, to refuse credentials, keys, and personal files, and to say when it cannot
 see an image instead of describing it, but that is guidance, not enforcement. File content reaches the
-Advisor's provider with the same retention as the brief. Provider-dependent Advisor profiles keep their
-own identity and stay tool-free, so reading is never available on them. The diagnostic is never invoked during
+Advisor's provider with the same retention as the brief. An Advisor whose model an admitted provider
+extension serves reads through `pi-delegation-policy.advisor-provider-extension-read`: the same
+reviewed package in `subagentOnlyExtensions` plus that one tool. Its Pi tool list is exactly `read`, so
+the package's own `antigravity_acp_permission` stays outside the allowlist and the empty `extensions:`
+still keeps ambient extensions out, but that provider's native tools bypass the list entirely. File
+access there is therefore no longer bounded to one audited builtin: the write ban in its fixed rule
+is an instruction the model follows, and a brief that only names a path does not bound the provider's
+own reach. Anthropic's opt-in keeps its own identity and stays tool-free, so reading is never
+available there, because its adapter closes its dispatch when the child has any active tool. The diagnostic is never invoked during
 initialization, and failed initialization keeps a closed dispatch guard rather than falling back to
 builtin transport. Version labels are not signatures, and the resolution-to-load race remains. A saved
 opt-in silences every Advisor on downgrade to `0.22.2`, while ordinary delegation and the ContextShunt

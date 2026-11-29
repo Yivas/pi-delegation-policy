@@ -1,4 +1,5 @@
 import { getSupportedThinkingLevels, type Api, type Model } from "@earendil-works/pi-ai";
+import { advisorProfile } from "./advisor-executor.ts";
 import { isPackagedAdmission, REVIEWED_PACKAGE } from "./advisor-provider-extension.ts";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
@@ -381,6 +382,15 @@ const PROVIDER_DESCRIPTION =
   "Standard uses the ordinary Advisor profile. Anthropic auth uses a separate profile that loads managed-user pi-anthropic-auth 3.4.3, 3.4.4 or 3.6.0 with its normal configuration, startup hook and account diagnostic command; no model tools are added. The model is unchanged; a missing or incompatible package disables only this Advisor.";
 
 const EXTENSION_STANDARD = "Standard profile (no provider extension)";
+/** What the reading step promises for the plain profile: one tool, and nothing else loaded. */
+const ADVISOR_READ_DESCRIPTION =
+  "The reading profile has one tool, read, and no shell, write, network or extensions.";
+/**
+ * The same question for a slot an admitted package serves. The package still loads, so the honest
+ * statement is the Pi tool list plus the fixed rule, never "no extensions".
+ */
+const ADVISOR_READ_PACKAGE_DESCRIPTION =
+  "This slot runs the profile that loads the admitted package with exactly one Pi tool, read. The package's own tools are not on that list, so only the fixed rule stops it from changing a file.";
 function extensionDescription(provider: string): string {
   return `An Advisor child loads no extension of its own, so a ${provider} model that an extension supplies only works once you admit that extension here. The admitted package runs as trusted code in every ${provider} Advisor, in every session, and only its installed identity is checked, in this session. One packaged profile loads one package, ${REVIEWED_PACKAGE.package}, and nothing compares its version: updating that package needs no release of this extension. Admitting a different one reports that Advisor as an error instead of serving it. Apply and Save both store this choice globally; Standard removes it.`;
 }
@@ -1375,7 +1385,6 @@ export class DelegatePanel implements Component, Focusable {
       const roleLaunch = resolveDelegateState(this.global, this.draft).advisorLaunch === "role";
       const canReadHere =
         roleLaunch &&
-        !admitted &&
         entry.provider !== RESERVED_PROVIDER &&
         this.draftAdvisorRead[advisorIndex(field)];
       const reading = canReadHere ? " · reads files" : "";
@@ -1500,18 +1509,36 @@ export class DelegatePanel implements Component, Focusable {
 
   /**
    * Reading belongs to a role launch: `consult_advisor` always runs the packaged, tool-free profile,
-   * so the step is not offered where the flag could not change what launches.
-   */
-  /**
-   * Reading is a role-launch capability of the plain advisor profile: a provider-dependent profile
-   * keeps its own tool-free identity, so the step is not offered for it either.
+   * so the step is not offered where the flag could not change what launches. Every profile a role
+   * launch can name reads, admitted provider included, except Anthropic's opt-in: that adapter closes
+   * its dispatch when the child has any active tool, so a reading profile there would not run.
    */
   private advisorReadOffered(provider?: string): boolean {
     const state = resolveDelegateState(this.global, this.draft);
     if (state.advisorLaunch !== "role") return false;
-    if (provider === RESERVED_PROVIDER) return false;
-    if (provider && admissionFor(this.draftAdmissions, provider)) return false;
-    return true;
+    return provider !== RESERVED_PROVIDER;
+  }
+
+  /**
+   * The step that follows one Advisor's model, once its provider-extension admission is settled: the
+   * reading question, or the settings list when this profile cannot read.
+   */
+  private stepAfterAdmission(index: number, provider: string): PanelMode {
+    return this.advisorReadOffered(provider)
+      ? { kind: "advisor-read", index, selected: this.draftAdvisorRead[index] ? 1 : 0 }
+      : { kind: "settings" };
+  }
+
+  /**
+   * A slot whose model moved to the one profile that cannot read keeps no flag, whichever row moved
+   * it: the flag describes a capability the slot no longer has, and a stale one would claim a read
+   * that never happens.
+   */
+  private clearReadFlag(index: number): void {
+    this.draftAdvisorRead = normalizeAdvisorRead(
+      this.draftAdvisorRead.map((flag, slot) => (slot === index ? false : flag)),
+      Math.max(index + 1, resolveDelegateState(this.global, this.draft).advisors.length),
+    );
   }
 
   /** True when the row that anchors this entry is already configured. */
@@ -1873,20 +1900,22 @@ export class DelegatePanel implements Component, Focusable {
 
   private handleExtensionInput(data: string): void {
     if (this.mode.kind !== "extension") return;
-    const choices = this.extensionChoices(this.mode.provider);
+    const { index, provider } = this.mode;
+    const choices = this.extensionChoices(provider);
     const count = choices.length;
     if (matchesKey(data, "up")) this.mode.selected = (this.mode.selected - 1 + count) % count;
     else if (matchesKey(data, "down")) this.mode.selected = (this.mode.selected + 1) % count;
-    // Escape keeps the model just chosen with the admission its provider already had.
+    // Escape keeps the model just chosen with the admission its provider already had. Either way the
+    // reading question is still unanswered, so it comes next when this profile can answer it.
     else if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))
-      this.mode = { kind: "settings" };
+      this.mode = this.stepAfterAdmission(index, provider);
     else if (matchesKey(data, "enter") || matchesKey(data, "space")) {
       const pkg = choices[this.mode.selected];
       const admissions = { ...this.draftAdmissions };
-      delete admissions[this.mode.provider];
-      if (pkg) admissions[this.mode.provider] = { ...pkg };
+      delete admissions[provider];
+      if (pkg) admissions[provider] = { ...pkg };
       this.draftAdmissions = admissions;
-      this.mode = { kind: "settings" };
+      this.mode = this.stepAfterAdmission(index, provider);
     }
   }
 
@@ -2049,8 +2078,15 @@ export class DelegatePanel implements Component, Focusable {
     const blocks = choices.map((choice, index) => [
       selectedLine(this.theme, choice, width, index === mode.selected),
     ]);
+    // The step describes the profile this slot would actually run: a slot served by an admitted
+    // package loads that package with the tool, so it cannot promise "no extensions". The entry is the
+    // whole setting and the selection is the executor's own, so a profile branch that reads another
+    // field cannot leave this copy describing something else.
+    const entry = resolveDelegateState(this.global, this.draft).advisors[mode.index];
+    const served =
+      entry !== undefined && advisorProfile(entry, this.draftAdmissions) === "admitted";
     const description = wrapTextWithAnsi(
-      `Advisor ${mode.index + 1} reading. The reading profile has one tool, read, and no shell, write, network or extensions. A model that cannot accept images will say so instead of describing them, and the host decides which paths read may reach.`,
+      `Advisor ${mode.index + 1} reading. ${served ? ADVISOR_READ_PACKAGE_DESCRIPTION : ADVISOR_READ_DESCRIPTION} A model that cannot accept images will say so instead of describing them, and the host decides which paths read may reach.`,
       width,
     ).slice(0, Math.max(0, budget - Math.min(blocks.length, budget)));
     return [
@@ -3202,12 +3238,14 @@ export class DelegatePanel implements Component, Focusable {
           this.draftAdvisorFilter.map((flag, slot) => (slot === index ? false : flag)),
           Math.max(index + 1, resolveDelegateState(this.global, this.draft).advisors.length),
         );
+      // The selector clears the flag where it asks the reading question. The global-default row does
+      // not ask it, so it clears the flag here when the model it inherits cannot read either.
+      if (choice.kind === "global" && reference?.provider === RESERVED_PROVIDER)
+        this.clearReadFlag(index);
       if (choice.kind === "model" && choice.reference.provider === RESERVED_PROVIDER) {
-        // A provider-dependent profile keeps its own identity and stays tool-free.
-        this.draftAdvisorRead = normalizeAdvisorRead(
-          this.draftAdvisorRead.map((flag, slot) => (slot === index ? false : flag)),
-          Math.max(index + 1, resolveDelegateState(this.global, this.draft).advisors.length),
-        );
+        // Anthropic's profile keeps its own identity and stays tool-free: its adapter closes its
+        // dispatch when the child has any active tool, so reading cannot work on that slot.
+        this.clearReadFlag(index);
         this.mode = {
           kind: "provider",
           index,
@@ -3221,17 +3259,9 @@ export class DelegatePanel implements Component, Focusable {
               (pkg) => pkg?.package === current.package && pkg.version === current.version,
             )
           : 0;
-        this.draftAdvisorRead = normalizeAdvisorRead(
-          this.draftAdvisorRead.map((flag, slot) => (slot === index ? false : flag)),
-          Math.max(index + 1, resolveDelegateState(this.global, this.draft).advisors.length),
-        );
         this.mode = { kind: "extension", index, provider, selected: Math.max(0, selected) };
-      } else if (choice.kind === "model" && this.advisorReadOffered(choice.reference.provider))
-        this.mode = {
-          kind: "advisor-read",
-          index,
-          selected: this.draftAdvisorRead[index] ? 1 : 0,
-        };
+      } else if (choice.kind === "model")
+        this.mode = this.stepAfterAdmission(index, choice.reference.provider);
       else this.mode = { kind: "settings" };
       return;
     }

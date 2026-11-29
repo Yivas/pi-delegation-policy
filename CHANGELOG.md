@@ -2,8 +2,29 @@
 
 ## Unreleased
 
+### Added
+
+- **An Advisor served by an admitted provider extension can read the files its brief names.** The
+  reading question was never asked for one: the panel skipped it for an admitted provider and cleared
+  that slot's flag, so an Advisor on `antigravity-acp` could only answer from the brief. The question
+  now comes after the package step and the flag is stored like any other slot's, and the row shows the
+  package and ` · reads files` together. The question says what that profile is on its own words: one
+  Pi tool, `read`, the admitted package still loading, its own tools outside that list, and the fixed
+  rule as the only thing that forbids a write. That slot runs
+  `pi-delegation-policy.advisor-provider-extension-read`, which names the same package in
+  `subagentOnlyExtensions` and adds exactly one tool, `read`. The launch check admits it as an Advisor
+  profile and repeats the sibling install check at every launch, as it does for the tool-free one.
+  Anthropic's opt-in is unchanged and stays tool-free. `SECURITY.md` states what the reading profile
+  can and cannot do there: the Pi tool list is one audited builtin, and that provider's native tools
+  are not on it.
+
 ### Fixed
 
+- **The `reading=` token reports what that Advisor's profile does, not what its flag says.** A slot
+  moved to Anthropic's opt-in kept the reading flag of the model it replaced, and `/delegate status`
+  said `reading=on` while the launch ran the tool-free profile and read nothing. The token now asks
+  the profile that would launch, so that slot reports `off`, and both reading profiles report `on`
+  whichever provider serves the model.
 - **A provider an extension registers and the host also serves no longer refuses every child that
   uses it.** The launch check refused any model whose provider an extension had registered in the
   session and for which this release ships no packaged profile, even when the host's own catalog
@@ -25,6 +46,11 @@
 
 ### Changed
 
+- **Re-picking a model on an admitted provider no longer clears that slot's reading flag.** The
+  profile those models ran could not read, so the panel reset the flag for the slot on every model
+  choice. It now stays across a model change like any other slot's, and the question that follows the
+  package step opens on the value the slot already had. A slot moved to Anthropic's opt-in still loses
+  the flag, now also through the **Use global default** row, which did not clear it before.
 - **The `standard` Advisor note comes every 15 tool results instead of every 8, in one flat line.**
   It says to consult an Advisor only at a genuine decision point and that routine steps need no
   consultation, with no condition for the model to weigh. It stays a suggestion with no quota and no

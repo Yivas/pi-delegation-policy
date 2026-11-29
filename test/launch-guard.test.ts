@@ -10,6 +10,7 @@ import { ANTHROPIC_ADVISOR_AGENT } from "../src/advisor-anthropic-provider.ts";
 import {
   KNOWN_TOOL_SURFACE,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
+  PROVIDER_EXTENSION_ADVISOR_READ_AGENT,
 } from "../src/advisor-provider-extension.ts";
 import { resolveDelegateState } from "../src/config.ts";
 import type { RuntimeState } from "../src/runtime.ts";
@@ -903,17 +904,20 @@ test("a packaged profile named with another provider is refused, and its own pro
   }
 });
 
-// The Advisor profile that serves an admitted provider loads the same sibling, so its install is
+// The two Advisor profiles that serve an admitted provider load the same sibling, so their install is
 // checked at launch too: a consultation that cannot be served is refused as an Advisor error here
 // instead of failing inside the child after the brief has already been sent.
-test("the Advisor profile that loads the sibling is checked at launch like any other", async () => {
+test("the Advisor profiles that load the sibling are checked at launch like any other", async () => {
   const adviceModel = { provider: REVIEWED_PROVIDER, model: "advice-from-extension" };
-  const adviceState = (intensity: "aggressive" | "off") => {
+  const adviceState = (intensity: "aggressive" | "off", read: boolean) => {
     const current = providerState();
     current.effective.intensity = intensity;
     current.admissions = {
       [REVIEWED_PROVIDER]: { package: REVIEWED_PACKAGE_NAME, version: "1.0.0" },
     };
+    // The slot's flag is what resolves the reading profile, and the check runs on the profile the
+    // child will actually run: one admission, two profiles worth checking.
+    current.advisorRead = read ? [true] : [];
     current.advisorEntries = [
       {
         index: 0,
@@ -924,40 +928,48 @@ test("the Advisor profile that loads the sibling is checked at launch like any o
     ];
     return current;
   };
-  const call = {
-    agent: PROVIDER_EXTENSION_ADVISOR_AGENT,
-    task: "q",
-    model: `${REVIEWED_PROVIDER}/advice-from-extension:high`,
-  };
+  const calls = [
+    { agent: PROVIDER_EXTENSION_ADVISOR_AGENT, read: false },
+    { agent: PROVIDER_EXTENSION_ADVISOR_READ_AGENT, read: true },
+  ].map(({ agent, read }) => ({
+    agent,
+    read,
+    call: { agent, task: "q", model: `${REVIEWED_PROVIDER}/advice-from-extension:high` },
+  }));
   // Both axes are exercised: with delegation off the Advisor is the only launch left, and it is the
   // case where refusing for an uncomputed pair made a healthy consultation impossible.
-  for (const intensity of ["aggressive", "off"] as const) {
-    assert.equal(
-      inspectSubagentLaunch(structuredClone(call), adviceState(intensity)).refusal,
-      undefined,
-      `healthy Advisor with delegation ${intensity}`,
-    );
+  for (const { agent, read, call } of calls) {
+    for (const intensity of ["aggressive", "off"] as const) {
+      assert.equal(
+        inspectSubagentLaunch(structuredClone(call), adviceState(intensity, read)).refusal,
+        undefined,
+        `healthy ${agent} with delegation ${intensity}`,
+      );
+    }
   }
 
   await rm(PROVIDER_MANAGED, { recursive: true, force: true });
   try {
-    for (const intensity of ["aggressive", "off"] as const) {
-      const input = structuredClone(call);
-      const refused = inspectSubagentLaunch(input, adviceState(intensity));
-      assert.equal(refused.refusal?.code, "provider-profile", intensity);
-      assert.match(
-        refused.refusal?.message ?? "",
-        new RegExp(`the Advisor profile "${PROVIDER_EXTENSION_ADVISOR_AGENT}"`),
-        intensity,
-      );
-      assert.match(refused.refusal?.message ?? "", /cannot be confirmed/, intensity);
-      assert.doesNotMatch(
-        refused.refusal?.message ?? "",
-        /was not resolved in this session/,
-        `a refused Advisor names the package cause, not a missing check (${intensity})`,
-      );
-      assert.deepEqual(input, call, "the Advisor call is never rewritten");
-      assert.deepEqual(refused.corrections, [], intensity);
+    for (const { agent, read, call } of calls) {
+      for (const intensity of ["aggressive", "off"] as const) {
+        const input = structuredClone(call);
+        const refused = inspectSubagentLaunch(input, adviceState(intensity, read));
+        const where = `${agent} with delegation ${intensity}`;
+        assert.equal(refused.refusal?.code, "provider-profile", where);
+        assert.match(
+          refused.refusal?.message ?? "",
+          new RegExp(`the Advisor profile "${agent}"`),
+          where,
+        );
+        assert.match(refused.refusal?.message ?? "", /cannot be confirmed/, where);
+        assert.doesNotMatch(
+          refused.refusal?.message ?? "",
+          /was not resolved in this session/,
+          `a refused Advisor names the package cause, not a missing check (${where})`,
+        );
+        assert.deepEqual(input, call, `${agent} is never rewritten`);
+        assert.deepEqual(refused.corrections, [], where);
+      }
     }
   } finally {
     await writeSiblingPackage(PROVIDER_AGENT_DIR);

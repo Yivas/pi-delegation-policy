@@ -1,5 +1,5 @@
 import { consultSentence } from "./advisor-consult.ts";
-import { ADVISOR_AGENT_NAME, ADVISOR_READ_AGENT_NAME, advisorProfile } from "./advisor-executor.ts";
+import { ADVISOR_AGENT_NAME, advisorProfile, isReadingAdvisorProfile } from "./advisor-executor.ts";
 import {
   advisorAgentNameFor,
   enabledOrdinaryRoles,
@@ -471,10 +471,9 @@ export function advisorRoleLines(state: RuntimeState): string {
       // and say what it implies so the main agent knows it can hand over a path. The line states
       // reading only when that resolved profile is the one that reads, never from the flag alone.
       const agent = advisorAgentNameFor(state, setting, index);
-      const reading =
-        agent === ADVISOR_READ_AGENT_NAME
-          ? "; reading: on, open only the paths the brief names"
-          : "";
+      const reading = isReadingAdvisorProfile(agent)
+        ? "; reading: on, open only the paths the brief names"
+        : "";
       // The rule is one line of its own under the role, the only place it lives.
       const filter = advisorFiltered(state.advisorFilters, index) ? `\n${ADVISOR_FILTER_RULE}` : "";
       return `\n${roleLine(label, setting, thinking, `; agent profile: ${promptString(agent)}${extension}${reading}`)}${filter}`;

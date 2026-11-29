@@ -263,8 +263,18 @@ In a role launch the panel asks right after you choose that Advisor's model — 
 with trailing offs dropped so "none" has one representation. Turned on, that slot launches through
 `pi-delegation-policy.advisor-read`, a profile whose only tool is `read`, and the injected block says
 so in the role line (`reading: on, open only the paths the brief names`). The line states it only when
-that resolved profile is the reading one, so a provider-dependent profile never claims a read it cannot
-do.
+that resolved profile is the reading one, so no profile claims a read it cannot do. An Advisor whose
+model an admitted provider extension serves reads through
+`pi-delegation-policy.advisor-provider-extension-read`, which loads the same package in
+`subagentOnlyExtensions` and adds `read`. The panel asks that question after the package step, and the
+row then shows the package and ` · reads files` together.
+
+The flag belongs to the slot, not to the model. Choosing a model in the selector asks the question
+again and opens on the answer already stored, and a slot re-pointed another way (**Use global
+default**, or `/delegate advisor N …`) keeps it. An Advisor moved onto an admitted provider can
+therefore be reading before the question is asked, and the row says ` · reads files` while that is
+true. A slot moved to Anthropic's opt-in is the exception: the panel clears the flag there, and one
+left by a command stays inert, because that profile cannot read.
 
 What that buys and what it does not:
 
@@ -273,9 +283,15 @@ What that buys and what it does not:
   to say it could not see the image rather than describe it from the name.
 - The tool is not a path boundary. This extension grants `read`; the host's permission rules decide what
   it may reach, and the profile's instruction to open only paths the brief names is guidance.
-- Provider-dependent Advisor profiles (`advisor-anthropic-auth`, `advisor-provider-extension`) keep
-  their own identity and stay tool-free; reading is not offered on them, and choosing one clears the
-  flag for that slot.
+- An Advisor served by an admitted provider extension reads through
+  `pi-delegation-policy.advisor-provider-extension-read`. Its Pi tool list is exactly `read`, so the
+  package's own tool stays filtered out, but the provider's native tools are not on that list: there,
+  the fixed rule and the Reading section are instructions, not a block, and a read the brief did not
+  name is still a read the provider could make.
+- Anthropic's opt-in (`advisor-anthropic-auth`) keeps its own identity and stays tool-free, so reading
+  is not offered for it and choosing that model clears the flag for the slot, including through
+  **Use global default**. Its adapter closes its own dispatch when the child has any active tool, so a
+  reading profile there would not run.
 
 ## Advisor content filter
 

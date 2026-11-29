@@ -24,6 +24,7 @@ import {
   advisorContinuityText,
   advisorThinking,
   advisorProfile,
+  isReadingAdvisorProfile,
   type AdvisorGroupOutcome,
   type AdvisorSlotPlan,
 } from "./advisor-executor.ts";
@@ -136,7 +137,6 @@ import {
   type ReaderThinking,
 } from "./context-shunt-reader.ts";
 import { launchSummaryText, readLaunchCounts } from "./launch-report.ts";
-import { advisorCanRead } from "./advisor-read-mode.ts";
 import { advisorFiltered } from "./advisor-filter-mode.ts";
 import {
   copyRoleEntries,
@@ -823,10 +823,12 @@ export function statusText(state: RuntimeState): string {
     `guard-consult=${guardConsultEnabled(state) ? "on" : "off"} (${state.guardMode?.invalid ? "invalid" : guardConsultEnabled(state) ? "global" : "default"})`,
     `guard-reviewer=${guardReviewerModeOf(state)} (${guardReviewerModelOf(state)})`,
     `main-model=${state.mainModel ?? "unknown"}`,
-    ...effective.advisors.map(
-      (entry, index) =>
-        `advisor-${index + 1}=${formatModelRef(entry)}; profile=${advisorAgentNameFor(state, entry, index)}; reading=${effective.advisorLaunch === "role" && advisorCanRead(state.advisorRead, index) ? "on" : "off"}; filter=${advisorFiltered(state.advisorFilters, index) ? "cyber" : "off"}${admissionText(entry, state)} (${effective.source.advisors})`,
-    ),
+    ...effective.advisors.map((entry, index) => {
+      // Reading is reported from the profile that would launch, so a flag the slot cannot use says
+      // off instead of claiming a read that never happens.
+      const profile = advisorAgentNameFor(state, entry, index);
+      return `advisor-${index + 1}=${formatModelRef(entry)}; profile=${profile}; reading=${isReadingAdvisorProfile(profile) ? "on" : "off"}; filter=${advisorFiltered(state.advisorFilters, index) ? "cyber" : "off"}${admissionText(entry, state)} (${effective.source.advisors})`;
+    }),
     ...THINKING_ROLE_KEYS.filter((role) => role !== "advisor").map(
       (role) =>
         `thinking-${role === "uiDesign" ? "ui-design" : role}=${thinkingToken(effective.thinking[role])} (${effective.source.thinking[role]})`,

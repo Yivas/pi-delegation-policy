@@ -14,6 +14,11 @@ import {
 } from "../src/advisor-read-mode.ts";
 import { ADVISOR_READ_AGENT_NAME, advisorAgentName } from "../src/advisor-executor.ts";
 import { ADVISOR_AGENT_NAME } from "../src/advisor-executor.ts";
+import {
+  PROVIDER_EXTENSION_ADVISOR_AGENT,
+  PROVIDER_EXTENSION_ADVISOR_READ_AGENT,
+  REVIEWED_PACKAGE,
+} from "../src/advisor-provider-extension.ts";
 
 test("the reading file is strict and a missing one means no Advisor reads", async () => {
   assert.deepEqual(parseAdvisorRead({ schemaVersion: 1 }), []);
@@ -68,6 +73,15 @@ test("reading selects its own profile and never replaces a provider-dependent on
   };
   assert.equal(advisorAgentName(anthropic, {}, true), advisorAgentName(anthropic, {}, false));
 
+  // An admitted provider serves a reading profile too: a provider that was not offered the question
+  // is no longer the rule, and the flag decides between its two profiles like any other slot's.
+  const admitted = { provider: "antigravity-acp", model: "gemini-4-neon" };
+  const admissions = { "antigravity-acp": { package: REVIEWED_PACKAGE.package, version: "1.0.0" } };
+  assert.equal(advisorAgentName(admitted, admissions, false), PROVIDER_EXTENSION_ADVISOR_AGENT);
+  assert.equal(advisorAgentName(admitted, admissions, true), PROVIDER_EXTENSION_ADVISOR_READ_AGENT);
+  // Without the admission the slot is an ordinary one, so it reads through the ordinary profile.
+  assert.equal(advisorAgentName(admitted, {}, true), ADVISOR_READ_AGENT_NAME);
+
   assert.equal(advisorCanRead([true], 0), true);
   assert.equal(advisorCanRead([false, true], 0), false);
   assert.equal(advisorCanRead(undefined, 0), false);
@@ -102,4 +116,25 @@ test("the reading profile declares exactly one tool and no extensions", async ()
   assert.doesNotMatch(frontmatter, /^tools: .*,/m, "no second tool");
   assert.match(frontmatter, /^systemPromptMode: replace$/m);
   assert.match(frontmatter, /^defaultContext: fresh$/m);
+});
+
+test("the reading profile for an admitted provider keeps the package and one tool", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const file = "pi-delegation-policy.advisor-provider-extension-read.md";
+  const profile = await readFile(new URL(`../agents/${file}`, import.meta.url), "utf8");
+  const frontmatter = profile.slice(0, profile.indexOf("\n---", 3));
+  assert.match(frontmatter, /^name: pi-delegation-policy\.advisor-provider-extension-read$/m);
+  assert.match(frontmatter, /^tools: read$/m);
+  assert.match(frontmatter, /^extensions:$/m);
+  assert.doesNotMatch(frontmatter, /^tools: .*,/m, "no second tool");
+  // The same package the tool-free provider profile loads: reading adds a tool, never a source.
+  assert.match(frontmatter, /^subagentOnlyExtensions: \.\.\/\.\.\/pi-antigravity-acp-provider$/m);
+  assert.match(frontmatter, /^systemPromptMode: replace$/m);
+  assert.match(frontmatter, /^defaultContext: fresh$/m);
+
+  // Its own prompt, with the reading section and without the sentence that forbids reading files.
+  const body = profile.slice(profile.indexOf("\n---", 3) + 4);
+  assert.match(body, /^## Reading$/m);
+  assert.doesNotMatch(body, /read files/);
+  assert.match(body, /Open only the paths the brief names/);
 });

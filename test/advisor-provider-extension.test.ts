@@ -305,6 +305,8 @@ test("the provider-extension step admits, removes and discards only through the 
   assert.deepEqual(target.getDraftAdmissions(), {
     "example-provider": { package: PACKAGE, version: VERSION },
   });
+  // The reading question follows the package step, and it is answered by leaving it as it is.
+  target.handleInput("\u001b");
   assert.ok(
     target.render(120).some((line) => line.includes(`example-model · ${PACKAGE} ${VERSION}`)),
   );
@@ -361,6 +363,8 @@ test("the packaged profiles name the installed sibling, by the path the host res
       "pi-delegation-policy.reader-antigravity-acp.md",
       /^tools: read, grep, find, ls, watchdog_diff, contact_supervisor$/m,
     ],
+    // The Advisor reading profile: the same package, one tool, and nothing that changes state.
+    ["pi-delegation-policy.advisor-provider-extension-read.md", /^tools: read$/m],
   ] as const) {
     const frontmatter = await frontmatterOf("agents", file);
     assert.match(frontmatter, /^extensions:\nsubagentOnlyExtensions: \.\.\/\.[^\n]*$/m, file);
@@ -379,6 +383,7 @@ test("the packaged profiles name the installed sibling, by the path the host res
   for (const file of [
     "pi-delegation-policy.execution-antigravity-acp.md",
     "pi-delegation-policy.reader-antigravity-acp.md",
+    "pi-delegation-policy.advisor-provider-extension-read.md",
   ]) {
     const frontmatter = await frontmatterOf("agents", file);
     assert.doesNotMatch(frontmatter, new RegExp(REVIEWED_PACKAGE.tool), file);
