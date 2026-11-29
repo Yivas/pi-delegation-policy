@@ -3891,7 +3891,7 @@ test("public package contents exclude private planning, tests, archives, and old
   await assert.rejects(readFile(join(process.cwd(), "examples", "project.json"), "utf8"));
 
   const packageJson = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8"));
-  assert.equal(packageJson.version, "0.37.1");
+  assert.equal(packageJson.version, "0.37.2");
   assert.equal(packageJson.private, false);
   assert.equal(packageJson.pi.extensions[0], "./src/index.ts");
   assert.deepEqual(packageJson.pi.subagents.agents, ["./agents"]);
@@ -5627,6 +5627,12 @@ test("an admitted provider offers the reading step after the package step and re
   assert.match(step, /exactly one Pi tool, read/);
   assert.match(step, /only the fixed rule stops it from changing a file/);
   assert.doesNotMatch(step, /no shell, write, network or extensions/);
+  // The tail describes what happens to an image, the same for both profiles, and the packaged one
+  // keeps it: the prompt it launches tells the Advisor to say it could not see the image.
+  assert.match(
+    step,
+    /A model that cannot accept images will say so instead of describing them, and the host decides which paths read may reach\./,
+  );
   sendKeys(harness.panel, KEY_DOWN, KEY_ENTER);
   focusField(harness.panel, "advisor");
   // A wide render keeps the whole row: the package name pushes the reading note past 100 columns.

@@ -541,9 +541,10 @@ provider in the current session, or when the provider already has an admission. 
 own opt-in above and never appears here.
 
 An admission is global and per provider: every Advisor with that provider, in every session, uses
-the package profile `pi-delegation-policy.advisor-provider-extension`. **Apply** and **Save** both
-store a changed admission; **Cancel** discards it and **Standard** removes it. The file is
-`~/.pi/agent/delegation-policy.provider-extensions.json`:
+the package profile `pi-delegation-policy.advisor-provider-extension`, or its reading variant
+`pi-delegation-policy.advisor-provider-extension-read` when that slot may read. **Apply** and
+**Save** both store a changed admission; **Cancel** discards it and **Standard** removes it. The
+file is `~/.pi/agent/delegation-policy.provider-extensions.json`:
 
 ```json
 {

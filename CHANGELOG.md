@@ -1,22 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.37.2 - 2026-11-29
 
 ### Added
 
 - **An Advisor served by an admitted provider extension can read the files its brief names.** The
   reading question was never asked for one: the panel skipped it for an admitted provider and cleared
   that slot's flag, so an Advisor on `antigravity-acp` could only answer from the brief. The question
-  now comes after the package step and the flag is stored like any other slot's, and the row shows the
-  package and ` · reads files` together. The question says what that profile is on its own words: one
-  Pi tool, `read`, the admitted package still loading, its own tools outside that list, and the fixed
-  rule as the only thing that forbids a write. That slot runs
-  `pi-delegation-policy.advisor-provider-extension-read`, which names the same package in
-  `subagentOnlyExtensions` and adds exactly one tool, `read`. The launch check admits it as an Advisor
-  profile and repeats the sibling install check at every launch, as it does for the tool-free one.
-  Anthropic's opt-in is unchanged and stays tool-free. `SECURITY.md` states what the reading profile
-  can and cannot do there: the Pi tool list is one audited builtin, and that provider's native tools
-  are not on it.
+  now comes after the package step, the flag is stored like any other slot's and survives a model
+  change — the step opens on the value the slot already had, where a re-pick used to reset it — and
+  the row shows the package and ` · reads files` together. A slot moved to Anthropic's opt-in still
+  loses the flag, now also through the **Use global default** row, which did not clear it before. The
+  question says what that profile is on its own words: one Pi tool, `read`, the admitted package still
+  loading, its own tools outside that list, and the fixed rule as the only thing that forbids a write.
+  That slot runs `pi-delegation-policy.advisor-provider-extension-read`, which names the same package
+  in `subagentOnlyExtensions` and adds exactly one tool, `read`. The launch check admits it as an
+  Advisor profile and repeats the sibling install check at every launch, as it does for the tool-free
+  one. Anthropic's opt-in is unchanged and stays tool-free. `SECURITY.md` states what the reading
+  profile can and cannot do there: the Pi tool list is one audited builtin, and that provider's native
+  tools are not on it.
 
 ### Fixed
 
@@ -32,12 +34,13 @@
   case that hit it: the Anthropic auth extension registers the provider, the builtin catalog serves
   `anthropic/claude-opus-5-5`, and every Visual Design and Vision child was refused with an
   unlaunchable model named as an allowed launch. The catalog is now read through
-  `@earendil-works/pi-ai/providers/all`, whose export exists in `0.84.3`, the declared peer floor, and
-  a model it does not list still needs the packaged profile the refusal names. A reviewed provider
-  such as `antigravity-acp` keeps its packaged profiles, its sibling check and its rewrite unchanged.
-  A served provider means the child runs without the extension's request shaping and credential path:
-  it authenticates as any child on that provider does, so a provider that needs its own fails in the
-  child's first request instead. `SECURITY.md` and the wiki state the three outcomes.
+  `@earendil-works/pi-ai/providers/all`, a subpath the `0.84.3` package published on the npm registry
+  declares and exports, so it exists at the declared peer floor; a model it does not list still needs
+  the packaged profile the refusal names. A reviewed provider such as `antigravity-acp` keeps its
+  packaged profiles, its sibling check and its rewrite unchanged. A served provider means the child
+  runs without the extension's request shaping and credential path: it authenticates as any child on
+  that provider does, so a provider that needs its own fails in the child's first request instead.
+  `SECURITY.md` and the wiki state the three outcomes.
 - **The refusal no longer lists a launch it refuses.** The "Allowed launches" list drops a role whose
   provider needs a packaged profile this release lacks, and a role whose thinking policy the model it
   resolved to cannot honour, so the ways out it names are the ones that run. A role name whose model
@@ -46,11 +49,6 @@
 
 ### Changed
 
-- **Re-picking a model on an admitted provider no longer clears that slot's reading flag.** The
-  profile those models ran could not read, so the panel reset the flag for the slot on every model
-  choice. It now stays across a model change like any other slot's, and the question that follows the
-  package step opens on the value the slot already had. A slot moved to Anthropic's opt-in still loses
-  the flag, now also through the **Use global default** row, which did not clear it before.
 - **The `standard` Advisor note comes every 15 tool results instead of every 8, in one flat line.**
   It says to consult an Advisor only at a genuine decision point and that routine steps need no
   consultation, with no condition for the model to weigh. It stays a suggestion with no quota and no
