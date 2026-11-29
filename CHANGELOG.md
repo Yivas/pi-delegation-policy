@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **The `Use global default` row of an Advisor asks the reading question.** A slot that inherits its
+  model from the global default went back to the settings list without asking: the two steps after a
+  model were routed only for a hand-picked one, so the row a slot with an inherited model opens on was
+  a dead end for the question, and a provider-served Advisor on that row could not be told to read the
+  files its brief names. Both rows now run the same chain — the provider's package when it has one,
+  then the reading question — keyed off the model that was resolved instead of the kind of row that
+  resolved it. That row still asks nothing where the profile it resolves to cannot read: a launch in
+  `tool` mode, and Anthropic's opt-in, which keeps losing the slot's flag and lands back on the list.
+
 ## 0.37.2 - 2026-11-29
 
 ### Added

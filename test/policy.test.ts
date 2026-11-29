@@ -5691,7 +5691,7 @@ test("the reading step opens on the flag the slot already has and keeps it", asy
   assert.deepEqual(saved, []);
 });
 
-test("the global-default row clears the reading flag only when its model cannot read", async () => {
+test("the global-default row asks the reading question and keeps the answer of a profile that reads", async () => {
   const saved: boolean[][] = [];
   const harness = (globalAdvisor: ModelRef) =>
     createPanelHarness({
@@ -5708,10 +5708,18 @@ test("the global-default row clears the reading flag only when its model cannot 
     await new Promise((resolve) => setImmediate(resolve));
   };
 
-  // The plain profile reads, so the slot keeps its own answer through this row too.
+  // The plain profile reads, so inheriting it through this row asks what a model pick asks, opening
+  // on the answer the slot already had.
   const reading = harness(advisor);
   focusField(reading.panel, "advisor");
   sendKeys(reading.panel, KEY_ENTER, KEY_ENTER);
+  assert.match(reading.panel.render(100).join("\n"), /Advisor 1 reading/);
+  assert.match(
+    reading.panel.render(160).join("\n"),
+    /^> On: it may open only the paths the brief names/m,
+  );
+  sendKeys(reading.panel, KEY_ESCAPE);
+  focusField(reading.panel, "advisor");
   assert.match(
     reading.panel.render(160).join("\n"),
     /^> Advisor 1\s+example\/advisor · reads files/m,
@@ -5719,12 +5727,149 @@ test("the global-default row clears the reading flag only when its model cannot 
   await apply(reading.panel);
   assert.deepEqual(saved, [], "nothing changed, so nothing is written");
 
-  // Anthropic's opt-in cannot read, so a flag inherited here would claim a read that never happens.
+  // Anthropic's opt-in cannot read, so a flag inherited here would claim a read that never happens,
+  // and there is no question to ask: this row lands back on the list.
   const blind = harness({ provider: "anthropic", model: "claude" });
   focusField(blind.panel, "advisor");
   sendKeys(blind.panel, KEY_ENTER, KEY_ENTER);
+  assert.doesNotMatch(blind.panel.render(100).join("\n"), /Advisor 1 (reading|profile)/);
   await apply(blind.panel);
   assert.deepEqual(saved, [[false]]);
+});
+
+test("the global-default row on a served Advisor asks for its package and then for reading", async () => {
+  const saved: boolean[][] = [];
+  const admissions: unknown[] = [];
+  const served: ModelRef = { provider: "example-provider", model: "example-model" };
+  const harness = createPanelHarness({
+    rows: 30,
+    // A slot that inherits its model: the session draft configures no Advisor at all.
+    global: { ...defaults, advisors: [advisor, served], advisorMode: "on", advisorLaunch: "role" },
+    candidates: [model(advisor), model(served)],
+    admissions: { "example-provider": { package: REVIEWED_PACKAGE.package, version: "1.0.0" } },
+    extensionCandidates: [{ package: REVIEWED_PACKAGE.package, version: "1.0.0" }],
+    extensionProviders: ["example-provider"],
+    advisorRead: [true],
+    onSaveAdmissions: async (next) => {
+      admissions.push(next);
+      return true;
+    },
+    onSaveAdvisorRead: async (flags) => {
+      saved.push(flags);
+      return "saved";
+    },
+  });
+  focusField(harness.panel, "advisor2");
+  sendKeys(harness.panel, KEY_ENTER);
+  // The slot inherits its model, so the selector opens on the pinned row that inherits it.
+  assert.match(
+    harness.panel.render(160).join("\n"),
+    /^> Use global default \(example-provider\/example-model\)/m,
+  );
+  sendKeys(harness.panel, KEY_ENTER);
+  // The provider's package comes first, on this row too, and the admitted one is preselected.
+  assert.match(harness.panel.render(100).join("\n"), /Advisor 2 provider extension/);
+  assert.match(
+    harness.panel.render(160).join("\n"),
+    new RegExp(`^> ${REVIEWED_PACKAGE.package} 1\\.0\\.0`, "m"),
+  );
+  // Escape keeps the admission the provider already had, and the question is still unanswered.
+  sendKeys(harness.panel, KEY_ESCAPE);
+  assert.match(harness.panel.render(100).join("\n"), /Advisor 2 reading/);
+  sendKeys(harness.panel, KEY_DOWN, KEY_ENTER);
+  focusField(harness.panel, "advisor2");
+  assert.match(
+    harness.panel.render(160).join("\n"),
+    new RegExp(
+      `^> Advisor 2\\s+example-provider/example-model · ${REVIEWED_PACKAGE.package} 1\\.0\\.0 · reads files`,
+      "m",
+    ),
+  );
+  sendKeys(harness.panel, "a");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(saved.at(-1), [true, true]);
+  assert.deepEqual(admissions, [], "the admission did not change, so it is not rewritten");
+});
+
+test("the global-default row asks for reading when its provider has no admitted package", () => {
+  const served: ModelRef = { provider: "example-provider", model: "example-model" };
+  const harness = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, advisors: [advisor, served], advisorMode: "on", advisorLaunch: "role" },
+    candidates: [model(advisor), model(served)],
+    admissions: {},
+    extensionProviders: [],
+    onSaveAdvisorRead: async () => "saved",
+  });
+  focusField(harness.panel, "advisor2");
+  sendKeys(harness.panel, KEY_ENTER, KEY_ENTER);
+  // No package is admitted or offered for that provider, so the reading question follows at once.
+  const view = harness.panel.render(100).join("\n");
+  assert.match(view, /Advisor 2 reading/);
+  assert.doesNotMatch(view, /provider extension/);
+});
+
+test("the global-default row asks nothing when the launch runs the tool-free profile", () => {
+  const harness = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, advisor, advisorMode: "on", advisorLaunch: "tool" },
+    onSaveAdvisorRead: async () => "saved",
+  });
+  focusField(harness.panel, "advisor");
+  sendKeys(harness.panel, KEY_ENTER, KEY_ENTER);
+  const view = harness.panel.render(100).join("\n");
+  assert.doesNotMatch(view, /Advisor 1 reading/);
+  // The inherited model is staged and the selector closed: only the reading step is missing.
+  assert.match(view, /^> Advisor 1\s+example\/advisor\s*$/m);
+});
+
+test("the global-default row on an Anthropic Advisor clears that slot's flag and asks nothing", async () => {
+  const saved: boolean[][] = [];
+  const claude: ModelRef = { provider: "anthropic", model: "claude" };
+  const harness = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, advisors: [advisor, claude], advisorMode: "on", advisorLaunch: "role" },
+    candidates: [model(advisor), model(claude)],
+    advisorRead: [true, true],
+    onSaveAdvisorRead: async (flags) => {
+      saved.push(flags);
+      return "saved";
+    },
+  });
+  focusField(harness.panel, "advisor2");
+  sendKeys(harness.panel, KEY_ENTER, KEY_ENTER);
+  assert.doesNotMatch(
+    harness.panel.render(120).join("\n"),
+    /Advisor 2 (reading|profile)/,
+    "that profile has no question to ask",
+  );
+  // Back on the list: the row is what the panel renders when it asks nothing.
+  focusField(harness.panel, "advisor2");
+  assert.match(harness.panel.render(160).join("\n"), /^> Advisor 2\s+anthropic\/claude\s*$/m);
+  sendKeys(harness.panel, "a");
+  await new Promise((resolve) => setImmediate(resolve));
+  // The flag describes a capability the slot lost, and the file drops the trailing `false`.
+  assert.deepEqual(saved, [[true, false]]);
+});
+
+test("the global-default row with no global entry removes that slot instead of asking", () => {
+  const ghost: ModelRef = { provider: "example", model: "ghost" };
+  const harness = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, advisor, advisorMode: "on", advisorLaunch: "role" },
+    session: { schemaVersion: CURRENT_SCHEMA_VERSION, advisors: [advisor, ghost] },
+    candidates: [model(advisor)],
+    advisorRead: [true, true],
+    onSaveAdvisorRead: async () => "saved",
+  });
+  focusField(harness.panel, "advisor2");
+  // The slot's model is not a row of the selector, so it opens on the pinned global row, and this
+  // global default has no second entry for that slot to inherit.
+  sendKeys(harness.panel, KEY_ENTER, KEY_ENTER);
+  const view = harness.panel.render(120).join("\n");
+  assert.doesNotMatch(view, /Advisor 2 (reading|profile|provider extension)/);
+  assert.deepEqual(harness.panel.getDraft().advisors, [advisor]);
+  assert.match(view, /Advisor 2\s+not configured/);
 });
 
 test("escaping the package step still asks the reading question", () => {

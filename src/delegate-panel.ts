@@ -3238,8 +3238,8 @@ export class DelegatePanel implements Component, Focusable {
           this.draftAdvisorFilter.map((flag, slot) => (slot === index ? false : flag)),
           Math.max(index + 1, resolveDelegateState(this.global, this.draft).advisors.length),
         );
-      // The selector clears the flag where it asks the reading question. The global-default row does
-      // not ask it, so it clears the flag here when the model it inherits cannot read either.
+      // An Anthropic slot keeps no reading flag whichever row moved it there: its profile is tool-free,
+      // so the flag would claim a read that never happens. The model row then asks for the opt-in.
       if (choice.kind === "global" && reference?.provider === RESERVED_PROVIDER)
         this.clearReadFlag(index);
       if (choice.kind === "model" && choice.reference.provider === RESERVED_PROVIDER) {
@@ -3251,8 +3251,10 @@ export class DelegatePanel implements Component, Focusable {
           index,
           selected: entries[index]?.providerExtension ? 1 : 0,
         };
-      } else if (choice.kind === "model" && this.offersExtension(choice.reference.provider)) {
-        const provider = choice.reference.provider;
+      } else if (reference && this.offersExtension(reference.provider)) {
+        // A model goes through the same chain whether it was picked by hand or inherited from the
+        // global default: its provider's package first, then the reading question.
+        const provider = reference.provider;
         const current = admissionFor(this.draftAdmissions, provider);
         const selected = current
           ? this.extensionChoices(provider).findIndex(
@@ -3260,8 +3262,7 @@ export class DelegatePanel implements Component, Focusable {
             )
           : 0;
         this.mode = { kind: "extension", index, provider, selected: Math.max(0, selected) };
-      } else if (choice.kind === "model")
-        this.mode = this.stepAfterAdmission(index, choice.reference.provider);
+      } else if (reference) this.mode = this.stepAfterAdmission(index, reference.provider);
       else this.mode = { kind: "settings" };
       return;
     }
