@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.37.3 - 2026-11-29
 
 ### Fixed
 
@@ -10,8 +10,9 @@
   a dead end for the question, and a provider-served Advisor on that row could not be told to read the
   files its brief names. Both rows now run the same chain — the provider's package when it has one,
   then the reading question — keyed off the model that was resolved instead of the kind of row that
-  resolved it. That row still asks nothing where the profile it resolves to cannot read: a launch in
-  `tool` mode, and Anthropic's opt-in, which keeps losing the slot's flag and lands back on the list.
+  resolved it. That row still asks nothing where the profile it resolves to cannot read: Anthropic's
+  opt-in, which keeps losing the slot's flag and lands back on the list, and a launch in `tool` mode,
+  where it now settles the provider's package first, as a hand-picked model does there.
 
 ## 0.37.2 - 2026-11-29
 

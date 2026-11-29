@@ -270,8 +270,8 @@ model an admitted provider extension serves reads through
 row then shows the package and ` · reads files` together.
 
 The flag belongs to the slot, not to the model. Choosing a model in the selector asks the question
-again and opens on the answer already stored, and **Use global default** runs the same steps as a
-hand-picked model, so inheriting the model asks it too. A slot re-pointed by
+again and opens on the answer already stored, and **Use global default** runs the same package and
+reading steps as a hand-picked model, so inheriting the model asks it too. A slot re-pointed by
 `/delegate advisor N …` keeps the flag as it is. An Advisor moved onto an admitted provider can
 therefore be reading before the question is asked, and the row says ` · reads files` while that is
 true. A slot moved to Anthropic's opt-in is the exception: the panel clears the flag there, and one

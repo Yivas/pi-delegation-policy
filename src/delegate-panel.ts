@@ -3239,7 +3239,7 @@ export class DelegatePanel implements Component, Focusable {
           Math.max(index + 1, resolveDelegateState(this.global, this.draft).advisors.length),
         );
       // An Anthropic slot keeps no reading flag whichever row moved it there: its profile is tool-free,
-      // so the flag would claim a read that never happens. The model row then asks for the opt-in.
+      // so the flag would claim a read that never happens.
       if (choice.kind === "global" && reference?.provider === RESERVED_PROVIDER)
         this.clearReadFlag(index);
       if (choice.kind === "model" && choice.reference.provider === RESERVED_PROVIDER) {

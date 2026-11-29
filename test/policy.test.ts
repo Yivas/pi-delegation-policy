@@ -3891,7 +3891,7 @@ test("public package contents exclude private planning, tests, archives, and old
   await assert.rejects(readFile(join(process.cwd(), "examples", "project.json"), "utf8"));
 
   const packageJson = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8"));
-  assert.equal(packageJson.version, "0.37.2");
+  assert.equal(packageJson.version, "0.37.3");
   assert.equal(packageJson.private, false);
   assert.equal(packageJson.pi.extensions[0], "./src/index.ts");
   assert.deepEqual(packageJson.pi.subagents.agents, ["./agents"]);
@@ -5821,6 +5821,36 @@ test("the global-default row asks nothing when the launch runs the tool-free pro
   assert.doesNotMatch(view, /Advisor 1 reading/);
   // The inherited model is staged and the selector closed: only the reading step is missing.
   assert.match(view, /^> Advisor 1\s+example\/advisor\s*$/m);
+});
+
+test("the global-default row still settles the package of a served Advisor in tool mode", async () => {
+  const admissions: unknown[] = [];
+  const served: ModelRef = { provider: "example-provider", model: "example-model" };
+  const harness = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, advisors: [advisor, served], advisorMode: "on", advisorLaunch: "tool" },
+    candidates: [model(advisor), model(served)],
+    admissions: {},
+    extensionCandidates: [{ package: REVIEWED_PACKAGE.package, version: "1.0.0" }],
+    extensionProviders: ["example-provider"],
+    onSaveAdmissions: async (next) => {
+      admissions.push(next);
+      return true;
+    },
+    onSaveAdvisorRead: async () => "saved",
+  });
+  focusField(harness.panel, "advisor2");
+  sendKeys(harness.panel, KEY_ENTER, KEY_ENTER);
+  // A tool launch asks no reading question, but it still loads the provider's package, so the row
+  // settles that package on the way out instead of going straight back to the list.
+  assert.match(harness.panel.render(100).join("\n"), /Advisor 2 provider extension/);
+  sendKeys(harness.panel, KEY_ESCAPE);
+  const view = harness.panel.render(120).join("\n");
+  assert.doesNotMatch(view, /Advisor 2 (reading|profile)/);
+  assert.match(view, /^> Advisor 2\s+example-provider\/example-model\s*$/m);
+  sendKeys(harness.panel, "a");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(admissions, [], "the admission did not change, so it is not rewritten");
 });
 
 test("the global-default row on an Anthropic Advisor clears that slot's flag and asks nothing", async () => {
