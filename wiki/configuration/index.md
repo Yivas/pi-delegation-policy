@@ -597,7 +597,9 @@ block ([limits and privacy](/limits-and-privacy/#execution-child)).
 
 What a builtin agent becomes is one table in code, and a builtin keeps the tool surface its own
 definition declares or the launch is refused. Nothing is widened into the writing profile and nothing
-drops a tool it declared:
+drops a tool it declared. The table is read only for a provider this release ships a packaged profile
+for: a provider the host's own builtin catalog also serves needs none, so its child launches with the
+profile it stated and the table is not consulted:
 
 | builtin                                                                                                       | declared tools                                                             | becomes                                        |
 | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------- |
@@ -630,13 +632,14 @@ methodology in `pi-subagents`' own `reviewer` definition; its model and thinking
 role, and its tool set and `acceptanceRole: read-only` are exactly what `reviewer` declares.
 
 Four refusals protect the same boundary. A model whose provider an extension registered in this
-session, with no packaged profile for that provider, is refused with the provider id and the two ways
-out. A reviewed provider whose package the parent cannot resolve is refused with the cause. A builtin
-whose declared tools fit no packaged profile is refused with the tools it needs, and the message puts
-keeping that work on a provider the child loads first, the writing profile second, so an intended
-write is a stated choice instead of a silent widening. A builtin alias is refused with the canonical
-name to state. A user or project agent is never replaced and never refused here: what it loads is its
-own declaration, and this policy cannot see it.
+session, that the host's own builtin catalog does not serve and for which no packaged profile
+exists, is refused with the provider id and the two ways out; a served one needs no profile, because
+the child resolves it from that catalog. A reviewed provider whose package the parent cannot resolve
+is refused with the cause. A builtin whose declared tools fit no packaged profile is refused with the
+tools it needs, and the message puts keeping that work on a provider the child loads first, the
+writing profile second, so an intended write is a stated choice instead of a silent widening. A
+builtin alias is refused with the canonical name to state. A user or project agent is never replaced
+and never refused here: what it loads is its own declaration, and this policy cannot see it.
 
 One consequence to know: a launch that named `worker`, `delegate` or `reviewer` now runs a packaged
 profile, so a `subagents.agentOverrides` entry keyed on that agent name no longer applies to it. Copy
@@ -689,12 +692,12 @@ failure leaves the previous file in place.
 The **Advisor nudge** row, formerly **Advisor reminder**, chooses how hard this extension pushes
 towards a consultation, and `advisorLevel` holds the same setting in configuration:
 
-| Level      | Note                                               | Changes                                                                                                                               |
-| ---------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `off`      | None                                               | Never held                                                                                                                            |
-| `standard` | One after every 8 tool results of a task (default) | Never held                                                                                                                            |
-| `strict`   | One warning after 3 changes with no consultation   | Held from the 6th change until an Advisor answers, or until the operator changes the level and sends a new prompt or cancels the task |
-| `guard`    | Same as `strict`, plus the consult-first switch    | Its own [rules](#guard-rules) first, then the same count as `strict`                                                                  |
+| Level      | Note                                                | Changes                                                                                                                               |
+| ---------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `off`      | None                                                | Never held                                                                                                                            |
+| `standard` | One after every 15 tool results of a task (default) | Never held                                                                                                                            |
+| `strict`   | One warning after 3 changes with no consultation    | Held from the 6th change until an Advisor answers, or until the operator changes the level and sends a new prompt or cancels the task |
+| `guard`    | Same as `strict`, plus the consult-first switch     | Its own [rules](#guard-rules) first, then the same count as `strict`                                                                  |
 
 A prompt that starts with `??` is the one exception to "never held": it holds the changes of its task
 at any level. At `off` and `standard` the hold ends with the first answered consultation and no
@@ -1247,12 +1250,13 @@ rotation, the shutdown drain, and the cases in which no event is written.
 These are the version requirements and admissions the extension enforces. Anything outside them
 fails closed rather than falling back to another model, provider, or executor.
 
-| Component                               | Requirement                                                                         | When it is unmet                                                                                   |
-| --------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Pi                                      | `>=0.87.1`                                                                          | The extension needs the per-request hook that this floor introduced, so earlier Pi is unsupported. |
-| `pi-subagents` (Advisor `tool`, reader) | stable SemVer `>=0.76.1`, no upper bound                                            | `unavailable` text or `reader-unavailable`, before any request                                     |
-| `@gotgenes/pi-permission-system`        | only `33.0.3` is admitted, and only when the host adds it                           | The reader rejects the extra runtime and returns `reader-unavailable`                              |
-| `@gotgenes/pi-anthropic-auth`           | only `3.4.3`, `3.4.4`, or `3.6.0` is admitted, and only when the opt-in is selected | That Advisor is unavailable, with no fallback to the standard profile                              |
+| Component                               | Requirement                                                                                                                     | When it is unmet                                                                                                                                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pi                                      | `>=0.87.1`                                                                                                                      | The extension needs the per-request hook that this floor introduced, so earlier Pi is unsupported.                                                                             |
+| `pi-subagents` (Advisor `tool`, reader) | stable SemVer `>=0.76.1`, no upper bound                                                                                        | `unavailable` text or `reader-unavailable`, before any request                                                                                                                 |
+| `@gotgenes/pi-permission-system`        | only `33.0.3` is admitted, and only when the host adds it                                                                       | The reader rejects the extra runtime and returns `reader-unavailable`                                                                                                          |
+| `@gotgenes/pi-anthropic-auth`           | only `3.4.3`, `3.4.4`, or `3.6.0` is admitted, and only when the opt-in is selected                                             | That Advisor is unavailable, with no fallback to the standard profile                                                                                                          |
+| `@earendil-works/pi-ai`                 | the copy this extension resolves must export `providers/all` (`getBuiltinModels`), which exists in `0.84.3`, the declared floor | An older copy fails the import when the extension loads; that same copy decides what the launch check finds, so a model it does not carry keeps the `provider-profile` refusal |
 
 ### Downgrade
 

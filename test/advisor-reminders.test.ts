@@ -421,7 +421,13 @@ const BLANK_QUESTION_TEXT = "Advisor error: question must not be blank.";
 /** The text a consultation that started an Advisor and failed prints. */
 const ADVISOR_FAILURE_TEXT = "Advisor unavailable: the provider refused the request.";
 
-test("the note arrives after eight tool results, last in the request, and is never stored", async () => {
+// Every reminder case derives from the constant, so without this one assertion the documented number
+// could change in the wiki and the changelog while the whole suite stayed green.
+test("the periodic note is documented as every 15 tool results", () => {
+  assert.equal(ADVISOR_CADENCE_RESULTS, 15);
+});
+
+test("the note arrives after the cadence of tool results, last in the request, and is never stored", async () => {
   await withHarness({}, async (harness) => {
     await harness.prompt();
     assert.equal(harness.reminders(await harness.request()).length, 0, "a fresh task says nothing");
@@ -491,7 +497,7 @@ test("the triggers the note replaced present nothing, and only the cadence does"
     await harness.toolResult("grep", true);
     assert.equal(harness.reminders(await harness.request()).length, 0);
 
-    // Four results are already counted, so the cadence needs the rest of its eight.
+    // Four results are already counted, so the cadence needs the rest of its count.
     await harness.results(ADVISOR_CADENCE_RESULTS - 4);
     assert.equal(harness.reminders(await harness.request()).length, 1);
   });
@@ -695,7 +701,12 @@ test("standard presents the periodic note and never refuses a call", async () =>
   await withHarness({}, async (harness) => {
     await writeLevel({ level: "standard" });
     await harness.prompt();
-    for (let index = 0; index < GATE_HOLD_CHANGES + 2; index += 1) {
+    // Enough changes to cross the hold of `strict`, and enough results to reach the cadence.
+    for (
+      let index = 0;
+      index < Math.max(GATE_HOLD_CHANGES + 2, ADVISOR_CADENCE_RESULTS);
+      index += 1
+    ) {
       assert.equal(await harness.toolCall("edit", SMALL_EDIT), undefined, `change ${index + 1}`);
       await harness.toolResult("edit");
     }

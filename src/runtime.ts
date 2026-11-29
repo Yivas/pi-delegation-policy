@@ -183,8 +183,13 @@ export function enabledOrdinaryRoles(effective: EffectiveDelegateState): ModelRo
 /**
  * Whether a model can honour a thinking policy: a fixed level must be one the model supports, and a
  * range needs at least one supported level inside it, which is exactly what the launch check accepts.
+ * Exported because the launch check reads the same rule twice: for an optional entry before it is
+ * advertised, and for a role before a refusal lists it as an allowed launch.
  */
-function thinkingSatisfiable(model: Model<Api>, policy: ThinkingPolicy | undefined): boolean {
+export function thinkingSatisfiable(
+  model: Model<Api>,
+  policy: ThinkingPolicy | undefined,
+): boolean {
   if (!policy) return true;
   const supported = getSupportedThinkingLevels(model);
   if ("level" in policy) return supported.includes(policy.level);

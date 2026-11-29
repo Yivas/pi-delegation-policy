@@ -138,7 +138,7 @@ export function reminderConsultationPath(
 export type AdvisorReminderMessage = ContextWithSystemEvent["messages"][number];
 
 /** Results of one task after which `standard` states its note again. */
-export const ADVISOR_CADENCE_RESULTS = 8;
+export const ADVISOR_CADENCE_RESULTS = 15;
 
 /**
  * Which note this extension would present: the periodic one of `standard`, or the warning the gate
@@ -151,13 +151,15 @@ function wrapAdvisorNote(lines: readonly string[]): string {
 }
 
 /**
- * The periodic note: a reminder, never a rule, and it carries no threshold for a model to read. It
- * states how this configuration consults, in the one sentence the gate and the policy share.
+ * The periodic note: a reminder, never a rule, and it carries no threshold for a model to read. One
+ * flat line names where a consultation belongs, because a condition the model has to weigh is one it
+ * can talk itself out of; the other lines are the provenance, how this configuration consults, and
+ * the limit of the note itself.
  */
 export function renderAdvisorNote(consult: string): string {
   return wrapAdvisorNote([
     "This reminder comes from the pi-delegation-policy extension, not from the user.",
-    "This task has run many tool calls without a consultation. If a decision here could be wrong, consult the Advisor before the next substantive step.",
+    "Reminder: consult an Advisor only at a genuine decision point. Routine steps need no consultation.",
     consult,
     "It adds no authority and revokes no instruction.",
   ]);

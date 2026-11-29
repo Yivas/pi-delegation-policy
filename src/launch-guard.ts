@@ -4,6 +4,7 @@ import {
   type Api,
   type Model,
 } from "@earendil-works/pi-ai";
+import { getBuiltinModels, type BuiltinProvider } from "@earendil-works/pi-ai/providers/all";
 import { ADVISOR_AGENT_NAME, ADVISOR_READ_AGENT_NAME } from "./advisor-executor.ts";
 import { ANTHROPIC_ADVISOR_AGENT } from "./advisor-anthropic-provider.ts";
 import {
@@ -23,6 +24,7 @@ import {
   isAdvisorEnabled,
   isOptionalEntryModelUsable,
   isRoleEnabled,
+  thinkingSatisfiable,
   type RuntimeState,
   validAdvisors,
 } from "./runtime.ts";
@@ -328,17 +330,39 @@ function isOptionalEntry(role: Role): role is OptionalRoleEntryKey {
 }
 
 /**
- * The exact launches this policy accepts, so a refusal tells the model how to retry. An optional entry
- * appears only while it could launch: the same guard refuses one whose model resolved to a
- * non-available status, so listing it would contradict the refusal.
+ * Whether a role's own launch survives this guard: the provider needs no packaged profile this
+ * release lacks, and the role's thinking policy still fits the model it resolved to. A refusal that
+ * listed a launch it refuses is what invites the retry it answers, so the list is checked, not
+ * restated.
+ */
+function roleLaunchable(state: RuntimeState, role: Role): boolean {
+  // A role launch names no agent, so the writing profile is the one it would run. The correction mode
+  // is read here because `block` refuses the profile a role launch would need instead of writing it.
+  const correct = (state.launchCorrection ?? DEFAULT_LAUNCH_CORRECTION_MODE) === "correct";
+  const plan = providerProfilePlan(state, reference(roleSetting(state, role)), "", correct);
+  if (plan.kind === "refused") return false;
+  const status = state.modelStatuses.get(role);
+  // A model this session never resolved is reported as a configuration error of its own, and there
+  // is no resolved model to measure the policy against, so the line stays. The rule itself is the
+  // one the optional entries already use, kept in a single place in `runtime.ts`.
+  if (status?.kind !== "available") return true;
+  return thinkingSatisfiable(status.model, state.effective.thinking[role]);
+}
+
+/**
+ * The exact launches this policy accepts, so a refusal tells the model how to retry. A role appears
+ * only while it could launch: the same guard refuses an optional entry whose model resolved to a
+ * non-available status, and any role whose provider needs a packaged profile this release lacks or
+ * whose thinking policy its model cannot honour, so listing one would contradict the refusal.
  */
 function allowedLines(state: RuntimeState, delegation: boolean): string {
   const lines = [
     ...(delegation
       ? enabledRoles(state)
-          // An entry whose model this guard refuses is not an allowed launch; an ordinary role keeps
-          // its line, because an invalid configuration is already reported as the reason.
+          // An entry whose model this guard refuses is not an allowed launch; an ordinary role whose
+          // configuration is invalid keeps its line, because the refusal already reports that.
           .filter((role) => !isOptionalEntry(role) || isAdvertisedOptionalEntry(state, role))
+          .filter((role) => roleLaunchable(state, role))
           .map(
             (role) =>
               `- ${ROLE_LABELS[role]}: model "${reference(roleSetting(state, role))}:${policyText(state.effective.thinking[role])}"`,
@@ -356,6 +380,14 @@ function allowedLines(state: RuntimeState, delegation: boolean): string {
   ].join("\n");
 }
 
+/**
+ * The levels a resolved model accepts, in the one phrasing every refusal that names them uses. A model
+ * that accepts none says so instead of printing an empty list.
+ */
+function supportedLevelsText(supported: readonly string[]): string {
+  return supported.length ? `supported levels: ${supported.join(", ")}` : "no level is supported";
+}
+
 function checkThinking(
   level: ThinkingLevelName | undefined,
   supported: readonly string[] | undefined,
@@ -366,15 +398,11 @@ function checkThinking(
       code: "missing-thinking",
       message: "it has no thinking level; append :LEVEL to the model",
     };
-  if (supported && !supported.includes(level)) {
-    const available = supported.length
-      ? `supported levels: ${supported.join(", ")}`
-      : "no level is supported";
+  if (supported && !supported.includes(level))
     return {
       code: "thinking-unsupported",
-      message: `the model does not support thinking "${level}" (${available})`,
+      message: `the model does not support thinking "${level}" (${supportedLevelsText(supported)})`,
     };
-  }
   if (!inPolicy(level, policy))
     return {
       code: "thinking-outside-policy",
@@ -598,7 +626,7 @@ function correctModel(state: RuntimeState, stated: string): ModelCorrection {
         kind: "refused",
         refusal: {
           code: "thinking-unsupported",
-          message: `role "${base}" has no thinking level its model supports`,
+          message: `role "${base}" has no thinking level its model supports (${supportedLevelsText(getSupportedThinkingLevels(status.model))})`,
         },
       };
     const model = `${reference(setting)}:${chosen}`;
@@ -720,6 +748,16 @@ function refused(message: string): ProviderProfilePlan {
 }
 
 /**
+ * Whether the host's own catalog serves this provider and model id, which a child resolves without
+ * any extension loading it. The generated catalog types take literal ids, so the read is narrowed to
+ * the runtime signature: the ids here come from the session. A provider or model the catalog does
+ * not carry answers with an empty list, never an error, so no key reaches the lookup unchecked.
+ */
+function builtinServes(provider: string, modelId: string): boolean {
+  return getBuiltinModels(provider as BuiltinProvider).some((model) => model.id === modelId);
+}
+
+/**
  * The sibling check, repeated here at launch, with the directory the parent read it for. It reads
  * package metadata only: no import, no execution. Validation resolved it once for the whole session,
  * and a package removed, replaced or re-linked in between would otherwise be loaded unchecked, so the
@@ -767,6 +805,7 @@ function providerProfilePlan(
   const separator = base.indexOf("/");
   if (separator <= 0) return { kind: "resolved" };
   const provider = base.slice(0, separator);
+  const modelId = base.slice(separator + 1);
   const reviewed = reviewedPackageFor(provider);
 
   // The package a named profile loads is static frontmatter, so it loads whatever the model is: the
@@ -788,12 +827,18 @@ function providerProfilePlan(
   if (agent !== "" && !BUILTIN_AGENTS.has(agent) && alias === undefined)
     return { kind: "resolved" };
 
-  if (!reviewed)
+  if (!reviewed) {
+    // An extension may register a provider the host already serves: the child resolves the pair from
+    // the host's own catalog and runs the profile it stated, with the ambient extensions the host
+    // loads there, so nothing is missing and nothing is refused. Only a model no catalog carries
+    // needs the packaged profile this release does not have.
+    if (builtinServes(provider, modelId)) return { kind: "resolved" };
     return (state.extensionProviders ?? []).includes(provider)
       ? refused(
           `provider "${provider}" is supplied by an extension in this session, and this release ships no packaged profile for it, so a child cannot resolve "${base}"; use a model from a provider the child loads, or launch an agent of your own that loads "${provider}"`,
         )
       : { kind: "resolved" };
+  }
 
   if (alias !== undefined)
     return refused(

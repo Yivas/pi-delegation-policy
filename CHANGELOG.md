@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A provider an extension registers and the host also serves no longer refuses every child that
+  uses it.** The launch check refused any model whose provider an extension had registered in the
+  session and for which this release ships no packaged profile, even when the host's own catalog
+  serves that `provider/model` and a child resolves it with no extension loaded. `anthropic` is the
+  case that hit it: the Anthropic auth extension registers the provider, the builtin catalog serves
+  `anthropic/claude-opus-5-5`, and every Visual Design and Vision child was refused with an
+  unlaunchable model named as an allowed launch. The catalog is now read through
+  `@earendil-works/pi-ai/providers/all`, whose export exists in `0.84.3`, the declared peer floor, and
+  a model it does not list still needs the packaged profile the refusal names. A reviewed provider
+  such as `antigravity-acp` keeps its packaged profiles, its sibling check and its rewrite unchanged.
+  A served provider means the child runs without the extension's request shaping and credential path:
+  it authenticates as any child on that provider does, so a provider that needs its own fails in the
+  child's first request instead. `SECURITY.md` and the wiki state the three outcomes.
+- **The refusal no longer lists a launch it refuses.** The "Allowed launches" list drops a role whose
+  provider needs a packaged profile this release lacks, and a role whose thinking policy the model it
+  resolved to cannot honour, so the ways out it names are the ones that run. A role name whose model
+  supports none of its policy now names the levels it does support, as the stated-level refusal
+  already did.
+
+### Changed
+
+- **The `standard` Advisor note comes every 15 tool results instead of every 8, in one flat line.**
+  It says to consult an Advisor only at a genuine decision point and that routine steps need no
+  consultation, with no condition for the model to weigh. It stays a suggestion with no quota and no
+  `MUST`; `strict`, `guard` and their hold are untouched.
+
 ## 0.37.1 - 2026-11-28
 
 ### Security

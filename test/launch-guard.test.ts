@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
+import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { checkSubagentLaunch, inspectSubagentLaunch } from "../src/launch-guard.ts";
 import { ADVISOR_AGENT_NAME, ADVISOR_READ_AGENT_NAME } from "../src/advisor-executor.ts";
 import { ANTHROPIC_ADVISOR_AGENT } from "../src/advisor-anthropic-provider.ts";
@@ -1045,6 +1046,124 @@ test("an agent of your own is never replaced and never refused for its provider"
   });
 });
 
+// An extension may register a provider the host already serves with its own catalog. The child then
+// resolves `provider/model` without any packaged profile, so nothing is missing and nothing is
+// refused: the extension only shapes the request, which is the child's business, not this policy's.
+const SERVED_PROVIDER = "anthropic";
+const SERVED_MODEL = getBuiltinModels(SERVED_PROVIDER)[0]!.id;
+const servedReference = `${SERVED_PROVIDER}/${SERVED_MODEL}`;
+
+function servedProviderState(overrides: Partial<GlobalDefaults> = {}): RuntimeState {
+  const served = { provider: SERVED_PROVIDER, model: SERVED_MODEL };
+  const current = state({ small: served, ...overrides });
+  current.modelStatuses.set("small", { kind: "available", model: model(served) as never });
+  current.extensionProviders = [SERVED_PROVIDER];
+  return current;
+}
+
+test("a provider an extension registers and the host also serves needs no packaged profile", () => {
+  for (const agent of ["worker", "delegate", "reviewer", ""]) {
+    const input: Record<string, unknown> = { task: "t", model: `${servedReference}:high` };
+    if (agent) input.agent = agent;
+    const before = structuredClone(input);
+    const check = inspectSubagentLaunch(input, servedProviderState());
+    assert.equal(check.refusal, undefined, agent || "no agent");
+    assert.deepEqual(check.corrections, [], agent || "no agent");
+    assert.deepEqual(input, before, `${agent || "no agent"} keeps the profile it stated`);
+  }
+  // A role name reaching the same model is corrected as any role name is, and needs no profile.
+  const named = { agent: "worker", task: "t", model: "small" };
+  const namedCheck = inspectSubagentLaunch(named, servedProviderState());
+  assert.equal(namedCheck.refusal, undefined);
+  // No level was stated, so the guard adds the one a policy-less role gets: `medium`.
+  assert.equal(named.model, `${servedReference}:medium`);
+  assert.deepEqual(
+    namedCheck.corrections.map((correction) => correction.code),
+    ["role-alias"],
+    "a served builtin provider is resolved, never rewritten into a packaged profile",
+  );
+
+  // A model that provider serves but the catalog does not list still needs the packaged profile this
+  // release lacks: the provider being builtin does not make every model id resolvable.
+  const uncatalogued = { provider: SERVED_PROVIDER, model: "not-in-the-catalog" };
+  const gap = servedProviderState({ uiDesign: uncatalogued });
+  gap.modelStatuses.set("uiDesign", { kind: "available", model: model(uncatalogued) as never });
+  const missing = {
+    agent: "worker",
+    task: "t",
+    model: `${SERVED_PROVIDER}/not-in-the-catalog:high`,
+  };
+  const gapCheck = inspectSubagentLaunch(missing, gap);
+  assert.equal(gapCheck.refusal?.code, "provider-profile");
+  assert.match(
+    gapCheck.refusal?.message ?? "",
+    /ships no packaged profile for it/,
+    "a model no catalog carries keeps the old refusal",
+  );
+  assert.deepEqual(missing, {
+    agent: "worker",
+    task: "t",
+    model: `${SERVED_PROVIDER}/not-in-the-catalog:high`,
+  });
+});
+
+// A refusal tells the model how to retry, so it must never advertise the launch it just refused.
+test("a refusal never lists a role launch the same guard refuses", () => {
+  const unreachable = { provider: "unlisted-provider", model: "own-model" };
+  const noProfile = state({ uiDesign: unreachable });
+  noProfile.modelStatuses.set("uiDesign", {
+    kind: "available",
+    model: model(unreachable) as never,
+  });
+  noProfile.extensionProviders = ["unlisted-provider"];
+  const unhonoured = state({ thinking: { large: { level: "xhigh" } } });
+
+  for (const [active, roleLine, modelText, label] of [
+    [noProfile, /Visual Design: model/, /unlisted-provider/, "no packaged profile"],
+    [unhonoured, /Large: model/, /xhigh/, "thinking policy"],
+  ] as const) {
+    const refusal = inspectSubagentLaunch(
+      { agent: "worker", task: "t", model: "example/not-a-role:high" },
+      active,
+    ).refusal;
+    const message = refusal?.message ?? "";
+    assert.match(message, /Allowed launches:/, label);
+    assert.doesNotMatch(message, roleLine, `${label}: the refused role is not advertised`);
+    assert.doesNotMatch(message, modelText, `${label}: nor is its model`);
+    // The roles that can launch keep their line, so the list stays useful instead of empty.
+    assert.match(message, /- Small: model "example\/small-model:LEVEL"/, label);
+  }
+
+  // The level refusal names what the resolved model accepts, so the agent can pick one.
+  const stated = inspectSubagentLaunch(
+    { agent: "worker", task: "t", model: "other/large-model:xhigh" },
+    unhonoured,
+  ).refusal;
+  assert.equal(stated?.code, "thinking-unsupported");
+  assert.match(stated?.message ?? "", /supported levels: off, minimal, low, medium, high/);
+  const byName = inspectSubagentLaunch(
+    { agent: "worker", task: "t", model: "large" },
+    unhonoured,
+  ).refusal;
+  assert.equal(byName?.code, "thinking-unsupported");
+  assert.match(byName?.message ?? "", /\(supported levels: off, minimal, low, medium, high\)/);
+  // A model that accepts no level at all says so instead of printing an empty list.
+  const hostile = state({ thinking: { large: { level: "medium" } } });
+  hostile.modelStatuses.set("large", {
+    kind: "available",
+    model: {
+      ...model(large),
+      thinkingLevelMap: { off: null, minimal: null, low: null, medium: null, high: null },
+    } as never,
+  });
+  const none = inspectSubagentLaunch(
+    { agent: "worker", task: "t", model: "other/large-model:medium" },
+    hostile,
+  ).refusal;
+  assert.equal(none?.code, "thinking-unsupported");
+  assert.match(none?.message ?? "", /\(no level is supported\)/);
+});
+
 test("the sibling check runs at launch, so a package gone after validation is refused", async () => {
   // Validation resolved this package once. Removing it afterwards is exactly the window between
   // that answer and the child's own load, and the launch check has to close it.
@@ -1086,6 +1205,9 @@ test("block mode refuses the profile it would otherwise apply, and an Advisor ke
     refused.refusal?.message ?? "",
     /the packaged profile that loads the provider serving/,
   );
+  // A role launch names no profile, so in this mode its model cannot launch either and the list of
+  // allowed launches must not offer it.
+  assert.doesNotMatch(refused.refusal?.message ?? "", /- Small: model/);
   assert.deepEqual(input, before);
   assert.deepEqual(refused.corrections, []);
   assert.equal(refused.note, undefined);
