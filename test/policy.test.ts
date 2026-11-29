@@ -3891,7 +3891,7 @@ test("public package contents exclude private planning, tests, archives, and old
   await assert.rejects(readFile(join(process.cwd(), "examples", "project.json"), "utf8"));
 
   const packageJson = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8"));
-  assert.equal(packageJson.version, "0.37.3");
+  assert.equal(packageJson.version, "0.37.4");
   assert.equal(packageJson.private, false);
   assert.equal(packageJson.pi.extensions[0], "./src/index.ts");
   assert.deepEqual(packageJson.pi.subagents.agents, ["./agents"]);
@@ -5624,7 +5624,11 @@ test("an admitted provider offers the reading step after the package step and re
   // The step describes the profile this slot would run. It loads the admitted package, so it cannot
   // promise "no extensions", and the fixed rule is what forbids the write.
   const step = harness.panel.render(160).join("\n").replace(/\s+/g, " ");
-  assert.match(step, /exactly one Pi tool, read/);
+  assert.match(step, /declares read as its only Pi tool/);
+  assert.match(
+    step,
+    /The provider's native tools stay outside that list and may be the ones it gets/,
+  );
   assert.match(step, /only the fixed rule stops it from changing a file/);
   assert.doesNotMatch(step, /no shell, write, network or extensions/);
   // The tail describes what happens to an image, the same for both profiles, and the packaged one

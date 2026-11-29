@@ -253,12 +253,17 @@ the paths the brief names, to refuse credentials, keys, and personal files, and 
 see an image instead of describing it, but that is guidance, not enforcement. File content reaches the
 Advisor's provider with the same retention as the brief. An Advisor whose model an admitted provider
 extension serves reads through `pi-delegation-policy.advisor-provider-extension-read`: the same
-reviewed package in `subagentOnlyExtensions` plus that one tool. Its Pi tool list is exactly `read`, so
-the package's own `antigravity_acp_permission` stays outside the allowlist and the empty `extensions:`
-still keeps ambient extensions out, but that provider's native tools bypass the list entirely. File
-access there is therefore no longer bounded to one audited builtin: the write ban in its fixed rule
-is an instruction the model follows, and a brief that only names a path does not bound the provider's
-own reach. Anthropic's opt-in keeps its own identity and stays tool-free, so reading is never
+reviewed package in `subagentOnlyExtensions` plus `read`. That profile declares exactly one Pi tool,
+`read`, so the package's own `antigravity_acp_permission` stays outside the allowlist and the empty
+`extensions:` still keeps ambient extensions out. What it declares is not always what the child
+receives. The provider builds its `pi-bridge` MCP server only when the host hands it tools for the
+request and the agent it drives advertises MCP over HTTP, so a child where either fails is declared
+no Pi tool at all, and a role launch observed on 2026-11-24 against `pi-antigravity-acp-provider`
+`0.1.22` was one of those: it opened the file with the provider's own read-only tool. Reading still
+happened, and the write ban still held, as an instruction. Native tools bypass the Pi list entirely
+either way, so file access there is not bounded to one audited builtin: the fixed rule's write ban
+covers the provider's native tools too, and a brief that only names a path does not bound the
+provider's own reach. Anthropic's opt-in keeps its own identity and stays tool-free, so reading is never
 available there, because its adapter closes its dispatch when the child has any active tool. The diagnostic is never invoked during
 initialization, and failed initialization keeps a closed dispatch guard rather than falling back to
 builtin transport. Version labels are not signatures, and the resolution-to-load race remains. A saved
@@ -309,7 +314,7 @@ expected behavior, the observed behavior, and a minimal sanitized configuration.
 
 ## Supported versions
 
-Only the latest published version is supported. Version `0.37.3` supports Pi `0.87.1` or later
+Only the latest published version is supported. Version `0.37.4` supports Pi `0.87.1` or later
 (`>=0.87.1`). Version `0.14.1` supports Pi `0.84.3` or later.
 
 [persistence]: https://yivas.github.io/pi-delegation-policy/configuration/#persistence-and-compatibility

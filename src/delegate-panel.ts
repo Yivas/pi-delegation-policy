@@ -387,10 +387,12 @@ const ADVISOR_READ_DESCRIPTION =
   "The reading profile has one tool, read, and no shell, write, network or extensions.";
 /**
  * The same question for a slot an admitted package serves. The package still loads, so the honest
- * statement is the Pi tool list plus the fixed rule, never "no extensions".
+ * statement is the Pi tool list plus the fixed rule, never "no extensions". The list is what the
+ * profile declares: the provider decides whether the child gets it or its own tools instead, which
+ * is why the fixed rule, not the list, is what forbids a write.
  */
 const ADVISOR_READ_PACKAGE_DESCRIPTION =
-  "This slot runs the profile that loads the admitted package with exactly one Pi tool, read. The package's own tools are not on that list, so only the fixed rule stops it from changing a file.";
+  "This slot runs the profile that loads the admitted package and declares read as its only Pi tool. The provider's native tools stay outside that list and may be the ones it gets, so only the fixed rule stops it from changing a file.";
 function extensionDescription(provider: string): string {
   return `An Advisor child loads no extension of its own, so a ${provider} model that an extension supplies only works once you admit that extension here. The admitted package runs as trusted code in every ${provider} Advisor, in every session, and only its installed identity is checked, in this session. One packaged profile loads one package, ${REVIEWED_PACKAGE.package}, and nothing compares its version: updating that package needs no release of this extension. Admitting a different one reports that Advisor as an error instead of serving it. Apply and Save both store this choice globally; Standard removes it.`;
 }

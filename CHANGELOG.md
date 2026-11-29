@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.37.4 - 2026-11-29
+
+### Fixed
+
+- **The reading Advisor's documentation no longer claims a Pi tool the child may not receive.** A role
+  launch of `pi-delegation-policy.advisor-provider-extension-read` on a model served by the admitted
+  `antigravity-acp` provider ran on 2026-11-24 with no Pi tool declared at all: the provider builds
+  its `pi-bridge` MCP server only when the host hands it tools for the request and the agent it drives
+  advertises MCP over HTTP, and that child had neither, so it read the file with the provider's own
+  read-only tool. Reading worked and the child wrote nothing, but the write ban held as an instruction
+  rather than as a tool list, and the profile said the Advisor had "one Pi tool, `read`" as if that
+  list were a capability limit. The profile prompt now states that its Pi tool is `read` when the host
+  bridges it, that a provider-served runtime may declare the provider's native tools instead, that
+  opening the path the brief names with a native read-only file tool is acceptable, and that the
+  write and command ban therefore covers native tools too and is instruction-only. The fixed
+  environment rule is unchanged and still opens both profiles. The reading question in `/delegate` for
+  a slot an admitted package serves said that profile runs "with exactly one Pi tool, `read`", and it
+  now says the profile declares `read` as its only Pi tool, that the provider's native tools stay
+  outside that list and may be the ones the child gets, and that only the fixed rule stops it from
+  changing a file. `SECURITY.md`, the configuration page and the limits page carry the same
+  qualification, the configuration page adds that `reading=on` reports the profile that would launch
+  and not what the runtime bridged to the child, and the launch behaviour and the profile's
+  `tools: read` are unchanged.
+
 ## 0.37.3 - 2026-11-29
 
 ### Fixed

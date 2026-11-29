@@ -322,7 +322,10 @@ or the packaged read-only profile when the builtin it replaced was read-only, an
 actually do was measured on 2026-11-27 against `pi-antigravity-acp-provider` `0.1.22`:
 
 - **Pi tools go through the provider's MCP bridge.** The provider starts a loopback `pi-bridge` MCP
-  server and Antigravity calls the child's Pi tools through it. Those calls only complete while the
+  server and Antigravity calls the child's Pi tools through it. The bridge is built only when the host
+  hands the provider tools for that request and the agent it drives advertises MCP over HTTP, so a
+  child where either fails is declared no Pi tool at all and works with the provider's native tools
+  alone, as the reading Advisor did on 2026-11-24. Those calls only complete while the
   provider's permission mode does not ask. With an asking mode the provider turns the request into its
   own permission tool, and a headless child cannot answer it, so every tool comes back denied. The
   mode that does not ask is `/antigravity-acp permissions yolo`, and it applies to the whole Pi agent

@@ -266,8 +266,9 @@ so in the role line (`reading: on, open only the paths the brief names`). The li
 that resolved profile is the reading one, so no profile claims a read it cannot do. An Advisor whose
 model an admitted provider extension serves reads through
 `pi-delegation-policy.advisor-provider-extension-read`, which loads the same package in
-`subagentOnlyExtensions` and adds `read`. The panel asks that question after the package step, and the
-row then shows the package and ` · reads files` together.
+`subagentOnlyExtensions` and declares `read` as its only Pi tool, a declaration qualified in the list
+below. The panel asks that question after the package step, and the row then shows the package and
+` · reads files` together.
 
 The flag belongs to the slot, not to the model. Choosing a model in the selector asks the question
 again and opens on the answer already stored, and **Use global default** runs the same package and
@@ -285,10 +286,15 @@ What that buys and what it does not:
 - The tool is not a path boundary. This extension grants `read`; the host's permission rules decide what
   it may reach, and the profile's instruction to open only paths the brief names is guidance.
 - An Advisor served by an admitted provider extension reads through
-  `pi-delegation-policy.advisor-provider-extension-read`. Its Pi tool list is exactly `read`, so the
-  package's own tool stays filtered out, but the provider's native tools are not on that list: there,
-  the fixed rule and the Reading section are instructions, not a block, and a read the brief did not
-  name is still a read the provider could make.
+  `pi-delegation-policy.advisor-provider-extension-read`. That profile declares exactly one Pi tool,
+  `read`, so the package's own tool stays filtered out. The declaration is what the profile asks for,
+  not what the child always gets: the provider builds its `pi-bridge` MCP server only when the host
+  hands it tools for the request and the agent it drives advertises MCP over HTTP, and a child where
+  either fails is declared no Pi tool at all and opens the file with the provider's own read-only
+  tool. The provider's native tools are never on that list either way, so the fixed rule and the
+  Reading section are instructions there, not a block, and a read the brief did not name is still a
+  read the provider could make. The `reading=on` token of `/delegate status` reports the profile that
+  would launch, not what the runtime bridged to the child.
 - Anthropic's opt-in (`advisor-anthropic-auth`) keeps its own identity and stays tool-free, so reading
   is not offered for it and choosing that model clears the flag for the slot, including through
   **Use global default**. Its adapter closes its own dispatch when the child has any active tool, so a
