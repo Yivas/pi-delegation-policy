@@ -780,7 +780,7 @@ Switching to `enforce` states the same once, in its own words, and names the mod
 > 3 calls, and 3 refused changes in a row stop every change of the task until you write again. When
 > the reviewer cannot answer, an edit inside the working directory runs unreviewed and everything
 > else waits for an Advisor answer. Some blocks will be wrong. You can return to observe at any time.
-> Enter keeps `<provider/id>` in enforce, and Esc or Ctrl+C keeps the previous mode.
+> Enter or Space keeps `<provider/id>` in enforce, and Esc or Ctrl+C keeps the previous mode.
 
 The reviewer never lifts a rule only you can allow, never lifts a hold of the count, never changes a
 permission of the host and never runs in a subagent child.

@@ -17,6 +17,7 @@ import piDelegationPolicy, {
 } from "../src/index.ts";
 import {
   DelegatePanel,
+  PANEL_ACTIONS,
   sameSessionState,
   type DelegatePanelOptions,
   type DelegatePanelResult,
@@ -59,7 +60,12 @@ import {
   readLaunchCorrectionMode,
   writeLaunchCorrectionMode,
 } from "../src/launch-correction-mode.ts";
-import { getGuardModePath, readGuardMode, writeGuardMode } from "../src/guard-mode.ts";
+import {
+  defaultGuardMode,
+  getGuardModePath,
+  readGuardMode,
+  writeGuardMode,
+} from "../src/guard-mode.ts";
 import {
   emptyAdvisorLevelFile,
   getAdvisorLevelPath,
@@ -2863,8 +2869,8 @@ test("the settings list keeps one row per field and one hint block that follows 
   const harness = createPanelHarness({ rows: 60 });
   const item =
     /^[> ] (Intensity|Preference|Small model|Medium model|Large model|Visual Design|Vision|Writing|Context protection|Context advanced|Small thinking|Medium thinking|Large thinking|Visual Design thinking|Advisor|Advisor thinking|Guard consult first|Guard reviewer model|Guard reviewer mode|Launch correction|Apply changes|Save effective configuration as defaults|Reset draft to off|Cancel)/;
-  /** Apply, Save defaults, Reset and Cancel are the four rows after the settings. */
-  const ACTION_ROWS = 4;
+  /** The action rows after the settings are the panel's own list, never a number kept in step here. */
+  const actionRows = PANEL_ACTIONS.length;
   const view = (steps: number) => {
     for (let step = 0; step < steps; step += 1) sendKeys(harness.panel, KEY_DOWN);
     const lines = harness.panel.render(80);
@@ -2875,9 +2881,21 @@ test("the settings list keeps one row per field and one hint block that follows 
   };
 
   const first = view(0);
+  // The count is derived from the panel's own list, so the labels are the oracle: one that is
+  // dropped, renamed or added has to fail here, instead of moving both sides of the count together.
+  const actionLabels = [
+    "Apply changes (no changes)",
+    "Save effective configuration as defaults",
+    "Reset draft to off",
+    "Cancel",
+  ];
+  assert.equal(actionLabels.length, actionRows, "every action of the panel is named here");
+  const renderedRows = first.body.split("\n").map((line) => line.trim());
+  for (const label of actionLabels)
+    assert.ok(renderedRows.includes(label), `${label} renders as its own row`);
   assert.equal(
     first.rows,
-    harness.panel.visibleFields().length + ACTION_ROWS,
+    harness.panel.visibleFields().length + actionRows,
     "one row per field and one per action",
   );
   assert.match(first.body, /When delegation is worth considering/);
@@ -3444,6 +3462,99 @@ test("the editor excludes the main model from the reviewer picker and stores obs
       schemaVersion: 2,
       reviewer: { model: "example/large", mode: "observe" },
     });
+  });
+});
+
+/**
+ * The reason the reviewer row states comes from the host resolver, not from the picker: what
+ * `validateModelReference` answers is what the row names, so a model that is missing, out of scope
+ * or unauthenticated is not all reported as the same thing.
+ */
+test("the reviewer row names the reason the host resolver gives", async () => {
+  await withAgentDirectory(async (directory) => {
+    const configPath = getGlobalConfigPath(directory);
+    await writeConfig(configPath, defaults);
+    await writeGuardMode(
+      { consultBeforeFirstChange: false, reviewer: { model: "example/large", mode: "observe" } },
+      configPath,
+    );
+    // The reviewer acts only in `guard`, so the level is written for the reason to show at all.
+    await writeAdvisorLevelFile({ ...emptyAdvisorLevelFile(), level: "guard" }, configPath);
+    const row = async (options: Parameters<typeof context>[0]) => {
+      let rendered = "";
+      const editor = context({
+        mainModel: model(medium),
+        ...options,
+        runCustom: (component) => {
+          focusField(component, "guardReviewerModel");
+          rendered = component.render(100).join("\n");
+          sendKeys(component, KEY_ESCAPE);
+        },
+      });
+      await openDelegateEditor(editor, { appendEntry: () => undefined } as never);
+      return rendered;
+    };
+    // A model this host does not register, and one outside the session's scope, are both unavailable.
+    assert.match(
+      await row({ registeredModels: [model(small), model(medium)] }),
+      /example\/large · not available · reviewer off/,
+    );
+    assert.match(
+      await row({ scopedModels: [{ model: model(small) }] }),
+      /example\/large · not available · reviewer off/,
+    );
+    // A model that is offered and has no credential is the one reason the row tells apart.
+    assert.match(
+      await row({ authenticated: (candidate: TestModel) => candidate.id !== "large" }),
+      /example\/large · no credential · reviewer off/,
+    );
+    // And the model that can run here is stated as the one that runs.
+    assert.match(await row({}), /example\/large · observing/);
+  });
+});
+
+/**
+ * `delegation-policy.guard.json` is a property of the person running the session, so the reader looks
+ * for it in user scope only. No path of this reader touches `ctx.cwd`, so this case cannot fail on the
+ * code as it stands: it fixes the shape of that lookup, and the unparseable project file below is what
+ * turns red the day a project candidate is added and reported as a broken guard file.
+ */
+test("a guard file in the project directory is never read", async () => {
+  await withAgentDirectory(async (directory) => {
+    const project = await mkdtemp(join(tmpdir(), "pi-delegation-policy-project-"));
+    const file = join(project, "delegation-policy.guard.json");
+    try {
+      await writeFile(
+        file,
+        `${JSON.stringify({ schemaVersion: 2, consultBeforeFirstChange: true })}\n`,
+        "utf8",
+      );
+      const enabling = await loadRuntime({ ...context(), cwd: project });
+      assert.deepEqual(enabling.guardMode, { mode: defaultGuardMode(), invalid: false });
+      assert.match(statusText(enabling), /guard-consult=off \(default\)/);
+      // A project file this reader cannot parse is not even opened: reading it would report the guard
+      // diagnostic and drop the switch to the defaults as a broken file.
+      await writeFile(file, "{ not json", "utf8");
+      const broken = await loadRuntime({ ...context(), cwd: project });
+      assert.deepEqual(broken.guardMode, { mode: defaultGuardMode(), invalid: false });
+      assert.deepEqual(
+        broken.diagnostics.filter((diagnostic) =>
+          /Guard settings are invalid/i.test(diagnostic.message),
+        ),
+        [],
+        "a project guard file is not read, so it is never reported as a broken one",
+      );
+      // The user-scope file is the one that decides, and the project file does not override it.
+      await writeGuardMode(
+        { consultBeforeFirstChange: true, reviewer: { model: null, mode: "off" } },
+        getGlobalConfigPath(directory),
+      );
+      const userScope = await loadRuntime({ ...context(), cwd: project });
+      assert.equal(userScope.guardMode?.mode.consultBeforeFirstChange, true);
+      assert.match(statusText(userScope), /guard-consult=on \(global\)/);
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
   });
 });
 

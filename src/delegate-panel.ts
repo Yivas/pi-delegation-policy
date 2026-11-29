@@ -364,7 +364,7 @@ export interface DelegatePanelOptions {
   onResetContinuity?: () => Promise<{ message: string; type: "info" | "error" }>;
 }
 
-const PANEL_ACTIONS: readonly PanelAction[] = ["apply", "save-defaults", "reset", "cancel"];
+export const PANEL_ACTIONS: readonly PanelAction[] = ["apply", "save-defaults", "reset", "cancel"];
 const CONTINUITY_ACTIONS = ["status", "recover", "reset"] as const;
 type ContinuityAction = (typeof CONTINUITY_ACTIONS)[number];
 const CONTINUITY_LABELS: Record<ContinuityAction, string> = {
@@ -511,7 +511,7 @@ function guardReviewerDisclosure(model: string): string {
  * in `enforce` and says how to decline, because the mode is already staged behind this screen.
  */
 function guardReviewerEnforceConfirm(model: string): string {
-  return `Enforcing means a change the reviewer blocks is not run: the agent has to find another way that stays within what you asked, or consult you. An Advisor answer covers that tool and that target for 3 calls, and 3 refused changes in a row stop every change of the task until you write again. When the reviewer cannot answer, an edit inside the working directory runs unreviewed and everything else waits for an Advisor answer. Some blocks will be wrong. You can return to observe at any time. Enter keeps ${model} in enforce, and Esc or Ctrl+C keeps the previous mode.`;
+  return `Enforcing means a change the reviewer blocks is not run: the agent has to find another way that stays within what you asked, or consult you. An Advisor answer covers that tool and that target for 3 calls, and 3 refused changes in a row stop every change of the task until you write again. When the reviewer cannot answer, an edit inside the working directory runs unreviewed and everything else waits for an Advisor answer. Some blocks will be wrong. You can return to observe at any time. Enter or Space keeps ${model} in enforce, and Esc or Ctrl+C keeps the previous mode.`;
 }
 const GUARD_REVIEWER_MODE_DESCRIPTION =
   "Observing records what the reviewer would have refused and runs every call. Enforcing refuses the call until an Advisor answer covers it. It never lifts a rule only you can allow and it changes no permission of the host. Only a model that exists here with a configured credential can enforce.";
@@ -1126,7 +1126,7 @@ export class DelegatePanel implements Component, Focusable {
         width,
         budget,
         mode.text,
-        "Enter confirms enforcing. Esc or Ctrl+C keeps the previous mode.",
+        "Enter or Space confirms enforcing. Esc or Ctrl+C keeps the previous mode.",
       );
     if (mode.kind === "provider") return this.renderProvider(width, budget, mode);
     if (mode.kind === "advisor-read") return this.renderAdvisorRead(width, budget, mode);
@@ -1163,7 +1163,18 @@ export class DelegatePanel implements Component, Focusable {
     }
     if (!matchesKey(data, "escape") && !matchesKey(data, "ctrl+c")) return;
     if (this.mode.kind === "settings") this.requestClose();
+    // A terminal that shrank under the enforcing confirmation hides its text, not the decision it
+    // staged: declining there puts the previous mode back through the same step the full view uses.
+    else if (this.mode.kind === "guard-reviewer-confirm") this.declineGuardReviewerConfirm();
     else this.mode = { kind: "settings" };
+  }
+
+  /** The one way back from a staged `enforce`, shared by the full view and the compact one. */
+  private declineGuardReviewerConfirm(): void {
+    if (this.mode.kind !== "guard-reviewer-confirm") return;
+    const { model, previous } = this.mode;
+    this.draftGuardMode = { ...this.draftGuardMode, reviewer: { model, mode: previous } };
+    this.mode = { kind: "settings" };
   }
 
   private canRenderDiscardChoices(width: number, rows: number): boolean {
@@ -2033,18 +2044,18 @@ export class DelegatePanel implements Component, Focusable {
       this.mode = { kind: "settings" };
   }
 
-  /** Enforcing only survives an explicit Enter: Escape or Ctrl+C restores the mode it replaced. */
+  /**
+   * Enforcing only survives an explicit Enter or Space: Escape or Ctrl+C restores the mode it
+   * replaced.
+   */
   private handleGuardReviewerConfirmInput(data: string): void {
     if (this.mode.kind !== "guard-reviewer-confirm") return;
-    const { model, previous } = this.mode;
     if (matchesKey(data, "enter") || matchesKey(data, "space")) {
       this.mode = { kind: "settings" };
       return;
     }
-    if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
-      this.draftGuardMode = { ...this.draftGuardMode, reviewer: { model, mode: previous } };
-      this.mode = { kind: "settings" };
-    }
+    if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))
+      this.declineGuardReviewerConfirm();
   }
 
   private handleAdvisorReadInput(data: string): void {

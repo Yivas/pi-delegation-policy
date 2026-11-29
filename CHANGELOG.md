@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Declining the `enforce` confirmation on a terminal too small puts the previous mode back.** The
+  confirmation is opened from the full view and only Escape or Ctrl+C declines it, but the small view
+  returned to the settings list without restoring the mode the confirmation had replaced: the draft
+  stayed on `enforce`, so the next **Apply changes** stored the mode the user had just declined. Both
+  views now decline through the same step, and the small one still accepts nothing: Enter there does
+  no more than it did, because the paragraph that states what enforcing means is not on screen.
+
+### Changed
+
+- **The `enforce` confirmation names both keys that accept it.** Space has always accepted it as
+  Enter does, and the paragraph and the hint named only Enter. Both now say `Enter or Space`, which
+  is the whole change: no key was added and none was taken away.
+
 ## 0.37.4 - 2026-11-29
 
 ### Fixed
@@ -222,9 +239,9 @@
   covered, are capped at 64 like its verdict cache, oldest first.
 - **Guard reviewer model** and **Guard reviewer mode**, two user-scope rows in `/delegate`, off by
   default. The first reuses the role model picker with a `None` entry, hides the main model and
-  shows why a configured model cannot act (`no credential`, `not available`, `same as the main
-model`). Choosing a model states once what travels to its provider, what never does and what it
-  costs. The second switches between `observe`, which only records, and `enforce`, which refuses
+  shows why a configured model cannot act (`no credential`, `not available`, `same as the main model`).
+  Choosing a model states once what travels to its provider, what never does and what it costs. The
+  second switches between `observe`, which only records, and `enforce`, which refuses
   that call until an Advisor answer covers it and asks you after three blocks in a row, behind a
   confirmation that Enter accepts and Escape or Ctrl+C declines. Choosing a model, the same one or
   another, returns the mode to `observe`. Both live in `delegation-policy.guard.json`, schema 2,

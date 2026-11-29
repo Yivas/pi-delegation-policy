@@ -256,11 +256,14 @@ function createPanelHarness(
     mainModel?: DelegatePanelOptions["mainModel"];
     effectiveLevel?: DelegatePanelOptions["effectiveLevel"];
     reviewerModelIssue?: DelegatePanelOptions["reviewerModelIssue"];
+    /** Terminal height, so a case can open a mode tall and then shrink the view under it. */
+    rows?: number;
   } = {},
 ) {
   const done: DelegatePanelResult[] = [];
+  const tui = { terminal: { rows: options.rows ?? 40 }, requestRender: () => undefined };
   const panel = new DelegatePanel({
-    tui: { terminal: { rows: 40 }, requestRender: () => undefined } as never,
+    tui: tui as never,
     theme: {
       fg: (_color: string, text: string) => text,
       bg: (_color: string, text: string) => text,
@@ -283,7 +286,7 @@ function createPanelHarness(
     onDone: (result) => done.push(result),
   });
   panel.focused = true;
-  return { panel, done };
+  return { panel, done, tui };
 }
 
 /** Rows appear and disappear with the configuration, so the focus moves by name, not by count. */
@@ -558,9 +561,13 @@ test("switching to enforce states what a block does", async () => {
   assert.match(confirm, /3 refused changes in a row stop every change of the task until you write/);
   assert.match(confirm, /Some blocks will be wrong/);
   assert.match(confirm, /return to observe at any time/);
-  // The confirmation names the model that would keep enforcing, and says how to decline.
-  assert.match(confirm, /Enter keeps example\/large in enforce/);
-  assert.match(confirm, /Enter confirms enforcing\. Esc or Ctrl\+C keeps the previous mode/);
+  // The confirmation names the model that would keep enforcing, and says how to decline. Space
+  // accepts too, so both keys are named rather than the one that happens to be first.
+  assert.match(confirm, /Enter or Space keeps example\/large in enforce/);
+  assert.match(
+    confirm,
+    /Enter or Space confirms enforcing\. Esc or Ctrl\+C keeps the previous mode/,
+  );
   sendKeys(panel, KEY_ENTER);
   assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode +enforce *$/m);
   sendKeys(panel, "a");
@@ -581,7 +588,7 @@ test("the enforce confirmation can be declined and the previous mode comes back"
     focusField(panel, "guardReviewerMode");
     // Observe, then enforce, then decline: the row never claims a mode the user refused.
     sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
-    assert.match(paragraph(panel), /Enter keeps example\/large in enforce/);
+    assert.match(paragraph(panel), /Enter or Space keeps example\/large in enforce/);
     sendKeys(panel, decline);
     assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode +observe *$/m);
     assert.equal(panel.isDirty(), false, "a declined switch stages nothing");
@@ -589,6 +596,48 @@ test("the enforce confirmation can be declined and the previous mode comes back"
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(saved, [], "nothing is written for a declined confirmation");
   }
+});
+
+test("a confirmation declined on a terminal too small puts the previous mode back", async () => {
+  const saved: GuardMode[] = [];
+  const { panel, tui } = createPanelHarness({
+    guardMode: guardMode({ model: "example/large", mode: "observe" }),
+    onSaveGuardMode: async (mode) => {
+      saved.push(mode);
+      return "saved";
+    },
+  });
+  focusField(panel, "guardReviewerMode");
+  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  assert.match(paragraph(panel), /Enter or Space keeps example\/large in enforce/);
+  // The confirmation is reached from the full view, so this is the one way into the compact path.
+  tui.terminal.rows = 8;
+  assert.match(panel.render(100).join("\n"), /Terminal too small/);
+  // Nothing of the confirmation is readable there, so Escape is the only key the small view takes.
+  sendKeys(panel, KEY_ENTER);
+  assert.match(panel.render(100).join("\n"), /Terminal too small/);
+  sendKeys(panel, KEY_ESCAPE);
+  tui.terminal.rows = 40;
+  assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode +observe *$/m);
+  assert.equal(panel.isDirty(), false, "a declined switch stages nothing");
+  sendKeys(panel, "a");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(saved, [], "nothing is written for a confirmation declined while compact");
+});
+
+test("a notice that does not fit marks the cut instead of losing its tail silently", () => {
+  const { panel } = createPanelHarness({
+    guardMode: guardMode({ model: "example/large", mode: "observe" }),
+    onSaveGuardMode: async () => "unchanged",
+    rows: 9,
+  });
+  focusField(panel, "guardReviewerMode");
+  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  const lines = panel.render(100);
+  const hintAt = lines.findIndex((line) => /Enter or Space confirms enforcing/.test(line));
+  assert.ok(hintAt > 0, "the keys stay on screen even when the paragraph does not fit");
+  assert.equal(lines[hintAt - 1], "", "the hint keeps its own line");
+  assert.match(lines[hintAt - 2] ?? "", / …$/, "the part it could not show is marked");
 });
 
 test("a panel save round-trips the guard settings through the real writer", async () => {
