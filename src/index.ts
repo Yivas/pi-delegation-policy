@@ -757,9 +757,7 @@ function admissionText(entry: AdvisorSetting, state: RuntimeState): string {
     return `; extension=${ANTHROPIC_PROVIDER_PACKAGE}${installed ? `@${installed}` : ""}`;
   }
   const pkg =
-    profile === "admitted"
-      ? admissionFor(state.admissions ?? {}, entry.provider)
-      : undefined;
+    profile === "admitted" ? admissionFor(state.admissions ?? {}, entry.provider) : undefined;
   return pkg ? `; extension=${pkg.package}@${pkg.version}` : "";
 }
 

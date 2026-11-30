@@ -2083,8 +2083,7 @@ export class DelegatePanel implements Component, Focusable {
     // whole setting and the selection is the executor's own, so a profile branch that reads another
     // field cannot leave this copy describing something else.
     const entry = resolveDelegateState(this.global, this.draft).advisors[mode.index];
-    const served =
-      entry !== undefined && advisorProfile(entry, this.draftAdmissions) !== undefined;
+    const served = entry !== undefined && advisorProfile(entry, this.draftAdmissions) !== undefined;
     const description = wrapTextWithAnsi(
       `Advisor ${mode.index + 1} reading. ${served ? ADVISOR_READ_PACKAGE_DESCRIPTION : ADVISOR_READ_DESCRIPTION} A model that cannot accept images will say so instead of describing them, and the host decides which paths read may reach.`,
       width,
