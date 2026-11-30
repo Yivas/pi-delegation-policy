@@ -6,8 +6,10 @@ import test, { after } from "node:test";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { checkSubagentLaunch, inspectSubagentLaunch } from "../src/launch-guard.ts";
 import { ADVISOR_AGENT_NAME, ADVISOR_READ_AGENT_NAME } from "../src/advisor-executor.ts";
-import { ANTHROPIC_ADVISOR_AGENT } from "../src/advisor-anthropic-provider.ts";
 import {
+  ANTHROPIC_ADVISOR_AGENT,
+  ANTHROPIC_ADVISOR_READ_AGENT,
+  ANTHROPIC_PROVIDER_PACKAGE,
   KNOWN_TOOL_SURFACE,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
   PROVIDER_EXTENSION_ADVISOR_READ_AGENT,
@@ -973,6 +975,144 @@ test("the Advisor profiles that load the sibling are checked at launch like any 
     }
   } finally {
     await writeSiblingPackage(PROVIDER_AGENT_DIR);
+  }
+});
+
+// Anthropic's opt-in now names the installed package in static frontmatter, exactly like the admitted
+// provider, so both of its profiles are checked against that install at launch. The manifest version
+// is reported to the status line and never compared: no version admits or refuses anything here.
+test("the Anthropic Advisor profiles are checked against the installed package at launch", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "launch-guard-anthropic-"));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = directory;
+  const managed = join(directory, "npm", "node_modules", ANTHROPIC_PROVIDER_PACKAGE);
+  const pluginRoot = join(directory, "npm", "node_modules", "pi-delegation-policy");
+  const install = async (
+    version: string,
+    packages = [`npm:${ANTHROPIC_PROVIDER_PACKAGE}@3.4.3`],
+  ) => {
+    await rm(managed, { recursive: true, force: true });
+    await mkdir(managed, { recursive: true });
+    await writeFile(
+      join(managed, "package.json"),
+      JSON.stringify({
+        name: ANTHROPIC_PROVIDER_PACKAGE,
+        version,
+        pi: { extensions: ["./index.js"] },
+      }),
+    );
+    await writeFile(join(managed, "index.js"), "export default function () {}\n");
+    await writeFile(join(directory, "settings.json"), JSON.stringify({ packages }));
+  };
+  const anthropicAdvisor = {
+    provider: "anthropic",
+    model: "claude",
+    providerExtension: "anthropic-auth" as const,
+  };
+  // One opt-in, two profiles worth checking: the flag decides which one the call names.
+  const anthropicState = (read: boolean): RuntimeState => {
+    const current = state({ advisors: [anthropicAdvisor] });
+    current.cwd = process.cwd();
+    current.packageRoot = pluginRoot;
+    current.advisorRead = read ? [true] : [];
+    current.advisorEntries = [
+      {
+        index: 0,
+        setting: anthropicAdvisor,
+        status: { kind: "available", model: model(anthropicAdvisor) as never },
+        errors: [],
+      },
+    ];
+    return current;
+  };
+  const calls = [
+    { agent: ANTHROPIC_ADVISOR_AGENT, read: false },
+    { agent: ANTHROPIC_ADVISOR_READ_AGENT, read: true },
+  ].map(({ agent, read }) => ({
+    agent,
+    read,
+    call: { agent, task: "q", model: "anthropic/claude:high" },
+  }));
+  try {
+    // A version no release of this package ever reviewed is installed and still passes.
+    await install("9.9.9");
+    for (const { agent, read, call } of calls) {
+      for (const intensity of ["aggressive", "off"] as const) {
+        const active = anthropicState(read);
+        active.effective.intensity = intensity;
+        assert.equal(
+          inspectSubagentLaunch(structuredClone(call), active).refusal,
+          undefined,
+          `healthy ${agent} with delegation ${intensity}`,
+        );
+      }
+    }
+
+    // The guard's one package serves provider "anthropic", so a model of another provider that
+    // somehow resolves to either half of the pair is refused instead of loading that package for it.
+    // Runtime validation already reports such a slot, which is why this shape has to be built by hand:
+    // the refusal is the defense in depth, not the only check.
+    const foreign = {
+      provider: "foreign",
+      model: "foreign-model",
+      providerExtension: "anthropic-auth" as const,
+    };
+    for (const agent of [ANTHROPIC_ADVISOR_AGENT, ANTHROPIC_ADVISOR_READ_AGENT]) {
+      const current = state({ advisors: [foreign] });
+      current.cwd = process.cwd();
+      current.packageRoot = pluginRoot;
+      current.advisorEntries = [
+        {
+          index: 0,
+          setting: foreign,
+          status: { kind: "available", model: model(foreign) as never },
+          errors: [],
+        },
+      ];
+      const input = { agent, task: "q", model: "foreign/foreign-model:high" };
+      const refused = inspectSubagentLaunch(input, current);
+      assert.equal(refused.refusal?.code, "provider-profile", agent);
+      assert.match(
+        refused.refusal?.message ?? "",
+        /is the profile that serves provider "anthropic"/,
+        agent,
+      );
+      assert.deepEqual(input, { agent, task: "q", model: "foreign/foreign-model:high" });
+    }
+
+    // Installed but not listed by the user in settings: the child would load code you never chose.
+    await install("9.9.9", []);
+    for (const { agent, read, call } of calls) {
+      const refused = inspectSubagentLaunch(structuredClone(call), anthropicState(read));
+      assert.equal(refused.refusal?.code, "provider-profile", agent);
+      assert.match(refused.refusal?.message ?? "", /do not list it/, agent);
+    }
+
+    // Missing install: refused with the cause, and the call is never rewritten into another profile.
+    await rm(managed, { recursive: true, force: true });
+    for (const { agent, read, call } of calls) {
+      const input = structuredClone(call);
+      const refused = inspectSubagentLaunch(input, anthropicState(read));
+      const where = `${agent}`;
+      assert.equal(refused.refusal?.code, "provider-profile", where);
+      assert.match(
+        refused.refusal?.message ?? "",
+        new RegExp(`the Advisor profile "${agent}" loads ${ANTHROPIC_PROVIDER_PACKAGE}`),
+        where,
+      );
+      assert.match(refused.refusal?.message ?? "", /cannot be confirmed/, where);
+      assert.doesNotMatch(
+        refused.refusal?.message ?? "",
+        /was not resolved in this session/,
+        `a refused Advisor names the package cause (${where})`,
+      );
+      assert.deepEqual(input, call, `${agent} is never rewritten`);
+      assert.deepEqual(refused.corrections, [], where);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 });
 

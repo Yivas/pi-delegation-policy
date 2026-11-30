@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,10 +7,14 @@ import test from "node:test";
 import * as sdk from "@earendil-works/pi-coding-agent";
 import { validateRuntime } from "../src/runtime.ts";
 import { DelegatePanel } from "../src/delegate-panel.ts";
-import providerExtension, {
-  locateAdvisorAnthropicProvider,
-} from "../src/advisor-anthropic-provider.ts";
-import { advisorAgentName } from "../src/advisor-executor.ts";
+import guardExtension from "../src/advisor-anthropic-guard.ts";
+import {
+  ANTHROPIC_ADVISOR_AGENT,
+  ANTHROPIC_ADVISOR_READ_AGENT,
+  ANTHROPIC_PROVIDER_PACKAGE,
+} from "../src/advisor-provider-extension.ts";
+import { advisorAgentName, isReadingAdvisorProfile } from "../src/advisor-executor.ts";
+import { locateSiblingPackage } from "../src/provider-package.ts";
 import {
   appendGuardedSessionState,
   getAdvisorExtensionPath,
@@ -257,10 +261,79 @@ test("the profile step after an Anthropic model keeps the selected choice visibl
     await writeFile(process.env.PI_ADVISOR_UI_REPORT, JSON.stringify(frames, null, 2));
 });
 
+// The profile configures one extension, the guard, which loads the installed package itself. The
+// parent's check is only half: an install it cannot confirm leaves the Advisor out before any child
+// exists, and the guard is what keeps a child that did launch from reaching Pi's builtin `anthropic`
+// transport when the package fails there. The manifest version is reported, never compared.
+test("an unconfirmed Anthropic package fails closed and its installed version is only reported", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-provider-package-"));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = directory;
+  const managed = join(directory, "npm", "node_modules", ANTHROPIC_PROVIDER_PACKAGE);
+  const pluginRoot = join(directory, "npm", "node_modules", "pi-delegation-policy");
+  const install = async (
+    version: string,
+    packages = [`npm:${ANTHROPIC_PROVIDER_PACKAGE}@3.4.3`],
+  ) => {
+    await rm(managed, { recursive: true, force: true });
+    await mkdir(managed, { recursive: true });
+    await writeFile(
+      join(managed, "package.json"),
+      JSON.stringify({
+        name: ANTHROPIC_PROVIDER_PACKAGE,
+        version,
+        pi: { extensions: ["./index.js"] },
+      }),
+    );
+    await writeFile(join(managed, "index.js"), "export default function () {}\n");
+    await writeFile(join(directory, "settings.json"), JSON.stringify({ packages }));
+  };
+  try {
+    // A version this package never reviewed is installed and still confirmed: nothing compares it.
+    await install("9.9.9");
+    const located = locateSiblingPackage(directory, pluginRoot, ANTHROPIC_PROVIDER_PACKAGE, {
+      configured: true,
+    });
+    assert.equal(located.ok, true);
+    assert.equal(located.ok ? located.version : undefined, "9.9.9");
+
+    for (const read of [false, true]) {
+      assert.equal(
+        advisorAgentName(opted, {}, read),
+        read ? ANTHROPIC_ADVISOR_READ_AGENT : ANTHROPIC_ADVISOR_AGENT,
+      );
+      assert.equal(isReadingAdvisorProfile(advisorAgentName(opted, {}, read)), read);
+    }
+
+    // Installed but not listed by the user: not confirmed, so nothing is loaded for that Advisor.
+    await install("9.9.9", []);
+    assert.equal(
+      locateSiblingPackage(directory, pluginRoot, ANTHROPIC_PROVIDER_PACKAGE, { configured: true })
+        .ok,
+      false,
+    );
+
+    // Missing install: not confirmed, and no fallback to another profile exists to take.
+    await rm(managed, { recursive: true, force: true });
+    const missing = locateSiblingPackage(directory, pluginRoot, ANTHROPIC_PROVIDER_PACKAGE, {
+      configured: true,
+    });
+    assert.equal(missing.ok, false);
+    assert.match(missing.ok ? "" : missing.message, /cannot be confirmed as installed in/);
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+// The synthetic package below answers with one sentinel text and, in the modes named after the way it
+// fails, refuses to register its transport at all. The guard's own code, the real host resource loader
+// and the real model runtime are used: nothing is stubbed where the property lives.
 const sentinelSource = `export default async function(pi) {
   const mode = process.env.PI_ADVISOR_SYNTHETIC_MODE;
   if (mode === "factory") throw Error("factory sentinel");
-  // The reviewed releases register their provider after awaiting an import.
+  // Reviewed releases register their provider after awaiting an import.
   if (mode === "async") await new Promise((resolve) => setTimeout(resolve, 0));
   const streamSimple = (model) => {
     const message = { role:"assistant", api:model.api, provider:model.provider, model:model.id,
@@ -268,62 +341,58 @@ const sentinelSource = `export default async function(pi) {
       usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}} };
     return { async *[Symbol.asyncIterator](){ yield {type:"done",reason:"stop",message}; }, result:async()=>message };
   };
-  pi.unregisterProvider("anthropic");
-  pi.registerProvider("anthropic",{api:"anthropic-messages",streamSimple});
-  if(mode==="mcp") pi.registerMcpServer("unexpected",{url:"http://127.0.0.1:1"});
-  if(mode==="native") pi.registerProvider({id:"unexpected-native"});
-  if(mode==="virtual") pi.registerVirtualModel({provider:"anthropic",id:"unexpected-virtual",route:()=>{throw Error("must not route");}});
+  // A handler other than session_start, which the guard never invokes.
+  pi.on("before_agent_start",()=>{ process.env.PI_SENTINEL_OTHER_HANDLER = "ran"; });
   pi.on("session_start",()=>{
     if(mode==="start") throw Error("start sentinel");
-    if(mode==="tools") pi.registerTool({name:"unexpected",description:"not allowed",parameters:{type:"object",properties:{}},execute:async()=>({content:[],details:{}})});
-    pi.registerProvider("anthropic-alias",{api:"anthropic-messages",streamSimple});
+    if(mode==="nothing") return;
+    pi.registerProvider("anthropic",{api:"anthropic-messages",streamSimple});
+    // A pass whose package no longer configures the alias: the guard has to withdraw the old one.
+    if(mode!=="alias-drop") pi.registerProvider("anthropic-alias",{api:"anthropic-messages",streamSimple});
+    // A surface the guard must not carry: a tool, a command and an MCP server of the package.
+    if(mode==="surface"){
+      // Tolerated or rejected by the loader runtime, these calls must never reach the child either way.
+      try { pi.registerTool({name:"sentinel-tool",description:"not allowed",parameters:{type:"object",properties:{}},execute:async()=>({content:[],details:{}})}); } catch {}
+      try { pi.registerCommand("sentinel-command",{description:"not allowed",handler:async()=>{}}); } catch {}
+      try { pi.registerMcpServer("sentinel-mcp",{url:"http://127.0.0.1:1"}); } catch {}
+    }
   });
-  pi.registerCommand("anthropic-auth:status",{description:"synthetic only",handler:async()=>{throw Error("diagnostic must never run");}});
 }`;
 
-test("the final adapter uses its real loader and dispatch guard without builtin fallback", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "advisor-provider-runtime-"));
+// One test, two properties: the guard is closed until the sibling package registers its transport,
+// and no path leaves the builtin `anthropic` transport reachable when it does not. The child resolves
+// its model before any `session_start`, which is why the guard registers at factory time.
+test("the guard keeps the builtin anthropic transport closed until the package registers its own", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-guard-runtime-"));
   const previous = process.env.PI_CODING_AGENT_DIR;
   const previousMode = process.env.PI_ADVISOR_SYNTHETIC_MODE;
-  const fetch = globalThis.fetch;
-  let network = 0;
-  globalThis.fetch = async () => {
-    network++;
-    throw Error("network forbidden");
-  };
   process.env.PI_CODING_AGENT_DIR = directory;
-  const packageRoot = join(directory, "npm/node_modules/@gotgenes/pi-anthropic-auth");
+  const packageRoot = join(directory, "npm/node_modules", ANTHROPIC_PROVIDER_PACKAGE);
   await mkdir(join(packageRoot, "src"), { recursive: true });
+  await writeFile(join(packageRoot, "src/index.ts"), sentinelSource);
   const manifest = {
-    name: "@gotgenes/pi-anthropic-auth",
-    version: "3.4.3",
+    name: ANTHROPIC_PROVIDER_PACKAGE,
+    version: "9.9.9",
     pi: { extensions: ["./src/index.ts"] },
   };
-  await writeFile(join(packageRoot, "src/index.ts"), sentinelSource);
   try {
-    for (const mode of [
-      "success",
-      "async",
-      "factory",
-      "start",
-      "tools",
-      "identity",
-      "entry",
-      "mismatch",
-      "active-tools",
-      "mcp",
-      "native",
-      "virtual",
-    ]) {
+    for (const [mode, opens] of [
+      ["success", true],
+      ["async", true],
+      ["factory", false],
+      ["start", false],
+      ["nothing", false],
+      ["entry", false],
+    ] as const) {
       process.env.PI_ADVISOR_SYNTHETIC_MODE = mode;
       await writeFile(
         join(packageRoot, "package.json"),
         JSON.stringify({
           ...manifest,
-          ...(mode === "identity" ? { version: "3.4.2" } : {}),
           ...(mode === "entry" ? { pi: { extensions: ["./src/index.ts", "./extra.ts"] } } : {}),
         }),
       );
+      // Nothing under this test may reach the network, and a builtin fallback would try to.
       const runtime = await sdk.ModelRuntime.create({
         credentials: {
           read: async () => undefined,
@@ -336,21 +405,21 @@ test("the final adapter uses its real loader and dispatch guard without builtin 
         refreshOnCreate: false,
         allowModelNetwork: false,
       });
-      const model = runtime.getModels(mode === "mismatch" ? "openai" : "anthropic")[0]!;
+      const model = runtime.getModels("anthropic")[0]!;
       const handlers = new Map<string, (event: never, ctx: never) => unknown>();
-      const commands: string[] = [];
+      const registered: string[] = [];
       const api = {
-        registerProvider: (name: string, config: sdk.ProviderConfig) =>
-          runtime.registerProvider(name, config),
+        registerProvider: (name: string, config: sdk.ProviderConfig) => {
+          registered.push(name);
+          runtime.registerProvider(name, config);
+        },
         on: (name: string, handler: (event: never, ctx: never) => unknown) => {
           handlers.set(name, handler);
         },
-        registerCommand: (name: string) => {
-          commands.push(name);
-        },
-        getActiveTools: () => (mode === "active-tools" ? ["unexpected"] : []),
       };
-      providerExtension(api as unknown as sdk.ExtensionAPI);
+      guardExtension(api as unknown as sdk.ExtensionAPI);
+      // Registered at factory time, before any session: the builtin transport is already shadowed.
+      assert.deepEqual(registered, ["anthropic"], mode);
       const context = {
         cwd: directory,
         model,
@@ -359,7 +428,6 @@ test("the final adapter uses its real loader and dispatch guard without builtin 
         ui: { notify: () => undefined },
       };
       await handlers.get("session_start")!({ type: "session_start" } as never, context as never);
-      await handlers.get("before_agent_start")!({} as never, context as never);
       const answer = await runtime
         .streamSimple(
           model,
@@ -367,91 +435,171 @@ test("the final adapter uses its real loader and dispatch guard without builtin 
           { apiKey: "synthetic-memory-only", env: {}, maxTokens: 1 },
         )
         .result();
-      if (mode === "success" || mode === "async") {
+      if (opens) {
         assert.equal(answer.stopReason, "stop", mode);
-        assert.deepEqual(answer.content, [{ type: "text", text: "FINAL_PROVIDER_SENTINEL" }]);
-        assert.deepEqual(commands, ["anthropic-auth:status"]);
+        assert.deepEqual(answer.content, [{ type: "text", text: "FINAL_PROVIDER_SENTINEL" }], mode);
+        // The package's own alias is registered, and only from its own configuration.
+        assert.deepEqual(registered, ["anthropic", "anthropic-alias"], mode);
       } else {
         assert.equal(answer.stopReason, "error", mode);
         assert.match(answer.errorMessage ?? "", /Advisor provider unavailable/, mode);
+        assert.deepEqual(registered, ["anthropic"], `${mode} registers nothing from the package`);
       }
-      assert.equal(network, 0);
     }
-    await rm(join(packageRoot, "package.json"));
-    assert.equal(locateAdvisorAnthropicProvider(directory).ok, false);
+    // With no installed package at all, the same closed guard is what the child gets.
+    process.env.PI_ADVISOR_SYNTHETIC_MODE = "success";
+    await rm(packageRoot, { recursive: true, force: true });
+    const runtime = await sdk.ModelRuntime.create({
+      credentials: {
+        read: async () => undefined,
+        list: async () => [],
+        modify: async (_provider, change) => change(undefined),
+        delete: async () => undefined,
+      },
+      modelsPath: null,
+      modelsStorePath: join(directory, "models-missing.json"),
+      refreshOnCreate: false,
+      allowModelNetwork: false,
+    });
+    const model = runtime.getModels("anthropic")[0]!;
+    const handlers = new Map<string, (event: never, ctx: never) => unknown>();
+    const api = {
+      registerProvider: (name: string, config: sdk.ProviderConfig) =>
+        runtime.registerProvider(name, config),
+      on: (name: string, handler: (event: never, ctx: never) => unknown) => {
+        handlers.set(name, handler);
+      },
+    };
+    guardExtension(api as unknown as sdk.ExtensionAPI);
+    const context = {
+      cwd: directory,
+      model,
+      isProjectTrusted: () => false,
+      hasUI: false,
+      ui: { notify: () => undefined },
+    };
+    await handlers.get("session_start")!({ type: "session_start" } as never, context as never);
+    const answer = await runtime
+      .streamSimple(
+        model,
+        { messages: [] },
+        { apiKey: "synthetic-memory-only", env: {}, maxTokens: 1 },
+      )
+      .result();
+    assert.equal(answer.stopReason, "error");
+    assert.match(answer.errorMessage ?? "", /Advisor provider unavailable/);
   } finally {
-    globalThis.fetch = fetch;
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previous;
     if (previousMode === undefined) delete process.env.PI_ADVISOR_SYNTHETIC_MODE;
     else process.env.PI_ADVISOR_SYNTHETIC_MODE = previousMode;
-    await rm(directory, { recursive: true, force: true });
+    delete process.env.PI_SENTINEL_OTHER_HANDLER;
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 });
 
-test("final provider location rejects path escape, project shadowing and unavailable public APIs", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "advisor-provider-location-"));
+// The guard is a provider hand-off, not a package loader: what the package would add to a child as a
+// tool, a command, an MCP server or a second handler stays on the guard's private runtime. One pass
+// per session_start is the other half: a transport or alias from an earlier pass is withdrawn before
+// the next one can open, whatever that pass ends up loading.
+test("the guard carries provider registrations only and withdraws an earlier pass", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-guard-surface-"));
   const previous = process.env.PI_CODING_AGENT_DIR;
+  const previousMode = process.env.PI_ADVISOR_SYNTHETIC_MODE;
   process.env.PI_CODING_AGENT_DIR = directory;
-  const root = join(directory, "npm/node_modules/@gotgenes/pi-anthropic-auth");
-  const method = sdk.DefaultPackageManager.prototype.getInstalledPath;
+  const packageRoot = join(directory, "npm/node_modules", ANTHROPIC_PROVIDER_PACKAGE);
+  await mkdir(join(packageRoot, "src"), { recursive: true });
+  await writeFile(join(packageRoot, "src/index.ts"), sentinelSource);
+  await writeFile(
+    join(packageRoot, "package.json"),
+    JSON.stringify({
+      name: ANTHROPIC_PROVIDER_PACKAGE,
+      version: "9.9.9",
+      pi: { extensions: ["./src/index.ts"] },
+    }),
+  );
   try {
-    await mkdir(join(root, "src"), { recursive: true });
-    await writeFile(
-      join(root, "package.json"),
-      JSON.stringify({
-        name: "@gotgenes/pi-anthropic-auth",
-        version: "3.4.3",
-        pi: { extensions: ["./src/index.ts"] },
-      }),
+    const runtime = await sdk.ModelRuntime.create({
+      credentials: {
+        read: async () => undefined,
+        list: async () => [],
+        modify: async (_provider, change) => change(undefined),
+        delete: async () => undefined,
+      },
+      modelsPath: null,
+      modelsStorePath: join(directory, "models-surface.json"),
+      refreshOnCreate: false,
+      allowModelNetwork: false,
+    });
+    const model = runtime.getModels("anthropic")[0]!;
+    const handlers = new Map<string, (event: never, ctx: never) => unknown>();
+    const providers: string[] = [];
+    const withdrawn: string[] = [];
+    // Everything else a package could register into a child, recorded so its absence is asserted.
+    const surfaces: string[] = [];
+    const api = {
+      registerProvider: (name: string, config: sdk.ProviderConfig) => {
+        providers.push(name);
+        runtime.registerProvider(name, config);
+      },
+      unregisterProvider: (name: string) => {
+        withdrawn.push(name);
+        runtime.unregisterProvider(name);
+      },
+      registerTool: () => surfaces.push("tool"),
+      registerCommand: () => surfaces.push("command"),
+      registerMcpServer: () => surfaces.push("mcp"),
+      on: (name: string, handler: (event: never, ctx: never) => unknown) => {
+        handlers.set(name, handler);
+      },
+    };
+    guardExtension(api as unknown as sdk.ExtensionAPI);
+    const context = {
+      cwd: directory,
+      model,
+      isProjectTrusted: () => false,
+      hasUI: false,
+      ui: { notify: () => undefined },
+    };
+    const answer = () =>
+      runtime
+        .streamSimple(
+          model,
+          { messages: [] },
+          { apiKey: "synthetic-memory-only", env: {}, maxTokens: 1 },
+        )
+        .result();
+
+    // A package that registers a tool, a command and an MCP server still opens only its provider.
+    process.env.PI_ADVISOR_SYNTHETIC_MODE = "surface";
+    await handlers.get("session_start")!({ type: "session_start" } as never, context as never);
+    assert.deepEqual(
+      providers,
+      ["anthropic", "anthropic-alias"],
+      "the package's own surface never reaches the child; its provider and alias do",
     );
-    await writeFile(join(root, "src/index.ts"), "throw Error('must not import');");
-    assert.equal(locateAdvisorAnthropicProvider(directory).ok, true);
-    // Only reviewed releases: 3.4.4 and 3.6.0 are admitted, an unreviewed one is not.
-    for (const [version, ok] of [
-      ["3.4.4", true],
-      ["3.4.5", false],
-      ["3.4.3", true],
-      ["3.6.0", true],
-      ["3.6.1", false],
-    ] as const) {
-      await writeFile(
-        join(root, "package.json"),
-        JSON.stringify({
-          name: "@gotgenes/pi-anthropic-auth",
-          version,
-          pi: { extensions: ["./src/index.ts"] },
-        }),
-      );
-      assert.equal(locateAdvisorAnthropicProvider(directory).ok, ok, version);
-    }
-    // The cases below must fail for their own reason, never because the version is rejected.
-    await writeFile(
-      join(root, "package.json"),
-      JSON.stringify({
-        name: "@gotgenes/pi-anthropic-auth",
-        version: "3.6.0",
-        pi: { extensions: ["./src/index.ts"] },
-      }),
-    );
-    assert.equal(locateAdvisorAnthropicProvider(directory).ok, true);
-    Reflect.set(sdk.DefaultPackageManager.prototype, "getInstalledPath", undefined);
-    assert.equal(locateAdvisorAnthropicProvider(directory).ok, false);
-    Reflect.set(sdk.DefaultPackageManager.prototype, "getInstalledPath", method);
-    const project = join(directory, ".pi/npm/node_modules/@gotgenes/pi-anthropic-auth");
-    await mkdir(project, { recursive: true });
-    assert.equal(locateAdvisorAnthropicProvider(directory).ok, false);
-    await rm(project, { recursive: true });
-    await rm(join(root, "src"), { recursive: true });
-    const outside = join(directory, "outside");
-    await mkdir(outside);
-    await writeFile(join(outside, "index.ts"), "throw Error('outside must not import');");
-    await symlink(outside, join(root, "src"), process.platform === "win32" ? "junction" : "dir");
-    assert.equal(locateAdvisorAnthropicProvider(directory).ok, false);
+    assert.deepEqual(surfaces, [], "no tool, command or MCP server crosses the guard");
+    assert.equal(await handlers.has("before_agent_start"), false, "only session_start is invoked");
+    assert.equal(process.env.PI_SENTINEL_OTHER_HANDLER, undefined);
+    assert.equal((await answer()).stopReason, "stop");
+
+    // Second pass: the package stops configuring the alias, so the one the first pass added goes.
+    process.env.PI_ADVISOR_SYNTHETIC_MODE = "alias-drop";
+    await handlers.get("session_start")!({ type: "session_start" } as never, context as never);
+    assert.deepEqual(withdrawn, ["anthropic-alias"], "the stale alias is withdrawn");
+
+    // Third pass: the package registers nothing, so the transport of the second pass is gone too.
+    process.env.PI_ADVISOR_SYNTHETIC_MODE = "nothing";
+    await handlers.get("session_start")!({ type: "session_start" } as never, context as never);
+    const failed = await answer();
+    assert.equal(failed.stopReason, "error", "a failed reload cannot serve an earlier transport");
+    assert.match(failed.errorMessage ?? "", /Advisor provider unavailable/);
   } finally {
-    Reflect.set(sdk.DefaultPackageManager.prototype, "getInstalledPath", method);
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previous;
+    if (previousMode === undefined) delete process.env.PI_ADVISOR_SYNTHETIC_MODE;
+    else process.env.PI_ADVISOR_SYNTHETIC_MODE = previousMode;
+    delete process.env.PI_SENTINEL_OTHER_HANDLER;
     await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 });

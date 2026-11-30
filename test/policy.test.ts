@@ -2593,7 +2593,8 @@ test("status reports the advisor token and its provenance without renaming exist
     statusText(reading({ ...defaults, advisor })),
     /advisor-1=example\/advisor; profile=pi-delegation-policy\.advisor-read; reading=on;/,
   );
-  // Anthropic's opt-in keeps its tool-free profile, so the same stored flag reads off.
+  // Anthropic's opt-in is now the same pair as any other packaged provider, so the flag reads on
+  // through its own reading profile, and the status reports the installed package it loads.
   assert.match(
     statusText(
       reading({
@@ -2603,7 +2604,7 @@ test("status reports the advisor token and its provenance without renaming exist
         ],
       }),
     ),
-    /advisor-1=anthropic\/advisor; profile=pi-delegation-policy\.advisor-anthropic-auth; reading=off;/,
+    /advisor-1=anthropic\/advisor; profile=pi-delegation-policy\.advisor-anthropic-auth-read; reading=on;.*extension=@gotgenes\/pi-anthropic-auth/,
   );
   const admitted = reading({ ...defaults, advisor });
   admitted.admissions = { example: { package: REVIEWED_PACKAGE.package, version: "1.0.0" } };
@@ -4025,6 +4026,7 @@ test("public package contents exclude private planning, tests, archives, and old
     "LICENSE",
     "README.md",
     "SECURITY.md",
+    "agents/pi-delegation-policy.advisor-anthropic-auth-read.md",
     "agents/pi-delegation-policy.advisor-anthropic-auth.md",
     "agents/pi-delegation-policy.advisor-provider-extension-read.md",
     "agents/pi-delegation-policy.advisor-provider-extension.md",
@@ -4038,7 +4040,7 @@ test("public package contents exclude private planning, tests, archives, and old
     "package.json",
     "schema/delegation-policy.schema.json",
     "src/agent-launch.ts",
-    "src/advisor-anthropic-provider.ts",
+    "src/advisor-anthropic-guard.ts",
     "src/advisor-async.ts",
     "src/advisor-consult.ts",
     "src/advisor-gate.ts",
@@ -4196,6 +4198,7 @@ test("every packaged profile that must not change state opens with the fixed env
 
   for (const file of [
     "pi-delegation-policy.advisor.md",
+    "pi-delegation-policy.advisor-anthropic-auth-read.md",
     "pi-delegation-policy.advisor-anthropic-auth.md",
     "pi-delegation-policy.advisor-provider-extension.md",
     "pi-delegation-policy.advisor-provider-extension-read.md",
@@ -5842,14 +5845,15 @@ test("the global-default row asks the reading question and keeps the answer of a
   await apply(reading.panel);
   assert.deepEqual(saved, [], "nothing changed, so nothing is written");
 
-  // Anthropic's opt-in cannot read, so a flag inherited here would claim a read that never happens,
-  // and there is no question to ask: this row lands back on the list.
-  const blind = harness({ provider: "anthropic", model: "claude" });
-  focusField(blind.panel, "advisor");
-  sendKeys(blind.panel, KEY_ENTER, KEY_ENTER);
-  assert.doesNotMatch(blind.panel.render(100).join("\n"), /Advisor 1 (reading|profile)/);
-  await apply(blind.panel);
-  assert.deepEqual(saved, [[false]]);
+  // Anthropic's opt-in is the same shape as any other packaged provider: it asks the reading
+  // question too, because both halves of its pair load the installed package.
+  const served = harness({ provider: "anthropic", model: "claude" });
+  focusField(served.panel, "advisor");
+  sendKeys(served.panel, KEY_ENTER, KEY_ENTER);
+  assert.match(served.panel.render(100).join("\n"), /Advisor 1 reading/);
+  sendKeys(served.panel, KEY_ESCAPE);
+  await apply(served.panel);
+  assert.deepEqual(saved, [], "nothing changed, so nothing is written");
 });
 
 test("the global-default row on a served Advisor asks for its package and then for reading", async () => {
@@ -5968,7 +5972,7 @@ test("the global-default row still settles the package of a served Advisor in to
   assert.deepEqual(admissions, [], "the admission did not change, so it is not rewritten");
 });
 
-test("the global-default row on an Anthropic Advisor clears that slot's flag and asks nothing", async () => {
+test("the global-default row on an Anthropic Advisor keeps its flag and asks for reading", async () => {
   const saved: boolean[][] = [];
   const claude: ModelRef = { provider: "anthropic", model: "claude" };
   const harness = createPanelHarness({
@@ -5983,18 +5987,23 @@ test("the global-default row on an Anthropic Advisor clears that slot's flag and
   });
   focusField(harness.panel, "advisor2");
   sendKeys(harness.panel, KEY_ENTER, KEY_ENTER);
-  assert.doesNotMatch(
+  assert.match(
     harness.panel.render(120).join("\n"),
-    /Advisor 2 (reading|profile)/,
-    "that profile has no question to ask",
+    /Advisor 2 reading/,
+    "the Anthropic pair reads, so the question is asked here too",
   );
-  // Back on the list: the row is what the panel renders when it asks nothing.
+  sendKeys(harness.panel, KEY_ESCAPE);
+  // Back on the list: the slot kept the capability it already had, and the row says so. The global
+  // entry carries no opt-in, so the row names the model and the read only.
   focusField(harness.panel, "advisor2");
-  assert.match(harness.panel.render(160).join("\n"), /^> Advisor 2\s+anthropic\/claude\s*$/m);
+  assert.match(
+    harness.panel.render(160).join("\n"),
+    /^> Advisor 2\s+anthropic\/claude · reads files\s*$/m,
+  );
   sendKeys(harness.panel, "a");
   await new Promise((resolve) => setImmediate(resolve));
-  // The flag describes a capability the slot lost, and the file drops the trailing `false`.
-  assert.deepEqual(saved, [[true, false]]);
+  // Nothing about the capability changed, so the file is not rewritten.
+  assert.deepEqual(saved, []);
 });
 
 test("the global-default row with no global entry removes that slot instead of asking", () => {
@@ -6046,7 +6055,7 @@ test("escaping the package step still asks the reading question", () => {
   ]);
 });
 
-test("a model that cannot read clears its own flag and keeps the ones after it", async () => {
+test("a model that now reads keeps its own flag and the ones after it", async () => {
   const saved: boolean[][] = [];
   const harness = createPanelHarness({
     rows: 30,
@@ -6071,20 +6080,26 @@ test("a model that cannot read clears its own flag and keeps the ones after it",
   });
   focusField(harness.panel, "advisor");
   // Open the selector, skip the three pinned rows and pick the Anthropic model, which sorts first: it
-  // keeps its own tool-free profile, so reading is not offered for it and only its own flag is cleared.
+  // keeps the flag it had, because the profile it now runs can read, and it asks for its profile.
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  // Leaving the profile step keeps the profile it already had and returns to the list.
   sendKeys(harness.panel, KEY_ESCAPE);
   const rows = harness.panel.render(100).join("\n");
   assert.match(rows, /Advisor 1\s+anthropic\/claude-sonnet/, "the model changed");
   assert.match(
     rows,
-    /Advisor 3\s+example\/third · reads files/,
-    "clearing a flag never truncates the list of flags: the third Advisor still reads",
+    /Advisor 1\s+anthropic\/claude-sonnet · reads files/,
+    "the flag survives a model change, and the row still claims it",
   );
-  // The one flag that turns off reaches the file, and the ones after it are still there.
+  assert.match(
+    rows,
+    /Advisor 3\s+example\/third · reads files/,
+    "a model change never truncates the list of flags: the third Advisor still reads",
+  );
+  // No flag changed, so no file is rewritten and every stored flag stays as it was.
   sendKeys(harness.panel, "a");
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(saved, [[false, false, true]]);
+  assert.deepEqual(saved, []);
 });
 
 test("the block names the reading profile in both places and never claims a read it cannot do", () => {
@@ -6118,15 +6133,26 @@ test("the block names the reading profile in both places and never claims a read
   // The plain profile is not named anywhere, so no second sentence contradicts the role line.
   assert.doesNotMatch(reading, /"pi-delegation-policy\.advisor"/);
 
-  // A provider-dependent profile keeps its identity, so the slot cannot read even with the flag on.
+  // A packaged provider keeps its identity and reads through its own reading profile: the pair
+  // differs only in the Pi tool its frontmatter allows, so the line names the one that would run.
   const dependent = buildDelegationPolicy(
     readingState({ advisors: [{ ...advisor, providerExtension: "anthropic-auth" }] }),
   );
-  assert.match(dependent ?? "", /agent profile: "pi-delegation-policy\.advisor-anthropic-auth"/);
-  assert.doesNotMatch(dependent ?? "", /reading: on/);
+  assert.match(
+    dependent ?? "",
+    /agent profile: "pi-delegation-policy\.advisor-anthropic-auth-read"/,
+  );
+  assert.match(dependent ?? "", /reading: on, open only the paths the brief names/);
   assert.match(
     dependent ?? "",
     /using the exact packaged agent profile specified in each Advisor role line/,
+  );
+  // With the flag off the same slot names the tool-free half of the pair.
+  assert.match(
+    buildDelegationPolicy(
+      readingState({ advisors: [{ ...advisor, providerExtension: "anthropic-auth" }] }, []),
+    ) ?? "",
+    /agent profile: "pi-delegation-policy\.advisor-anthropic-auth"/,
   );
 
   // An admitted provider reads through its own profile now, and the line keeps saying that the

@@ -12,9 +12,15 @@ import {
   readAdvisorRead,
   writeAdvisorRead,
 } from "../src/advisor-read-mode.ts";
-import { ADVISOR_READ_AGENT_NAME, advisorAgentName } from "../src/advisor-executor.ts";
+import {
+  ADVISOR_READ_AGENT_NAME,
+  advisorAgentName,
+  isReadingAdvisorProfile,
+} from "../src/advisor-executor.ts";
 import { ADVISOR_AGENT_NAME } from "../src/advisor-executor.ts";
 import {
+  ANTHROPIC_ADVISOR_AGENT,
+  ANTHROPIC_ADVISOR_READ_AGENT,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
   PROVIDER_EXTENSION_ADVISOR_READ_AGENT,
   REVIEWED_PACKAGE,
@@ -66,12 +72,17 @@ test("reading selects its own profile and never replaces a provider-dependent on
   assert.equal(advisorAgentName(plain, {}, false), ADVISOR_AGENT_NAME);
   assert.equal(advisorAgentName(plain, {}, true), ADVISOR_READ_AGENT_NAME);
 
+  // Anthropic's opt-in has its own reading variant: both profiles load the installed package, so the
+  // only difference between them is the Pi tool the frontmatter allows.
   const anthropic = {
     provider: "anthropic",
     model: "claude",
     providerExtension: "anthropic-auth" as const,
   };
-  assert.equal(advisorAgentName(anthropic, {}, true), advisorAgentName(anthropic, {}, false));
+  assert.equal(advisorAgentName(anthropic, {}, false), ANTHROPIC_ADVISOR_AGENT);
+  assert.equal(advisorAgentName(anthropic, {}, true), ANTHROPIC_ADVISOR_READ_AGENT);
+  assert.equal(isReadingAdvisorProfile(ANTHROPIC_ADVISOR_READ_AGENT), true);
+  assert.equal(isReadingAdvisorProfile(ANTHROPIC_ADVISOR_AGENT), false);
 
   // An admitted provider serves a reading profile too: a provider that was not offered the question
   // is no longer the rule, and the flag decides between its two profiles like any other slot's.
@@ -137,4 +148,24 @@ test("the reading profile for an admitted provider keeps the package and one too
   assert.match(body, /^## Reading$/m);
   assert.doesNotMatch(body, /read files/);
   assert.match(body, /Open only the paths the brief names/);
+});
+
+// The Anthropic pair is the same shape with another package: the tool-free profile declares no tool,
+// the reading one declares exactly `read`, and both name the installed package. The tool list is the
+// profile's whole capability, so nothing here adds a tool the frontmatter does not state.
+test("the two Anthropic profiles declare their own tool list and the same installed package", async () => {
+  for (const [file, tools] of [
+    ["pi-delegation-policy.advisor-anthropic-auth.md", ""],
+    ["pi-delegation-policy.advisor-anthropic-auth-read.md", " read"],
+  ] as const) {
+    const profile = await readFile(new URL(`../agents/${file}`, import.meta.url), "utf8");
+    const frontmatter = profile.slice(0, profile.indexOf("\n---", 3));
+    assert.match(frontmatter, new RegExp(`^name: ${file.slice(0, -3)}$`, "m"), file);
+    assert.match(frontmatter, new RegExp(`^tools:${tools}$`, "m"), file);
+    // The one configured extension is the guard, which loads the package itself and keeps the
+    // builtin transport closed until that package registered its own.
+    assert.match(frontmatter, /^extensions: \.\.\/src\/advisor-anthropic-guard\.ts$/m, file);
+    assert.doesNotMatch(frontmatter, /^subagentOnlyExtensions:/m, file);
+    assert.doesNotMatch(frontmatter, /^tools: .*,/m, `${file} declares no second tool`);
+  }
 });

@@ -18,11 +18,10 @@ import {
 } from "./agent-launch.ts";
 import { MAX_ADVISORS, type AdvisorSetting, type ThinkingLevelName } from "./types.ts";
 import type { ConsultationAttempt } from "./advisor-log.ts";
+import { ANTHROPIC_GUARD_EXTENSION } from "./advisor-anthropic-guard.ts";
 import {
   ANTHROPIC_ADVISOR_AGENT,
-  ANTHROPIC_ADVISOR_EXTENSION,
-} from "./advisor-anthropic-provider.ts";
-import {
+  ANTHROPIC_ADVISOR_READ_AGENT,
   isPackagedAdmission,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
   PROVIDER_EXTENSION_ADVISOR_READ_AGENT,
@@ -249,9 +248,9 @@ export function advisorProfile(
 
 /**
  * The profile a launch must name. Reading is a separate profile rather than a launch option, because the
- * child's tools come from the profile and nothing here may pass tool overrides. Anthropic's own opt-in
- * keeps its identity and stays tool-free: its adapter closes its dispatch when the child has any active
- * tool, so a reading profile there would not run at all.
+ * child's tools come from the profile and nothing here may pass tool overrides. Every profile whose
+ * provider is served by an installed package has a reading variant, Anthropic's opt-in included: the
+ * package loads either way, so the pair differs only in the Pi tool its frontmatter allows.
  */
 export function advisorAgentName(
   setting: Pick<AdvisorSetting, "provider" | "model" | "providerExtension">,
@@ -260,7 +259,7 @@ export function advisorAgentName(
 ): string {
   switch (advisorProfile(setting, admissions)) {
     case "anthropic-auth":
-      return ANTHROPIC_ADVISOR_AGENT;
+      return canRead ? ANTHROPIC_ADVISOR_READ_AGENT : ANTHROPIC_ADVISOR_AGENT;
     case "admitted":
       return canRead ? PROVIDER_EXTENSION_ADVISOR_READ_AGENT : PROVIDER_EXTENSION_ADVISOR_AGENT;
     default:
@@ -274,15 +273,24 @@ export function advisorAgentName(
  * instead of recomputing the answer from the flag.
  */
 export function isReadingAdvisorProfile(agent: string): boolean {
-  return agent === ADVISOR_READ_AGENT_NAME || agent === PROVIDER_EXTENSION_ADVISOR_READ_AGENT;
+  return (
+    agent === ADVISOR_READ_AGENT_NAME ||
+    agent === PROVIDER_EXTENSION_ADVISOR_READ_AGENT ||
+    agent === ANTHROPIC_ADVISOR_READ_AGENT
+  );
 }
+/** The profile file the host parses, which is also the base of its relative sibling entry. */
+const ANTHROPIC_AGENT_PATH = fileURLToPath(
+  new URL("../agents/pi-delegation-policy.advisor-anthropic-auth.md", import.meta.url),
+);
 const ANTHROPIC_DEFINITION: AgentLaunchDefinition<AdvisorRequest, string> = {
   ...DEFINITION,
   agentName: ANTHROPIC_ADVISOR_AGENT,
-  agentPath: fileURLToPath(
-    new URL("../agents/pi-delegation-policy.advisor-anthropic-auth.md", import.meta.url),
-  ),
-  configuredExtensions: [ANTHROPIC_ADVISOR_EXTENSION],
+  agentPath: ANTHROPIC_AGENT_PATH,
+  // The profile configures one extension, the guard, which loads the installed package itself. The
+  // contract expects that file, not a registry source: the guard is what keeps the builtin transport
+  // out of reach, so a launch that resolves to anything else is not this profile.
+  configuredExtensions: [ANTHROPIC_GUARD_EXTENSION],
 };
 /** The profile file the host parses, which is also the base of its relative sibling entry. */
 const PROVIDER_EXTENSION_AGENT_PATH = fileURLToPath(
@@ -514,6 +522,10 @@ export type AdvisorExecutorDependencies = AgentLaunchDependencies & {
  *
  * The group holds the journal lock for its whole duration. That is what makes a continuation safe
  * across processes: a second instance cannot resume a thread the first one still owns.
+ *
+ * The two reading profiles are chosen by a role launch, which the host performs by name, so this
+ * executor only ever launches the three tool-free definitions: in tool mode reading is off for every
+ * slot, and that is what keeps `consult_advisor` on the tool-free profile.
  */
 export class AdvisorExecutor {
   private readonly launches: AgentLaunch<AdvisorRequest, string>[];

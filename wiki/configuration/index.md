@@ -264,19 +264,20 @@ with trailing offs dropped so "none" has one representation. Turned on, that slo
 `pi-delegation-policy.advisor-read`, a profile whose only tool is `read`, and the injected block says
 so in the role line (`reading: on, open only the paths the brief names`). The line states it only when
 that resolved profile is the reading one, so no profile claims a read it cannot do. An Advisor whose
-model an admitted provider extension serves reads through
-`pi-delegation-policy.advisor-provider-extension-read`, which loads the same package in
-`subagentOnlyExtensions` and declares `read` as its only Pi tool, a declaration qualified in the list
-below. The panel asks that question after the package step, and the row then shows the package and
-` · reads files` together.
+model a packaged provider serves reads through that package's reading half,
+`pi-delegation-policy.advisor-provider-extension-read` for an admitted provider and
+`pi-delegation-policy.advisor-anthropic-auth-read` for Anthropic's opt-in. Both declare `read` as
+their only Pi tool, a declaration qualified in the list below, and both load their provider's package:
+the admitted one through `subagentOnlyExtensions`, the Anthropic pair through its guard. The panel asks that question after the package step, and the row then shows the package
+and ` · reads files` together.
 
 The flag belongs to the slot, not to the model. Choosing a model in the selector asks the question
 again and opens on the answer already stored, and **Use global default** runs the same package and
 reading steps as a hand-picked model, so inheriting the model asks it too. A slot re-pointed by
 `/delegate advisor N …` keeps the flag as it is. An Advisor moved onto an admitted provider can
 therefore be reading before the question is asked, and the row says ` · reads files` while that is
-true. A slot moved to Anthropic's opt-in is the exception: the panel clears the flag there, and one
-left by a command stays inert, because that profile cannot read.
+true, and a slot moved to Anthropic's opt-in keeps its flag for the same reason: both halves of that
+pair load the package and differ only in the tool their frontmatter allows.
 
 What that buys and what it does not:
 
@@ -295,10 +296,16 @@ What that buys and what it does not:
   Reading section are instructions there, not a block, and a read the brief did not name is still a
   read the provider could make. The `reading=on` token of `/delegate status` reports the profile that
   would launch, not what the runtime bridged to the child.
-- Anthropic's opt-in (`advisor-anthropic-auth`) keeps its own identity and stays tool-free, so reading
-  is not offered for it and choosing that model clears the flag for the slot, including through
-  **Use global default**. Its adapter closes its own dispatch when the child has any active tool, so a
-  reading profile there would not run.
+- Anthropic's opt-in (`advisor-anthropic-auth`, with `advisor-anthropic-auth-read` for reading) is
+  the same pair with another package: the parent checks the same managed install, exact name, absence
+  of a link, single internal entry and presence in your settings, and reports the installed version in
+  `/delegate status` without enforcing it. Each half configures the guard described above, which
+  loads that package inside the child and keeps the builtin `anthropic` transport closed until it
+  registered its own. The admitted pair needs no such guard, because its provider is not a builtin:
+  a failed load there leaves a model nothing can serve instead of a transport that answers anyway.
+  The same qualification applies: the declared `read` is what the profile asks for, the provider may
+  bridge nothing and open the file with its own read-only tool, and the fixed rule is what forbids a
+  write.
 
 ## Advisor content filter
 
@@ -504,28 +511,37 @@ for the signals and the retention of the executor and its provider.
 
 The default profile remains `pi-delegation-policy.advisor`, with no configured tools or extensions.
 Choosing an `anthropic` model in an **Advisor** row asks for the profile: **Standard** or an
-explicit **Anthropic auth 3.4.3/3.4.4/3.6.0** opt-in. Escape keeps the profile that entry already had. The opt-in
-selects the separate package profile `pi-delegation-policy.advisor-anthropic-auth` in both role and
-tool mode. The model stays unchanged; role launches remain background. In configuration this is
+explicit **Anthropic auth package** opt-in. Escape keeps the profile that entry already had. The
+opt-in selects the packaged pair `pi-delegation-policy.advisor-anthropic-auth` and
+`pi-delegation-policy.advisor-anthropic-auth-read`, in tool and role mode alike. The model stays
+unchanged; role launches remain background. In configuration this is
 `providerExtension: "anthropic-auth"` on that Advisor entry, available in schema 10. Absence means
 the standard profile. Only provider `anthropic` is supported; an incompatible selection is an
 Advisor error, never a fallback to the standard profile or another model.
 
-This option runs the installed `@gotgenes/pi-anthropic-auth` **3.4.3**, **3.4.4** or **3.6.0** extension as trusted host
-code. Its normal global/project configuration, startup hook, provider aliases and
-`/anthropic-auth:status` command are retained. That command may query account information when
-explicitly invoked; initialization and availability checks never invoke it. The extension uses
-normal provider authentication; this package does not copy credentials or perform login. Empty
-model tools do not sandbox the provider code.
+This option runs the installed `@gotgenes/pi-anthropic-auth` extension as trusted host code. Each
+profile configures one extension of this package, `src/advisor-anthropic-guard.ts`: it holds the
+`anthropic` provider with a transport that throws, loads that package in the child, and opens the
+provider only once the package registered its own, so a failed load fails the call instead of
+streaming through Pi's builtin `anthropic` transport. Its normal global/project configuration,
+startup hook and provider aliases are kept; only provider registrations cross into the child, so the
+package's tools, commands, MCP servers, renderers and other handlers stay on the guard's private
+loader and `/anthropic-auth:status` is not available inside an Advisor child, which runs in print
+mode anyway. The extension uses the provider's normal authentication, so the child holds whatever
+credentials this Pi installation holds for it; this package does not copy credentials or perform
+login. Empty model tools do not sandbox the provider code.
 
 Only a managed user install resolved by Pi under its agent directory's `npm/node_modules` is
-supported. The exact manifest, single entry and canonical path must match. Project candidates,
-legacy installs, unexpected entries, missing packages and incompatible host APIs make this Advisor
-unavailable. Nothing is installed automatically and other Advisors remain independent. The check
-loads no provider code while Advisor is off. It does not inventory irrelevant legacy copies; version
-labels are not signatures, and a resolution-to-load race remains. A persistent dispatch guard keeps
-initialization errors from silently choosing builtin transport. No provider payload or headers are
-reimplemented.
+supported, and the parent checks the same facts it checks for an admitted provider: the managed root,
+the exact package name, no link, a single extension entry inside the package, and that package listed
+in your own Pi settings. Project candidates, legacy installs, unexpected entries, an unlisted package
+and a missing package make this Advisor unavailable. The installed version is read and reported in
+`/delegate status` as `extension=@gotgenes/pi-anthropic-auth@<installed>` and nothing refuses on it:
+no version is enforced and no content is compared, which is what keeps a provider update from needing
+a release of this one. Nothing is installed automatically and other Advisors remain independent. The
+check loads no provider code while Advisor is off, it does not inventory irrelevant legacy copies,
+version labels are not signatures, and a resolution-to-load race remains. No provider payload or
+headers are reimplemented.
 One bounded fresh/background real-provider consultation completed on Pi 1.4.0 with pi-subagents
 0.83.1. Launch metadata showed the prompt runtime and provider bridge, no required extensions and no
 observed tool calls. Fork, `consult_advisor` and other builds were not validated by that run.
@@ -1279,7 +1295,7 @@ fails closed rather than falling back to another model, provider, or executor.
 | Pi                                      | `>=0.87.1`                                                                                                                      | The extension needs the per-request hook that this floor introduced, so earlier Pi is unsupported.                                                                             |
 | `pi-subagents` (Advisor `tool`, reader) | stable SemVer `>=0.76.1`, no upper bound                                                                                        | `unavailable` text or `reader-unavailable`, before any request                                                                                                                 |
 | `@gotgenes/pi-permission-system`        | only `33.0.3` is admitted, and only when the host adds it                                                                       | The reader rejects the extra runtime and returns `reader-unavailable`                                                                                                          |
-| `@gotgenes/pi-anthropic-auth`           | only `3.4.3`, `3.4.4`, or `3.6.0` is admitted, and only when the opt-in is selected                                             | That Advisor is unavailable, with no fallback to the standard profile                                                                                                          |
+| `@gotgenes/pi-anthropic-auth`           | the managed user install, exact package name, no link, one internal entry and listed in your settings; required only when the opt-in is selected, and no version is admitted or compared | That Advisor is unavailable with the cause, with no fallback to the standard profile                                                                                          |
 | `@earendil-works/pi-ai`                 | the copy this extension resolves must export `providers/all` (`getBuiltinModels`), which exists in `0.84.3`, the declared floor | An older copy fails the import when the extension loads; that same copy decides what the launch check finds, so a model it does not carry keeps the `provider-profile` refusal |
 
 ### Downgrade

@@ -13,6 +13,36 @@
 
 ### Changed
 
+- **Anthropic's opt-in keeps one small guard instead of its old adapter.** Both of its profiles now
+  configure `src/advisor-anthropic-guard.ts`, which takes the `anthropic` provider at factory time
+  with a transport that throws, loads the installed `@gotgenes/pi-anthropic-auth` itself, and hands
+  that provider over only once the package registered its own transport. The child resolves its
+  model before any `session_start`, and `anthropic` is also a builtin provider, so a package that
+  fails to load would otherwise stream through Pi's own transport: the wrong billing path, invisible
+  to this extension. The guard is what rules that out, and it is the guard, not the absence of code
+  in the child, that the documentation now relies on. What the adapter used to enforce and no longer
+  does is the exact-release table: the parent reads and reports the installed version in
+  `/delegate status` as `extension=@gotgenes/pi-anthropic-auth@<installed>`, and nothing refuses on
+  it, so a provider update no longer waits for a release of this one. What the parent still checks is
+  the install itself, identical for both packaged providers: the managed `npm/node_modules` root, the
+  exact package name, no link, a single extension entry inside the package, and the package listed in
+  your own Pi settings; the guard repeats the same facts minus the settings listing, from inside the
+  child. The old active-tools guard is deliberately not restored, because reading has to work. The
+  guard's loaded-surface check went with the adapter: what can reach a model is each profile's own
+  tool allowlist.
+- **The Anthropic Advisor can read.** A new packaged profile
+  `pi-delegation-policy.advisor-anthropic-auth-read` is the same frontmatter with `tools: read`, so a
+  slot on the opt-in takes the reading question in `/delegate` like any other, keeps its flag across
+  a model change instead of having it cleared, and shows ` · Anthropic auth · reads files` in its
+  row. The tool list is what the profile declares, not what the child always receives: as documented
+  for the admitted provider since `0.37.4`, a provider-served runtime may bridge no Pi tool at all
+  and open the file with its own read-only one, so the fixed environment rule, not the list, is what
+  forbids a write, and `reading=on` in the status reports the profile that would launch. The
+  opt-in's credentials are the ones the provider already uses in the child, and the package registers
+  the `anthropic` provider there as trusted host code once the guard lets it. A model of another
+  provider named with one of these two profiles is refused at launch instead of loading that package
+  for a model it cannot serve, and the status line stops reporting a version read before a package
+  was removed or replaced.
 - **The `enforce` confirmation names both keys that accept it.** Space has always accepted it as
   Enter does, and the paragraph and the hint named only Enter. Both now say `Enter or Space`, which
   is the whole change: no key was added and none was taken away.

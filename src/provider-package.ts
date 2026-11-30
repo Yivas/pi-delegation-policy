@@ -9,8 +9,12 @@ export const PACKAGE_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)
 /** An npm package pinned to one exact version. */
 export type ProviderPackage = { package: string; version: string };
 export type PackageLocation = { ok: true; entry: string } | { ok: false };
-/** A sibling package that a packaged profile can load, or why it cannot. */
-export type SiblingLocation = { ok: true; entry: string } | { ok: false; message: string };
+/**
+ * A sibling package that a packaged profile can load, with the version its manifest reports, or why it
+ * cannot. The version is information for the status line only: nothing compares it.
+ */
+export type SiblingLocation =
+  { ok: true; entry: string; version?: string } | { ok: false; message: string };
 
 // Bare or scoped npm names only: anything else could turn the name into a path outside node_modules.
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
@@ -154,15 +158,18 @@ function samePath(left: string, right: string): boolean {
 }
 
 /**
- * Whether the installed sibling a packaged profile names can actually be loaded: it is the managed
- * user install, it is not a link, it declares exactly one extension entry inside itself and your own
- * settings list that package. Version and content are not checked, by decision: the profile loads
- * the installed package, so a provider update no longer waits for a release of this one. The message
- * carries the one cause that failed, because each cause has a different remedy.
+ * Whether the managed user install a packaged profile loads can actually be loaded: it is not a link,
+ * it declares exactly one extension entry inside itself and, when asked, your own settings list that
+ * package. Version and content are not checked, by decision: the profile loads the installed package,
+ * so a provider update no longer waits for a release of this one. The message carries the one cause
+ * that failed, because each cause has a different remedy.
+ *
+ * This is the half a child can repeat on its own: the guard the Anthropic profiles configure runs
+ * inside the child, where that package is not the profile's sibling, so only the install itself can
+ * be confirmed there.
  */
-export function locateSiblingPackage(
+export function locateManagedPackage(
   cwd: string,
-  pluginRoot: string,
   pkg: string,
   options: { configured?: boolean } = {},
 ): SiblingLocation {
@@ -172,16 +179,6 @@ export function locateSiblingPackage(
     const agentDir = sdk.getAgentDir();
     const modules = resolve(agentDir, "npm/node_modules");
     const managed = resolve(modules, pkg);
-    // The profile resolves its entry against the directory of the agent file, so a package that is
-    // not installed there (a checkout, a project install, git) points somewhere else entirely. Both
-    // sides are compared as real paths, because the agent directory or a segment of it may itself be
-    // reached through a link, and case-sensitively only where the filesystem is.
-    const declared = resolve(realPathOr(resolve(pluginRoot, "..")), pkg);
-    if (!samePath(declared, resolve(realPathOr(modules), pkg)))
-      return {
-        ok: false,
-        message: `the packaged profile resolves "${pkg}" relative to the file it is installed as, and that path cannot be confirmed as Pi's managed user package (${modules}); install it as a user package, or the profile cannot load that provider extension`,
-      };
     if (!existsSync(managed))
       return {
         ok: false,
@@ -226,7 +223,42 @@ export function locateSiblingPackage(
         ok: false,
         message: `"${pkg}" is installed but your Pi settings do not list it; add it as a user package so only code you chose runs in the child`,
       };
-    return { ok: true, entry };
+    // Reported, never enforced: a manifest without one installs and loads the same.
+    return {
+      ok: true,
+      entry,
+      ...(typeof manifest.version === "string" ? { version: manifest.version } : {}),
+    };
+  } catch {
+    return { ok: false, message: `"${pkg}" cannot be read as an installed package` };
+  }
+}
+
+/**
+ * Whether the installed sibling a packaged profile names can actually be loaded. The profile resolves
+ * that entry against the directory of the agent file, so a package installed anywhere else (a
+ * checkout, a project install, git) points at a different path than the managed install the parent
+ * reads; that arithmetic is checked here and the install itself by `locateManagedPackage`.
+ */
+export function locateSiblingPackage(
+  cwd: string,
+  pluginRoot: string,
+  pkg: string,
+  options: { configured?: boolean } = {},
+): SiblingLocation {
+  try {
+    if (!PACKAGE_NAME.test(pkg) || !hasPublicPackageApis())
+      return { ok: false, message: `"${pkg}" cannot be checked as an installed package here` };
+    const modules = resolve(sdk.getAgentDir(), "npm/node_modules");
+    // Both sides are compared as real paths, because the agent directory or a segment of it may
+    // itself be reached through a link, and case-sensitively only where the filesystem is.
+    const declared = resolve(realPathOr(resolve(pluginRoot, "..")), pkg);
+    if (!samePath(declared, resolve(realPathOr(modules), pkg)))
+      return {
+        ok: false,
+        message: `the packaged profile resolves "${pkg}" relative to the file it is installed as, and that path cannot be confirmed as Pi's managed user package (${modules}); install it as a user package, or the profile cannot load that provider extension`,
+      };
+    return locateManagedPackage(cwd, pkg, options);
   } catch {
     return { ok: false, message: `"${pkg}" cannot be read as an installed package` };
   }

@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { locateAdvisorAnthropicProvider } from "./advisor-anthropic-provider.ts";
 import {
+  ANTHROPIC_PROVIDER_PACKAGE,
   isPackagedAdmission,
   KNOWN_TOOL_SURFACE,
   REVIEWED_PACKAGE,
@@ -121,6 +121,11 @@ export type RuntimeState = {
   }>;
   /** Provider ids an extension registered in this session. The registry names no package. */
   extensionProviders?: readonly string[];
+  /**
+   * Installed version of each package a packaged profile loads, by package name, for the status line
+   * only. It is reported as information: nothing compares it and nothing is refused because of it.
+   */
+  providerPackageVersions?: Record<string, string>;
   /**
    * The working directory and the running package root the launch check repeats the sibling check
    * with, at launch time, so a package removed or replaced after validation is refused instead of
@@ -418,6 +423,9 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
   // Re-resolving must keep the sidecar entries; without them every optional role disappears.
   state.effective = resolveDelegateState(state.global, state.session, state.roleEntries);
   state.modelStatuses.clear();
+  // A version read in an earlier pass describes an install that may be gone: the status line must
+  // report this pass or nothing, never a stale number beside a real error.
+  state.providerPackageVersions = {};
   state.runtimeErrors = [];
   state.advisorErrors = [];
   state.advisorWarnings = [];
@@ -454,8 +462,15 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
             `${label} Anthropic provider extension requires provider anthropic; the configured model is unchanged.`,
           );
         else if (status.kind === "available") {
-          const location = locateAdvisorAnthropicProvider(ctx.cwd);
-          if (!location.ok) errors.push(location.message);
+          const located = locateSiblingPackage(ctx.cwd, PACKAGE_ROOT, ANTHROPIC_PROVIDER_PACKAGE, {
+            configured: true,
+          });
+          if (!located.ok)
+            errors.push(
+              `${label} Anthropic provider extension ${ANTHROPIC_PROVIDER_PACKAGE} cannot be loaded: ${located.message}.`,
+            );
+          else if (located.version)
+            state.providerPackageVersions[ANTHROPIC_PROVIDER_PACKAGE] = located.version;
         }
       } else if (status.kind === "available") {
         const check = providerExtensionCheck(ctx, label, setting, state.admissions ?? {});

@@ -930,6 +930,11 @@ test("Advisors 2 and 3 appear in order, pick their profile with the model and st
     ordinary,
     { ...claude, providerExtension: "anthropic-auth" },
   ]);
+  // The Anthropic opt-in is a profile that reads, so the reading question follows it like any other
+  // packaged provider's, and its default Off leaves the slot as it was.
+  assert.match(view(), /Advisor 3 reading/);
+  send(enter);
+  assert.doesNotMatch(view(), /reads files/);
   assert.match(view(), /^> Advisor 3\s+anthropic\/claude · Anthropic auth\s*$/m);
   focus("advisorLaunch");
   send(enter, down, down, enter);

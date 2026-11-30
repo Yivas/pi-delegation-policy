@@ -10,9 +10,6 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AdvisorExecutor, ADVISOR_AGENT_NAME, advisorAgentName } from "../src/advisor-executor.ts";
 import {
   ANTHROPIC_ADVISOR_AGENT,
-  ANTHROPIC_ADVISOR_EXTENSION,
-} from "../src/advisor-anthropic-provider.ts";
-import {
   PROVIDER_EXTENSION_ADVISOR_AGENT,
   REVIEWED_PACKAGE,
 } from "../src/advisor-provider-extension.ts";
@@ -982,7 +979,7 @@ test("tool without valid Advisors reports existing causes by Advisor and does no
     [
       [{ provider: "anthropic", model: "synthetic", providerExtension: "anthropic-auth" as const }],
       [{ ...models[0]!, provider: "anthropic", id: "synthetic" }],
-      /Advisor 1: Advisor provider unavailable: requires the exact managed-user/,
+      /Advisor 1: Advisor Anthropic provider extension @gotgenes\/pi-anthropic-auth cannot be loaded/,
     ],
   ] as const) {
     const run = await harness({ ...base, advisors: advisors.length ? [...advisors] : undefined }, [
@@ -2264,7 +2261,17 @@ const PROVIDER_PROFILES = [
     providerExtension: "anthropic-auth" as const,
     agent: ANTHROPIC_ADVISOR_AGENT,
     file: "../agents/pi-delegation-policy.advisor-anthropic-auth.md",
-    extension: ANTHROPIC_ADVISOR_EXTENSION,
+    // The profile configures its guard, which loads the installed package itself, so the host reports
+    // the absolute path that literal resolves to. Written as that arithmetic, never with the helper.
+    extension: resolve(
+      dirname(
+        fileURLToPath(
+          new URL("../agents/pi-delegation-policy.advisor-anthropic-auth.md", import.meta.url),
+        ),
+      ),
+      "../src",
+      "advisor-anthropic-guard.ts",
+    ),
     provider: "anthropic",
   },
   {

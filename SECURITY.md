@@ -137,17 +137,21 @@ parent never inspects the provider code.
 
 The parent checks the installed sibling, not the code: the managed user install, the package name, an
 unlinked directory with exactly one extension entry inside it, and that your own settings list the
-package. The check runs at every launch that loads a packaged profile, including the two Advisor
-profiles that serve an admitted provider, and it reads package metadata only. One race stays open and is not claimed closed: the child loads the package
-after the check returns, so a package removed, replaced or re-linked in that interval is loaded by a
-child the parent approved a moment earlier. Nothing repeats the check inside the child, and the
-registry attributes no provider to a package, so a homonymous package that does not register the
-provider passes the parent and fails in the child. No version and no content are compared, because
+package. The check runs at every launch that loads a packaged profile, including the four Advisor
+profiles that serve a packaged provider, and it reads package metadata only. One race stays open and is not claimed closed: the child loads the package
+after the check returns, so a package removed, replaced or re-linked in that interval is missing by
+the time the child loads it. What happens then is not a builtin fallback for the Anthropic pair: its
+profile configures a guard extension, described below, which holds the `anthropic` provider closed
+until the package registers its own transport there. The registry also attributes no provider to a
+package, so a homonymous package that does not register the provider passes the parent and fails in
+the child; for the Anthropic pair the guard is what turns that failure into an error instead of the
+builtin transport. No version and no content are compared, because
 the profile loads the installed package, which is what stops a provider update from needing a release
 of this one. Antigravity also keeps native tools that bypass Pi's tool list and Pi's permission system
 entirely, including for the Advisor 3 profile whose Pi tool list is empty: nothing on the Pi side
 disables them. Every packaged profile that must not change state (`advisor`, `advisor-anthropic-auth`,
-`advisor-provider-extension`, `advisor-provider-extension-read`, `advisor-read`,
+`advisor-anthropic-auth-read`, `advisor-provider-extension`, `advisor-provider-extension-read`,
+`advisor-read`,
 `context-shunt-inline-reader`, `bulk-reader` and
 `reader-antigravity-acp`) now opens its system prompt with a fixed environment rule: never create,
 modify, move or delete a file, and never run a command, with any tool at all, the Pi tools or the
@@ -234,12 +238,30 @@ Thread continuity, the private content-free journal, and their locks are describ
 
 ### Optional provider code
 
-A per-Advisor `providerExtension: "anthropic-auth"` opt-in selects the separate
-`pi-delegation-policy.advisor-anthropic-auth` profile. It admits only a managed-user installation of
-`@gotgenes/pi-anthropic-auth` 3.4.3, 3.4.4, or 3.6.0 with the exact manifest, a single internal entry,
-and the canonical path, and it inherits no ambient extensions. The provider's normal configuration,
-startup hook, aliases, and account diagnostic command are trusted code with normal authentication and
-filesystem access. Zero model tools is not a sandbox.
+A per-Advisor `providerExtension: "anthropic-auth"` opt-in selects the packaged pair
+`pi-delegation-policy.advisor-anthropic-auth` and `pi-delegation-policy.advisor-anthropic-auth-read`.
+Both configure one extension of this package, `src/advisor-anthropic-guard.ts`, and nothing else. The
+guard takes the `anthropic` provider at factory time with a transport that throws, loads the installed
+`@gotgenes/pi-anthropic-auth` itself, and hands that provider over only once the package registered its
+own transport: a failed load leaves the child with an error, never with Pi's builtin `anthropic`
+transport. That is the property, and it is the guard that provides it, not the absence of code in the
+child. It holds while the guard itself loads: the profiles list it under `extensions:`, so a missing
+or broken file of this package is one `Extension error` line in the child and the session continues,
+and that child resolves `anthropic/<model>` on Pi's builtin transport. Declaring the guard among the
+child's required extensions would make the host throw instead, and it is not done because that listing
+is per session: every child of the session would load this guard, a wider reach than the two Advisor
+profiles need. The guard confirms the install only, from inside the child: managed root, exact package
+name, no link, one entry inside the package, and no version compared. The parent checks the same facts plus
+one more, that your own Pi settings list that package, and it does so before any child exists; the
+installed version is read and reported in `/delegate status` as information only, no content is
+compared, and a manifest this package never reviewed loads like any other. Both profiles inherit no
+ambient extensions. The provider's normal configuration, startup hook and aliases are trusted code
+with the provider's normal authentication, so the child holds the credentials the parent's Pi
+installation holds for it, and the guard hands the child the `anthropic` provider that package
+registered. Only provider registrations cross into the child: the package's tools, commands, MCP
+servers, renderers and every handler other than `session_start` stay on the guard's private loader,
+so its `/anthropic-auth:status` diagnostic is not available inside an Advisor child, which runs in
+print mode anyway. Zero model tools is not a sandbox.
 
 **Advisor reading.** Reading is off by default and turned on per Advisor slot, stored in
 `delegation-policy.advisor-read.json`. It applies to role launches: `consult_advisor`, the tool launch,
@@ -263,10 +285,27 @@ no Pi tool at all, and a role launch observed on 2026-11-24 against `pi-antigrav
 happened, and the write ban still held, as an instruction. Native tools bypass the Pi list entirely
 either way, so file access there is not bounded to one audited builtin: the fixed rule's write ban
 covers the provider's native tools too, and a brief that only names a path does not bound the
-provider's own reach. Anthropic's opt-in keeps its own identity and stays tool-free, so reading is never
-available there, because its adapter closes its dispatch when the child has any active tool. The diagnostic is never invoked during
-initialization, and failed initialization keeps a closed dispatch guard rather than falling back to
-builtin transport. Version labels are not signatures, and the resolution-to-load race remains. A saved
+provider's own reach. Anthropic's opt-in has the same pair: the reading half declares `read` as its
+only Pi tool and is qualified exactly as above, so a provider-served runtime may bridge no Pi tool at
+all and the fixed rule is what forbids a write. A missing or unconfirmed package leaves that Advisor
+unavailable with the cause named by the parent, and a package that disappears between that check and
+the child's own load leaves the guard closed, so the call fails instead of reaching the builtin
+transport. Version labels are not signatures, and the resolution-to-load race remains: what the guard
+rules out is the silent fallback, not the race.
+
+The guard covers the two profiles that name it, and nothing else. An agent of yours or of the project
+that declares `subagentOnlyExtensions` for a package serving a provider Pi also ships as a builtin,
+such as `anthropic`, has no guard, so a package that fails to load there falls back to the builtin
+transport exactly as these profiles would without it. This extension checks the install of the
+profiles it launches and cannot see, or refuse, what somebody else's agent file loads: that residual
+belongs to the agent's own declaration and to the host, not to a control this package can enforce.
+The same holds for the host build: the guard's provider registration reaches the child's model
+resolution before the model is resolved, which was verified on `pi-subagents` 0.89.1, and the
+admitted floor is `>=0.76.1` with no upper bound, so older builds are not covered by that evidence.
+Withdrawing the previous pass's aliases also needs `pi.unregisterProvider` on the extension API of
+that host: the installed build has it, its absence across the admitted floor is unverified, and a host
+without it throws in the handler after the transport was already cleared, so the child fails closed
+instead of serving an earlier transport. A saved
 opt-in silences every Advisor on downgrade to `0.22.2`, while ordinary delegation and the ContextShunt
 reader are unchanged.
 

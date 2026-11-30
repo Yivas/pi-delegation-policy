@@ -50,6 +50,7 @@ import {
 import { registerChildExtensions, type AgentLaunchEventBus } from "./agent-launch.ts";
 import { readAdvisorExtensions, setAdvisorChildExtensions } from "./advisor-extensions.ts";
 import { admissionFor } from "./provider-admissions.ts";
+import { ANTHROPIC_PROVIDER_PACKAGE } from "./advisor-provider-extension.ts";
 import {
   enabledRoles,
   inspectSubagentLaunch,
@@ -745,9 +746,18 @@ function thinkingToken(policy: ThinkingPolicy | undefined): string {
   return "level" in policy ? `fixed:${policy.level}` : `range:${policy.min}..${policy.max}`;
 }
 
+/**
+ * The provider package a slot's profile loads, with the version that was read from the install. The
+ * admission names the package, and its installed version is reported as it is: nothing compares it.
+ */
 function admissionText(entry: AdvisorSetting, state: RuntimeState): string {
+  const profile = advisorProfile(entry, state.admissions);
+  if (profile === "anthropic-auth") {
+    const installed = state.providerPackageVersions?.[ANTHROPIC_PROVIDER_PACKAGE];
+    return `; extension=${ANTHROPIC_PROVIDER_PACKAGE}${installed ? `@${installed}` : ""}`;
+  }
   const pkg =
-    advisorProfile(entry, state.admissions) === "admitted"
+    profile === "admitted"
       ? admissionFor(state.admissions ?? {}, entry.provider)
       : undefined;
   return pkg ? `; extension=${pkg.package}@${pkg.version}` : "";

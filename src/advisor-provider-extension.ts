@@ -1,14 +1,24 @@
 /**
  * The packaged profiles that load a provider extension the review admitted, and the one table that
- * maps a provider to them.
+ * maps a provider to them. Anthropic's opt-in is one more such pair, selected per Advisor slot
+ * instead of per provider admission, and it takes a different route into the child.
  *
- * The child resolves its model and its provider before any extension `session_start` runs, so a
- * loader inside the child can never register a provider in time. The host therefore loads the
- * reviewed package itself, because each profile names it in `subagentOnlyExtensions` by the relative
- * path that resolves to the installed sibling. The checks that remain live are in the parent: the
- * admission is validated when it is written and when an Advisor is routed to this profile, and the
- * sibling identity is checked for every launch that needs the package. The child has no equivalent
- * check, and nothing in this module may claim one.
+ * The child resolves its model before any extension `session_start` runs, so a package that only
+ * registers there cannot be the one Pi resolves. The admitted pair therefore names its package in
+ * `subagentOnlyExtensions`, and the host loads it in the child by the relative path that resolves
+ * to the installed sibling; its provider is not a builtin, so a package that fails to load leaves a
+ * model nothing can serve rather than another transport that answers.
+ *
+ * The Anthropic pair cannot rely on that: `anthropic` is a builtin, so a package that failed to load
+ * would still be answered by Pi's own transport, on a different billing path and invisibly to this
+ * package. Each of its profiles configures `../src/advisor-anthropic-guard.ts` instead, which takes
+ * the provider at factory time with a throwing transport and opens it only once the package
+ * registered its own.
+ *
+ * What both routes keep in the parent: the admission is validated when it is written and when an
+ * Advisor is routed to its profile, and the install is checked for every launch that needs it. That
+ * check reads metadata from outside the child; what happens inside it is the guard's business, and
+ * only for a child whose profile names the guard.
  */
 export const PROVIDER_EXTENSION_ADVISOR_AGENT = "pi-delegation-policy.advisor-provider-extension";
 /**
@@ -18,6 +28,22 @@ export const PROVIDER_EXTENSION_ADVISOR_AGENT = "pi-delegation-policy.advisor-pr
  */
 export const PROVIDER_EXTENSION_ADVISOR_READ_AGENT =
   "pi-delegation-policy.advisor-provider-extension-read";
+
+/**
+ * The package the Anthropic opt-in loads. The pair's profiles do not name it themselves: they
+ * configure the guard, which loads this installed package inside the child and hands it the
+ * `anthropic` provider once that package registered its own transport. The parent checks the
+ * installed identity, and the guard repeats it from inside; neither compares a version.
+ */
+export const ANTHROPIC_PROVIDER_PACKAGE = "@gotgenes/pi-anthropic-auth";
+export const ANTHROPIC_ADVISOR_AGENT = "pi-delegation-policy.advisor-anthropic-auth";
+/** The same Anthropic profile with one tool, `read`, so it can open the path its brief names. */
+export const ANTHROPIC_ADVISOR_READ_AGENT = "pi-delegation-policy.advisor-anthropic-auth-read";
+
+/** Whether a profile name is one of the two that load the Anthropic package. */
+export function isAnthropicAdvisorProfile(agent: string): boolean {
+  return agent === ANTHROPIC_ADVISOR_AGENT || agent === ANTHROPIC_ADVISOR_READ_AGENT;
+}
 
 /**
  * The packages the review covered, one profile each, and the single tool of each one that could

@@ -6,14 +6,16 @@ import {
 } from "@earendil-works/pi-ai";
 import { getBuiltinModels, type BuiltinProvider } from "@earendil-works/pi-ai/providers/all";
 import { ADVISOR_AGENT_NAME, ADVISOR_READ_AGENT_NAME } from "./advisor-executor.ts";
-import { ANTHROPIC_ADVISOR_AGENT } from "./advisor-anthropic-provider.ts";
 import {
+  ANTHROPIC_ADVISOR_AGENT,
+  ANTHROPIC_ADVISOR_READ_AGENT,
+  ANTHROPIC_PROVIDER_PACKAGE,
+  isAnthropicAdvisorProfile,
   packagedProfileFor,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
   PROVIDER_EXTENSION_ADVISOR_READ_AGENT,
   REVIEWED_PACKAGE,
   reviewedPackageFor,
-  type ReviewedPackage,
 } from "./advisor-provider-extension.ts";
 import { locateSiblingPackage } from "./provider-package.ts";
 import { DEFAULT_LAUNCH_CORRECTION_MODE } from "./launch-correction-mode.ts";
@@ -45,6 +47,7 @@ const ADVISOR_AGENTS: ReadonlySet<string> = new Set([
   ADVISOR_AGENT_NAME,
   ADVISOR_READ_AGENT_NAME,
   ANTHROPIC_ADVISOR_AGENT,
+  ANTHROPIC_ADVISOR_READ_AGENT,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
   PROVIDER_EXTENSION_ADVISOR_READ_AGENT,
 ]);
@@ -767,7 +770,10 @@ function builtinServes(provider: string, modelId: string): boolean {
  * included, because all of them name their package in static frontmatter. What it still cannot cover
  * is the child's own load, which happens after this returns.
  */
-function siblingFailure(state: RuntimeState, reviewed: ReviewedPackage): string | undefined {
+function siblingFailure(
+  state: RuntimeState,
+  reviewed: { provider: string; package: string },
+): string | undefined {
   const cwd = state.cwd;
   const pluginRoot = state.packageRoot;
   if (cwd === undefined || pluginRoot === undefined)
@@ -775,7 +781,7 @@ function siblingFailure(state: RuntimeState, reviewed: ReviewedPackage): string 
   const located = locateSiblingPackage(cwd, pluginRoot, reviewed.package, { configured: true });
   return located.ok
     ? undefined
-    : `provider "${reviewed.provider}" needs ${reviewed.package} where the packaged profile resolves it: ${located.message}`;
+    : `provider "${reviewed.provider}" needs ${reviewed.package} where the child loads it: ${located.message}`;
 }
 
 /**
@@ -803,6 +809,27 @@ function providerProfilePlan(
     return why
       ? refused(
           `the Advisor profile "${agent}" loads ${REVIEWED_PACKAGE.package}, and that cannot be confirmed: ${why}`,
+        )
+      : { kind: "resolved" };
+  }
+  // Anthropic's opt-in configures one extension, its guard, which loads the installed package in the
+  // child and hands it the `anthropic` provider only when that package registered its own transport.
+  // The launch therefore confirms two facts: the model comes from that provider, so the guard's one
+  // package can serve it, and the install is the one the guard will find. No version is compared.
+  if (isAnthropicAdvisorProfile(agent)) {
+    const slash = base.indexOf("/");
+    const modelProvider = slash > 0 ? base.slice(0, slash) : "";
+    if (modelProvider !== "anthropic")
+      return refused(
+        `agent "${agent}" is the profile that serves provider "anthropic" through ${ANTHROPIC_PROVIDER_PACKAGE}, and model "${base}" is not from that provider; name an Advisor model of "anthropic" or use a profile that fits the model`,
+      );
+    const why = siblingFailure(state, {
+      provider: "anthropic",
+      package: ANTHROPIC_PROVIDER_PACKAGE,
+    });
+    return why
+      ? refused(
+          `the Advisor profile "${agent}" loads ${ANTHROPIC_PROVIDER_PACKAGE} through its guard, and that cannot be confirmed: ${why}`,
         )
       : { kind: "resolved" };
   }

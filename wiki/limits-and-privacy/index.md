@@ -293,16 +293,44 @@ register.
 
 ### Optional provider extension
 
-The separate `pi-delegation-policy.advisor-anthropic-auth` profile can load the exact managed-user
-`@gotgenes/pi-anthropic-auth` 3.4.3, 3.4.4 or 3.6.0 installation after a per-Advisor opt-in. It
-preserves that extension's normal configuration, startup hook, provider aliases and account diagnostic
-command. Trusted host code can access its normal authentication and files even though the model has no
-tools. The diagnostic can query account information only when explicitly invoked and is never run by
-initialization or availability probes. This is not a sandbox or a metadata-only extension.
+The packaged pair `pi-delegation-policy.advisor-anthropic-auth` and
+`pi-delegation-policy.advisor-anthropic-auth-read` loads the installed managed-user
+`@gotgenes/pi-anthropic-auth` after a per-Advisor opt-in. Each profile configures one extension, the
+guard, which takes the `anthropic` provider with a transport that throws and hands it over only after
+that package registered its own: that is what stops a failed load from streaming through Pi's builtin
+`anthropic` transport, and it is the guard, not the absence of code, that provides it. The property
+lasts as long as the guard itself loads: the profiles list it under `extensions:`, so a missing or
+broken file of this package costs one `Extension error` line in the child and the session goes on, and
+that child resolves `anthropic/<model>` on the builtin transport. Listing the guard among the child's
+required extensions would make the host throw instead, and it is not done because that listing applies
+to the whole session: every child of the session would load this guard, more reach than the two Advisor
+profiles need. The guard confirms the managed root, the exact package name, the absence of a link and a
+single internal entry; the parent adds the package's presence in your own settings and runs before any
+child, and it reports the installed version without enforcing it. What the package brings is kept as far as a child can use
+it: its normal configuration, startup hook and provider aliases. Only provider registrations cross
+into the child; the package's tools, commands, MCP servers, renderers and every handler other than
+`session_start` stay on the guard's private loader, so its `/anthropic-auth:status` diagnostic is not
+available inside an Advisor child, which runs in print mode anyway. Trusted host code has its normal
+authentication and files, so the child holds the credentials this Pi installation holds for that
+provider, even though the tool-free half declares no model tools and the reading half only `read`.
+This is not a sandbox or a metadata-only extension.
 
-Only the verified absolute entry is loaded, and other configured extensions are not inherited. Missing
-APIs, a package or entry mismatch, or an initialization error leaves the dispatch guard closed without
-choosing builtin transport. The check does not sign code or eliminate a resolution-to-load race.
+The guard protects the two profiles that name it. An agent of your own or of the project that declares
+`subagentOnlyExtensions` for a package serving a provider Pi also ships as a builtin has no guard, so a
+failed load there falls back to the builtin transport quietly. This extension checks the install of
+the profiles it launches and cannot see what another agent file loads, so that case is outside what it
+can refuse.
+
+Only that installed entry is loaded, and other configured extensions are not inherited. A missing or
+unconfirmed package leaves that Advisor unavailable with the cause named by the parent, and a package
+that vanishes between that check and the child's load leaves the guard closed, so the call errors
+instead of falling back to the builtin transport. The check does not sign code, does not compare a
+version, and does not eliminate a resolution-to-load race. What the guard assumes of the host is that
+extension provider registrations are applied before the model is resolved, verified on `pi-subagents`
+0.89.1; the admitted floor is `>=0.76.1` with no upper bound, so older builds are not covered by that
+evidence. Withdrawing the previous pass's aliases needs `pi.unregisterProvider` on that host's
+extension API: the installed build has it, its presence across the floor is unverified, and a host
+without it throws after the transport was already cleared, which fails closed.
 [Configuration](/configuration/#provider-extension) lists the supported installations and why a
 downgrade to `0.22.2` silences all Advisors when an opt-in is saved.
 

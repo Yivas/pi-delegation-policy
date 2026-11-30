@@ -7,7 +7,7 @@ import {
   resolveDelegateState,
   writeConfig,
 } from "./config.ts";
-import { ANTHROPIC_PROVIDER_PACKAGE } from "./advisor-anthropic-provider.ts";
+import { ANTHROPIC_PROVIDER_PACKAGE } from "./advisor-provider-extension.ts";
 import { DelegatePanel, type DelegatePanelResult } from "./delegate-panel.ts";
 import { getProviderAdmissionsPath, writeProviderAdmissions } from "./provider-admissions.ts";
 import { getLaunchCorrectionPath, writeLaunchCorrectionMode } from "./launch-correction-mode.ts";
