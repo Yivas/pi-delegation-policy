@@ -1194,7 +1194,7 @@ document:
 
 Admission is as strict as a provider admission: an exact `package@version`, listed unfiltered in your
 own settings, installed by Pi, with one extension entry inside the package. Up to two entries. The
-host loads them for every child of the session, Advisors included, while an Advisor is enabled. That is
+host loads them for every local native child, Advisors included, while an Advisor is enabled. That is
 the only granularity the host offers, so the ContextShunt reader loads them too and its contract
 expects the same ids. An invalid file, or a package that no longer passes the check, is ignored with a
 warning and the Advisors keep working without it.

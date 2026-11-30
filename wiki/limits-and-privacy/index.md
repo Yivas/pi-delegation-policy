@@ -285,7 +285,7 @@ An [Advisor child extension](/configuration/#advisor-child-extensions) is operat
 admission only, and the parent registers it for the session before any launch. Once registered it runs
 as trusted host code inside the child, with your files and network, and nothing in the child checks it
 again. The host registers per session, so once an Advisor is enabled at session start or after a
-branch change, the layer reaches every child of the session, the ContextShunt reader included, not
+branch change, the layer reaches every local native child, the ContextShunt reader included, not
 only the Advisor children. A prompt layer can prepend its own text to the Advisor's system prompt, so
 the advice then reflects both the Advisor role and your instructions. Removing the file or the package stops the
 registration on the next session start, and a launch never expects an extension the host did not
@@ -303,10 +303,11 @@ lasts as long as the guard itself loads: the profiles list it under `extensions:
 broken file of this package costs one `Extension error` line in the child and the session goes on, and
 that child resolves `anthropic/<model>` on the builtin transport. Listing the guard among the child's
 required extensions would make the host throw instead, and it is not done because that listing applies
-to the whole session: every child of the session would load this guard, more reach than the two Advisor
+to the whole session: every local native child would load this guard, more reach than the two Advisor
 profiles need. The guard confirms the managed root, the exact package name, the absence of a link and a
-single internal entry; the parent adds the package's presence in your own settings and runs before any
-child, and it reports the installed version without enforcing it. What the package brings is kept as far as a child can use
+single internal entry; the parent adds two more — the package's presence in your own settings and that
+the path the profile resolves relative to its own file is that managed install — and it runs before
+any child. It reports the installed version without enforcing it. What the package brings is kept as far as a child can use
 it: its normal configuration, startup hook and provider aliases. Only provider registrations cross
 into the child; the package's tools, commands, MCP servers, renderers and every handler other than
 `session_start` stay on the guard's private loader, so its `/anthropic-auth:status` diagnostic is not
@@ -330,7 +331,8 @@ extension provider registrations are applied before the model is resolved, verif
 0.89.1; the admitted floor is `>=0.76.1` with no upper bound, so older builds are not covered by that
 evidence. Withdrawing the previous pass's aliases needs `pi.unregisterProvider` on that host's
 extension API: the installed build has it, its presence across the floor is unverified, and a host
-without it throws after the transport was already cleared, which fails closed.
+without it serves the pass that registered the aliases and throws on the next `session_start` that has
+them to withdraw, after the transport was already cleared, which fails closed.
 [Configuration](/configuration/#provider-extension) lists the supported installations and why a
 downgrade to `0.22.2` silences all Advisors when an opt-in is saved.
 

@@ -249,10 +249,11 @@ child. It holds while the guard itself loads: the profiles list it under `extens
 or broken file of this package is one `Extension error` line in the child and the session continues,
 and that child resolves `anthropic/<model>` on Pi's builtin transport. Declaring the guard among the
 child's required extensions would make the host throw instead, and it is not done because that listing
-is per session: every child of the session would load this guard, a wider reach than the two Advisor
+is per session: every local native child would load this guard, a wider reach than the two Advisor
 profiles need. The guard confirms the install only, from inside the child: managed root, exact package
 name, no link, one entry inside the package, and no version compared. The parent checks the same facts plus
-one more, that your own Pi settings list that package, and it does so before any child exists; the
+two more — that your own Pi settings list that package, and that the path the profile resolves
+relative to its own file is that managed install — and it does so before any child exists; the
 installed version is read and reported in `/delegate status` as information only, no content is
 compared, and a manifest this package never reviewed loads like any other. Both profiles inherit no
 ambient extensions. The provider's normal configuration, startup hook and aliases are trusted code
@@ -304,7 +305,8 @@ resolution before the model is resolved, which was verified on `pi-subagents` 0.
 admitted floor is `>=0.76.1` with no upper bound, so older builds are not covered by that evidence.
 Withdrawing the previous pass's aliases also needs `pi.unregisterProvider` on the extension API of
 that host: the installed build has it, its absence across the admitted floor is unverified, and a host
-without it throws in the handler after the transport was already cleared, so the child fails closed
+without it serves the pass that registered the aliases and throws on the next `session_start` that has
+them to withdraw. That throw lands after the transport was already cleared, so the child fails closed
 instead of serving an earlier transport. A saved
 opt-in silences every Advisor on downgrade to `0.22.2`, while ordinary delegation and the ContextShunt
 reader are unchanged.
@@ -353,7 +355,7 @@ expected behavior, the observed behavior, and a minimal sanitized configuration.
 
 ## Supported versions
 
-Only the latest published version is supported. Version `0.37.4` supports Pi `0.87.1` or later
+Only the latest published version is supported. Version `0.38.0` supports Pi `0.87.1` or later
 (`>=0.87.1`). Version `0.14.1` supports Pi `0.84.3` or later.
 
 [persistence]: https://yivas.github.io/pi-delegation-policy/configuration/#persistence-and-compatibility

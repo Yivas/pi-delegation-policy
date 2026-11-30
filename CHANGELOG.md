@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.38.0 - 2026-11-30
 
 ### Fixed
 
@@ -23,13 +23,14 @@
   in the child, that the documentation now relies on. What the adapter used to enforce and no longer
   does is the exact-release table: the parent reads and reports the installed version in
   `/delegate status` as `extension=@gotgenes/pi-anthropic-auth@<installed>`, and nothing refuses on
-  it, so a provider update no longer waits for a release of this one. What the parent still checks is
+  it, so a provider update no longer waits for a release of this one, and the `providerExtension`
+  description in the schema file no longer names those releases. What the parent still checks is
   the install itself, identical for both packaged providers: the managed `npm/node_modules` root, the
   exact package name, no link, a single extension entry inside the package, and the package listed in
-  your own Pi settings; the guard repeats the same facts minus the settings listing, from inside the
-  child. The old active-tools guard is deliberately not restored, because reading has to work. The
-  guard's loaded-surface check went with the adapter: what can reach a model is each profile's own
-  tool allowlist.
+  your own Pi settings, plus that the path the profile resolves is that managed install; the guard
+  repeats the install facts, without that listing, from inside the child. The old active-tools guard
+  is deliberately not restored, because reading has to work. The guard's loaded-surface check went
+  with the adapter: what can reach a model is each profile's own tool allowlist.
 - **The Anthropic Advisor can read.** A new packaged profile
   `pi-delegation-policy.advisor-anthropic-auth-read` is the same frontmatter with `tools: read`, so a
   slot on the opt-in takes the reading question in `/delegate` like any other, keeps its flag across
