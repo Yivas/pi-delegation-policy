@@ -329,13 +329,13 @@ async function waitForFile(path: string): Promise<string> {
 }
 
 test("the panel row states the switch, its scope and an unreadable file", () => {
-  assert.match(focusRow({}), /^[> ] Guard consult first +off · default *$/m);
-  assert.match(focusRow({ guardMode: guardMode({}, true) }), /on · global/);
+  assert.match(focusRow({}), /^[> ] Guard consult first · global +off · default *$/m);
+  assert.match(focusRow({ guardMode: guardMode({}, true) }), /· global\s+on/);
   // An unreadable file leaves the level behaving as it does with everything off, and the row says
   // that is not a choice the user made.
   assert.match(
     focusRow({ guardModeInvalid: true }),
-    /^[> ] Guard consult first +Invalid · off *$/m,
+    /^[> ] Guard consult first · global +Invalid · off *$/m,
   );
 });
 
@@ -368,9 +368,9 @@ test("choosing on writes the switch through its own callback", async () => {
   focusField(panel, FIELD);
   // The first choice is the default, so the hold is one step below it.
   sendKeys(panel, KEY_ENTER, KEY_UP, KEY_ENTER);
-  assert.match(panel.render(100).join("\n"), /^[> ] Guard consult first +on · global *$/m);
+  assert.match(panel.render(100).join("\n"), /^[> ] Guard consult first · global +on *$/m);
   assert.equal(saved.length, 0, "staging a value writes nothing");
-  sendKeys(panel, "a");
+  sendKeys(panel, "a", "y");
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(saved, [guardMode({}, true)]);
 });
@@ -380,12 +380,15 @@ test("a panel without a writer refuses the switch instead of staging it", () => 
   focusField(panel, FIELD);
   sendKeys(panel, KEY_ENTER, KEY_UP, KEY_ENTER);
   assert.match(panel.render(100).join("\n"), /No writer for delegation-policy\.guard\.json/);
-  assert.match(panel.render(100).join("\n"), /^[> ] Guard consult first +off · default *$/m);
+  assert.match(
+    panel.render(100).join("\n"),
+    /^[> ] Guard consult first · global +off · default *$/m,
+  );
 });
 
 test("the reviewer rows state the model, the mode and what stops them", () => {
   assert.match(reviewerRow({}, "guardReviewerModel"), /not set · rules only/);
-  assert.match(reviewerRow({}, "guardReviewerMode"), /^[> ] Guard reviewer mode +off *$/m);
+  assert.match(reviewerRow({}, "guardReviewerMode"), /^[> ] Guard reviewer mode · global +off *$/m);
   const observing = guardMode({ model: "example/large", mode: "observe" });
   assert.match(
     reviewerRow({ guardMode: observing }, "guardReviewerModel"),
@@ -477,7 +480,7 @@ test("choosing a reviewer model starts in observe and states what travels", () =
   sendKeys(panel, KEY_ENTER);
   assert.match(
     panel.render(100).join("\n"),
-    /^[> ] Guard reviewer model +example\/large · observing *$/m,
+    /^[> ] Guard reviewer model · global +example\/large · observing *$/m,
   );
   // The reviewer lives in the guard companion, never in the session draft.
   assert.deepEqual(panel.getDraft(), { schemaVersion: CURRENT_SCHEMA_VERSION });
@@ -522,7 +525,7 @@ test("the mode refuses to switch on a reviewer that cannot run", () => {
   sendKeys(withoutModel.panel, KEY_ENTER);
   const view = withoutModel.panel.render(100).join("\n");
   assert.match(view, /No reviewer model is set, so there is nothing to switch on/);
-  assert.match(view, /^[> ] Guard reviewer mode +off *$/m);
+  assert.match(view, /^[> ] Guard reviewer mode · global +off *$/m);
 
   const noCredential = createPanelHarness({
     guardMode: guardMode({ model: "example/large", mode: "observe" }),
@@ -569,8 +572,8 @@ test("switching to enforce states what a block does", async () => {
     /Enter or Space confirms enforcing\. Esc or Ctrl\+C keeps the previous mode/,
   );
   sendKeys(panel, KEY_ENTER);
-  assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode +enforce *$/m);
-  sendKeys(panel, "a");
+  assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode · global +enforce *$/m);
+  sendKeys(panel, "a", "y");
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(saved, [guardMode({ model: "example/large", mode: "enforce" })]);
 });
@@ -590,9 +593,9 @@ test("the enforce confirmation can be declined and the previous mode comes back"
     sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
     assert.match(paragraph(panel), /Enter or Space keeps example\/large in enforce/);
     sendKeys(panel, decline);
-    assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode +observe *$/m);
+    assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode · global +observe *$/m);
     assert.equal(panel.isDirty(), false, "a declined switch stages nothing");
-    sendKeys(panel, "a");
+    sendKeys(panel, "a", "y");
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(saved, [], "nothing is written for a declined confirmation");
   }
@@ -618,9 +621,9 @@ test("a confirmation declined on a terminal too small puts the previous mode bac
   assert.match(panel.render(100).join("\n"), /Terminal too small/);
   sendKeys(panel, KEY_ESCAPE);
   tui.terminal.rows = 40;
-  assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode +observe *$/m);
+  assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode · global +observe *$/m);
   assert.equal(panel.isDirty(), false, "a declined switch stages nothing");
-  sendKeys(panel, "a");
+  sendKeys(panel, "a", "y");
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(saved, [], "nothing is written for a confirmation declined while compact");
 });
@@ -650,7 +653,7 @@ test("a panel save round-trips the guard settings through the real writer", asyn
     });
     focusField(panel, "guardReviewerModel");
     sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER, KEY_ENTER);
-    sendKeys(panel, "a");
+    sendKeys(panel, "a", "y");
     assert.deepEqual(JSON.parse(await waitForFile(path)), {
       schemaVersion: 2,
       reviewer: { model: "example/large", mode: "observe" },

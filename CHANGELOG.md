@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`/delegate advisor context` has a session scope.** The bare form now appends a custom session
+  entry, `pi-delegation-policy:advisor-context`, so the consultation context mode is a property of
+  one branch like the nudge level, and `default` clears it. The shared file keeps what every other
+  session reads, and only `/delegate advisor context global composed|manual|default` writes it. The
+  session state schema is untouched: the mode rides in its own entry type, so an older reader meets
+  an unknown custom entry and ignores it. `global` is not a mode value, so the two forms cannot be
+  confused, and a file write that this branch overrides says so in its report.
+
+### Changed
+
+- **An Apply or a Save that writes a shared file says which files it writes, and takes one key.**
+  A draft that stages any of the seven user-scope sidecars opens a confirmation naming every file it
+  would write; `Y` confirms, `Escape` keeps editing, and `Enter` does nothing, so a keystroke left
+  over from the row that opened the screen cannot write a file every session reads. A confirmation
+  whose list does not fit the screen accepts nothing until the terminal grows back, and a terminal too
+  small to show that list says why nothing was written. Its fit is measured on the size the host
+  reports now, not on the last frame. **Apply changes** now appends the branch entries first and
+  writes those files second, so a failed append leaves them untouched; a failed file write reports the
+  session part as applied and says no later file was written, instead of reading as a lost Apply, and
+  the retry after such a failure keeps naming it rather than denying the earlier attempt. **Save
+  effective configuration as defaults** asks the same way, and names the values it would promote from
+  this conversation as well as the files it would write. The notification that follows an Apply names
+  the files it also wrote. A draft a failed file write left half applied is offered as the changes
+  that attempt did not write, never as a discard of everything.
+
+### Fixed
+
+- **A session edit no longer rewrites the settings that belong to every session.** Choosing an
+  Advisor model for this conversation used to renormalize the shared content-filter and reading
+  flags, so one Apply could write `delegation-policy.advisor-filters.json` or
+  `delegation-policy.advisor-read.json` while the user was only wiring one conversation; a flag past
+  the configured list now reads as absent instead. The panel also marks the rows whose value lives
+  only in a user-scope file with ` · global` (the optional-role entries, the Advisor nudge level, the
+  three guard rows and the launch correction), so the list itself shows the two scopes instead of
+  leaving them to the focused row's hint.
+
 ## 0.38.0 - 2026-11-30
 
 ### Fixed

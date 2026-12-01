@@ -30,7 +30,11 @@ import {
 } from "../src/advisor-threads.ts";
 import { getLaunchCorrectionPath } from "../src/launch-correction-mode.ts";
 import { writeGuardMode } from "../src/guard-mode.ts";
-import { ADVISOR_LEVEL_ENTRY_TYPE, getAdvisorLevelPath } from "../src/advisor-level.ts";
+import {
+  ADVISOR_CONTEXT_ENTRY_TYPE,
+  ADVISOR_LEVEL_ENTRY_TYPE,
+  getAdvisorLevelPath,
+} from "../src/advisor-level.ts";
 import type { AgentLaunchModules } from "../src/agent-launch.ts";
 import {
   ADVISOR_EXTENSION_ENTRY_TYPE,
@@ -4102,18 +4106,46 @@ test("level and context commands store their setting and report its source", asy
       "example/first": "strict",
     });
 
+    // The bare form is this branch, like `advisor level`; the shared file needs the word `global`.
     await run.command("advisor context manual");
-    assert.equal(JSON.parse(await readFile(levelPath, "utf8")).context, "manual");
+    assert.deepEqual(run.branch.at(-1), {
+      type: "custom",
+      customType: ADVISOR_CONTEXT_ENTRY_TYPE,
+      data: { schemaVersion: 1, context: "manual" },
+    });
+    assert.equal(
+      JSON.parse(await readFile(levelPath, "utf8")).context,
+      undefined,
+      "a branch form writes no shared file",
+    );
+    assert.match(
+      run.notifications.at(-1)?.message ?? "",
+      /Advisor consultation context: manual \(this branch\)/,
+    );
+
+    await run.command("advisor context global composed");
+    assert.equal(JSON.parse(await readFile(levelPath, "utf8")).context, "composed");
+    // The branch keeps its own mode, and the message says so instead of reporting the file's.
+    assert.match(
+      run.notifications.at(-1)?.message ?? "",
+      /Advisor consultation context: manual \(.*advisor-level\.json; this branch keeps its own override\)/,
+    );
+    await run.command("advisor context default");
+    assert.match(
+      run.notifications.at(-1)?.message ?? "",
+      /Advisor consultation context: composed \(this branch\)/,
+    );
 
     await run.command("status");
     const status = run.notifications.at(-1)?.message ?? "";
     assert.match(status, /advisor-level=strict \(model\)/);
-    assert.match(status, /advisor-context=manual/);
+    // The branch returned to the file's mode, so the status reports what that file holds.
+    assert.match(status, /advisor-context=composed/);
     assert.match(status, /main-model=example\/first/);
 
-    // An unreadable companion is reported and left exactly as it is.
+    // An unreadable companion is reported and left exactly as it is. Only the file form reads it.
     await writeFile(levelPath, "{ broken");
-    await run.command("advisor context composed");
+    await run.command("advisor context global composed");
     assert.match(run.notifications.at(-1)?.message ?? "", /Could not read .*advisor-level\.json/);
     assert.equal(await readFile(levelPath, "utf8"), "{ broken");
   } finally {

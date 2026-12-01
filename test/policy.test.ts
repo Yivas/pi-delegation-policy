@@ -2077,6 +2077,8 @@ const KEY_HOME = "\x1b[H";
 const KEY_END = "\x1b[F";
 const KEY_ENTER = "\r";
 const KEY_ESCAPE = "\x1b";
+/** The only key that accepts a confirmation of the shared files an Apply or a Save writes. */
+const KEY_CONFIRM = "y";
 
 function sendKeys(component: InteractiveComponent, ...keys: string[]): void {
   for (const key of keys) component.handleInput?.(key);
@@ -2767,7 +2769,7 @@ test("the panel selects orchestrator through the fourth intensity and applies it
     assert.match(lines.join("\n"), /orchestrator/);
   }
   assert.match(harness.panel.render(60).join("\n"), /Delegate all transferable work/);
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(applied, { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "orchestrator" });
   assert.deepEqual(harness.done, ["applied"]);
@@ -3030,13 +3032,26 @@ test("the delegate panel searches models, keeps pinned actions, and stages safe 
 
 test("the delegate panel waits for default saving before accepting Escape", async () => {
   let finishSave: ((outcome: { kind: "saved"; defaults: GlobalDefaults }) => void) | undefined;
+  let saveCalls = 0;
   const pendingSave = createPanelHarness({
-    onSaveDefaults: () =>
-      new Promise((resolve) => {
+    onSaveDefaults: () => {
+      saveCalls += 1;
+      return new Promise((resolve) => {
         finishSave = resolve;
-      }),
+      });
+    },
   });
   sendKeys(pendingSave.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+  // The row states what the save promotes and which shared files it writes; nothing is written yet.
+  const confirmView = pendingSave.panel.render(80).join(" ");
+  assert.match(confirmView, /Confirm what this save promotes/);
+  assert.match(confirmView, /No value of this conversation differs from the global default/);
+  assert.equal(saveCalls, 0, "choosing the row writes nothing");
+  sendKeys(pendingSave.panel, KEY_ENTER);
+  assert.equal(saveCalls, 0, "Enter is not the confirmation key");
+  assert.match(pendingSave.panel.render(80).join(" "), /Confirm what this save promotes/);
+  sendKeys(pendingSave.panel, KEY_CONFIRM);
+  assert.equal(saveCalls, 1);
   assert.match(pendingSave.panel.render(80).join("\n"), /Saving defaults/);
   sendKeys(pendingSave.panel, KEY_ESCAPE);
   assert.deepEqual(pendingSave.done, []);
@@ -3058,7 +3073,7 @@ test("the delegate panel waits for default saving before accepting Escape", asyn
         failSave = reject;
       }),
   });
-  sendKeys(failedSave.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+  sendKeys(failedSave.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER, KEY_CONFIRM);
   assert.match(failedSave.panel.render(80).join("\n"), /Saving defaults/);
   failSave?.(new Error("write failed"));
   const failedView = await waitForRenderedText(
@@ -3109,7 +3124,7 @@ test("the delegate panel preserves dirty drafts when apply or default saving fai
   const missingSave = createPanelHarness({
     onSaveDefaults: async () => ({ kind: "unchanged" as const }),
   });
-  sendKeys(missingSave.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+  sendKeys(missingSave.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER, KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(
     missingSave.panel.render(80).join("\n"),
@@ -3121,7 +3136,7 @@ test("the delegate panel preserves dirty drafts when apply or default saving fai
       throw new Error("write failed");
     },
   });
-  sendKeys(failedSave.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+  sendKeys(failedSave.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER, KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(
     failedSave.panel.render(80).join("\n"),
@@ -3136,7 +3151,7 @@ test("the delegate panel preserves dirty drafts when apply or default saving fai
       diagnostics: ["Advisor settings no longer match delegation defaults."],
     }),
   });
-  sendKeys(partialSave.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+  sendKeys(partialSave.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER, KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(
     partialSave.panel.render(120).join("\n"),
@@ -3154,7 +3169,7 @@ test("the delegate panel preserves dirty drafts when apply or default saving fai
 
   const repairedDefaults = createPanelHarness({ diagnostics: ["invalid defaults"] });
   assert.match(repairedDefaults.panel.render(80).join("\n"), /invalid defaults/);
-  sendKeys(repairedDefaults.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+  sendKeys(repairedDefaults.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER, KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   assert.doesNotMatch(repairedDefaults.panel.render(80).join("\n"), /global defaults are invalid/);
 });
@@ -3181,7 +3196,18 @@ test("a saved global step is named when the defaults step cannot confirm its wri
           KEY_DOWN,
           KEY_ENTER,
         );
+        // Choosing Save states the shared file it would write; only the confirmation writes it.
         sendKeys(component, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+        // A sidecar value is not a session value, so the dialog names it as a file it writes.
+        assert.match(
+          component.render(120).join(" "),
+          /No value of this conversation differs from the global default/,
+        );
+        assert.match(
+          component.render(120).join(" "),
+          /It also writes delegation-policy\.launch-correction\.json\./,
+        );
+        sendKeys(component, KEY_CONFIRM);
         view = await waitForRenderedText(component, "Could not save global defaults");
         sendKeys(component, KEY_ESCAPE);
       },
@@ -3206,7 +3232,12 @@ test("a saved admission is named when the correction step fails", async () => {
     const blocked = join(directory, "blocked");
     await writeFile(blocked, "not a directory");
     const correctionPath = join(blocked, "delegation-policy.launch-correction.json");
+    let applyCalls = 0;
     const harness = createPanelHarness({
+      onApply: async () => {
+        applyCalls += 1;
+        return true;
+      },
       global: {
         ...defaults,
         advisors: [{ provider: "example-provider", model: "example-model" }],
@@ -3244,9 +3275,14 @@ test("a saved admission is named when the correction step fails", async () => {
     focusField(harness.panel, "launchCorrection");
     sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
     sendKeys(harness.panel, "a");
+    assert.match(
+      harness.panel.render(160).join(" "),
+      /Apply changes also writes delegation-policy\.provider-extensions\.json and delegation-policy\.launch-correction\.json/,
+    );
+    sendKeys(harness.panel, KEY_CONFIRM);
     await waitForRenderedText(harness.panel, "Could not save the launch correction mode");
-    // A wide render keeps the whole message: the 80-column wait truncates it.
-    const view = harness.panel.render(160).join("\n");
+    // A wide render keeps the whole message: the wait above and 160 columns both truncate its tail.
+    const view = harness.panel.render(200).join("\n");
 
     // The admission reached disk; the correction did not; the message says exactly that.
     assert.deepEqual((await readProviderAdmissions(admissionPath)).admissions, {
@@ -3254,14 +3290,16 @@ test("a saved admission is named when the correction step fails", async () => {
     });
     // The parent is a regular file, which Linux reports as ENOTDIR and Windows as ENOENT.
     await assert.rejects(readFile(correctionPath, "utf8"), /ENOENT|ENOTDIR/);
+    // The branch was written first, so the failure names it and never reads as a lost Apply.
     assert.match(
       view,
-      /Could not save the launch correction mode\. The provider extension admission was saved\./,
+      /Could not save the launch correction mode\. The session part was applied to this branch\. The provider extension admission was saved\. No later global file was written\./,
     );
     assert.doesNotMatch(view, /Nothing else was changed/);
+    assert.equal(applyCalls, 1, "the branch step ran before the failing global step");
     assert.deepEqual(harness.done, [], "the editor stays open instead of reporting success");
     // The failed step keeps its draft, so it can be retried once the file is fixed.
-    assert.match(view, /^> Launch correction\s+block · global · measurement\s*$/m);
+    assert.match(view, /^> Launch correction · global\s+block · measurement\s*$/m);
     assert.equal(harness.panel.isDirty(), true);
   });
 });
@@ -3277,7 +3315,7 @@ test("the delegate editor stores the global launch correction mode on Apply and 
         // The global row sits after the policy fields, before the actions.
         sendKeys(component, KEY_END, KEY_UP, KEY_UP, KEY_UP, KEY_UP);
         const settings = component.render(100).join("\n");
-        assert.match(settings, /^> Launch correction\s+correct · global\s*$/m);
+        assert.match(settings, /^> Launch correction · global\s+correct\s*$/m);
         assert.match(settings, /Global for every session; Apply or Save stores it/);
         sendKeys(component, KEY_ENTER);
         const picker = component.render(100).join("\n");
@@ -3286,9 +3324,9 @@ test("the delegate editor stores the global launch correction mode on Apply and 
         sendKeys(component, KEY_DOWN, KEY_ENTER);
         assert.match(
           component.render(100).join("\n"),
-          /^> Launch correction\s+block · global · measurement\s*$/m,
+          /^> Launch correction · global\s+block · measurement\s*$/m,
         );
-        sendKeys(component, "a");
+        sendKeys(component, "a", KEY_CONFIRM);
       },
     });
     await openDelegateEditor(applyContext, {
@@ -3309,7 +3347,7 @@ test("the delegate editor stores the global launch correction mode on Apply and 
       },
     });
     await openDelegateEditor(reopenContext, { appendEntry: () => undefined } as never);
-    assert.match(reopened, /^> Launch correction\s+block · global · measurement\s*$/m);
+    assert.match(reopened, /^> Launch correction · global\s+block · measurement\s*$/m);
   });
 });
 
@@ -3326,12 +3364,12 @@ test("the editor stores the guard switch in its own file and reopens with it on"
         focusField(component, "guardConsult");
         assert.match(
           component.render(100).join("\n"),
-          /^> Guard consult first\s+off · default\s*$/m,
+          /^> Guard consult first · global\s+off · default\s*$/m,
         );
         // The first choice is the default, so the hold is one step below it.
         sendKeys(component, KEY_ENTER, KEY_UP, KEY_ENTER);
-        assert.match(component.render(100).join("\n"), /^> Guard consult first\s+on · global\s*$/m);
-        sendKeys(component, "a");
+        assert.match(component.render(100).join("\n"), /^> Guard consult first · global\s+on\s*$/m);
+        sendKeys(component, "a", KEY_CONFIRM);
       },
     });
     await openDelegateEditor(applyContext, {
@@ -3365,7 +3403,7 @@ test("the editor stores the guard switch in its own file and reopens with it on"
       },
     });
     await openDelegateEditor(reopenContext, { appendEntry: () => undefined } as never);
-    assert.match(reopened, /^> Guard consult first\s+on · global\s*$/m);
+    assert.match(reopened, /^> Guard consult first · global\s+on\s*$/m);
   });
 });
 
@@ -3452,7 +3490,7 @@ test("the editor excludes the main model from the reviewer picker and stores obs
         // `None` is pinned first, so the first offered model is one step down. Choosing it states
         // the disclosure, which Enter acknowledges.
         sendKeys(component, KEY_DOWN, KEY_ENTER, KEY_ENTER);
-        sendKeys(component, "a");
+        sendKeys(component, "a", KEY_CONFIRM);
       },
     });
     await openDelegateEditor(editorContext, { appendEntry: () => undefined } as never);
@@ -3623,14 +3661,218 @@ test("a failed launch correction write stops Apply without claiming success", as
     onSaveLaunchCorrection: async () => "failed",
   });
   sendKeys(harness.panel, KEY_END, KEY_UP, KEY_UP, KEY_UP, KEY_UP, KEY_ENTER, KEY_DOWN, KEY_ENTER);
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
-  const view = harness.panel.render(120).join("\n");
+  const view = harness.panel.render(160).join("\n");
+  // The draft stages a sidecar value only, so there is no entry to append and nothing else changed.
   assert.match(view, /Could not save the launch correction mode\. Nothing else was changed\./);
-  assert.equal(applied, 0, "the session step never ran");
+  assert.equal(applied, 0, "a sidecar-only draft appends nothing");
   assert.deepEqual(harness.done, [], "the editor stays open instead of reporting success");
   // The staged value is still the draft, so the row shows what would be written.
-  assert.match(view, /^> Launch correction\s+block · global · measurement\s*$/m);
+  assert.match(view, /^> Launch correction · global\s+block · measurement\s*$/m);
+});
+
+test("a session Apply with a dirty global step writes nothing until the confirmation", async () => {
+  const order: string[] = [];
+  const harness = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, advisor, advisorMode: "on", advisorLaunch: "role" },
+    onApply: async () => {
+      order.push("append");
+      return true;
+    },
+    onSaveAdvisorRead: async (flags) => {
+      order.push(`read:${flags.join(",")}`);
+      return "saved";
+    },
+  });
+  focusField(harness.panel, "advisor");
+  // A role launch offers the reading step, and answering it stages a global flag file.
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  assert.match(harness.panel.render(100).join("\n"), /Advisor 1 reading/);
+  sendKeys(harness.panel, KEY_DOWN, KEY_ENTER);
+
+  sendKeys(harness.panel, "a");
+  assert.match(
+    harness.panel.render(140).join(" "),
+    /Apply changes also writes delegation-policy\.advisor-read\.json/,
+  );
+  assert.match(harness.panel.render(140).join(" "), /appended first/);
+  assert.deepEqual(order, [], "choosing Apply writes nothing before the confirmation");
+  sendKeys(harness.panel, KEY_ENTER);
+  assert.deepEqual(order, [], "Enter is not the confirmation key");
+  sendKeys(harness.panel, KEY_ESCAPE);
+  assert.deepEqual(order, [], "Escape keeps editing and writes nothing");
+  assert.equal(harness.panel.isDirty(), true);
+  assert.deepEqual(harness.done, []);
+
+  // One key writes both, and the branch entry comes first so a failed append leaves the file alone.
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(order, ["append", "read:true"]);
+  assert.deepEqual(harness.done, ["applied"]);
+});
+
+test("a flag for a slot with no Advisor reads as absent and writes no flag file", async () => {
+  const writes: string[] = [];
+  const harness = createPanelHarness({
+    rows: 30,
+    // Only Advisor 1 is configured, so the stored flags carry one entry past the list.
+    global: { ...defaults, advisor, advisorMode: "on", advisorLaunch: "tool" },
+    advisorFilter: [false, true],
+    advisorRead: [true, true],
+    onSaveAdvisorFilter: async () => {
+      writes.push("filter");
+      return "saved";
+    },
+    onSaveAdvisorRead: async () => {
+      writes.push("read");
+      return "saved";
+    },
+  });
+  focusField(harness.panel, "advisor");
+  // A tool launch has no reading step, so the selector closes straight back to the list.
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  const row = harness.panel.render(100).join("\n");
+  assert.match(row, /^> Advisor 1\s+example\//m);
+  assert.doesNotMatch(row, /· cyber filter/, "the flag of a slot past the list applies to nothing");
+
+  // Neither flag file is dirty, so this Apply writes neither of them and needs no confirmation.
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(writes, []);
+  assert.deepEqual(harness.done, ["applied"]);
+});
+
+test("an admissions failure after the append reports the branch as written", async () => {
+  let applied = 0;
+  const harness = createPanelHarness({
+    rows: 30,
+    global: {
+      ...defaults,
+      advisors: [{ provider: "example-provider", model: "example-model" }],
+      advisorMode: "on",
+      advisorLaunch: "role",
+    },
+    candidates: [
+      { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
+    ] as never,
+    admissions: {},
+    extensionCandidates: [{ package: "example-provider-extension", version: "1.2.3" }],
+    extensionProviders: ["example-provider"],
+    onSaveAdmissions: async () => {
+      throw new Error("admission write failed");
+    },
+    onApply: async () => {
+      applied += 1;
+      return true;
+    },
+  });
+  // Admitting the package is the first global step, and the branch draft changes with it.
+  focusField(harness.panel, "advisor");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, KEY_ESCAPE);
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
+  await new Promise((resolve) => setImmediate(resolve));
+  const view = harness.panel.render(200).join("\n");
+  assert.equal(applied, 1, "the append ran before the failing admission step");
+  assert.match(
+    view,
+    /Could not save provider extensions\. The session part was applied to this branch\. No later global file was written\./,
+  );
+  assert.doesNotMatch(view, /Nothing else was changed/, "the append is on disk and must be named");
+  assert.deepEqual(harness.done, []);
+});
+
+test("a retry after a partial failure still names the branch as written", async () => {
+  let applied = 0;
+  const harness = createPanelHarness({
+    rows: 30,
+    onApply: async () => {
+      applied += 1;
+      return true;
+    },
+    onSaveLaunchCorrection: async () => "failed",
+  });
+  // One session value and one shared value: the append happens, the file write does not.
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  focusField(harness.panel, "launchCorrection");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(
+    harness.panel.render(200).join("\n"),
+    /The session part was applied to this branch\./,
+  );
+
+  // The second attempt has nothing left to append, and it must not deny what the first one wrote.
+  sendKeys(harness.panel, KEY_DOWN);
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
+  await new Promise((resolve) => setImmediate(resolve));
+  const retry = harness.panel.render(200).join("\n");
+  assert.equal(applied, 1, "the branch already holds the draft, so it is not appended twice");
+  assert.match(retry, /The session part was applied to this branch\./);
+  assert.doesNotMatch(retry, /Nothing else was changed/);
+});
+
+test("the confirmation says why nothing was written on a terminal too small", async () => {
+  const writes: string[] = [];
+  const harness = createPanelHarness({
+    rows: 30,
+    onApply: async () => true,
+    onSaveLaunchCorrection: async () => {
+      writes.push("correction");
+      return "saved";
+    },
+  });
+  harness.panel.render(80);
+  focusField(harness.panel, "launchCorrection");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, "a");
+  // The confirmation opened at a usable size; then the terminal shrank under it.
+  harness.terminal.rows = 8;
+  const compact = harness.panel.render(40).join("\n");
+  assert.match(compact, /Resize to review the files this writes\./);
+  assert.match(compact, /Nothing was written yet\./);
+  sendKeys(harness.panel, KEY_CONFIRM);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(writes, [], "a screen that cannot list the files accepts no confirmation");
+});
+
+test("a partial write is not described as a discarded draft", async () => {
+  const harness = createPanelHarness({
+    rows: 30,
+    onApply: async () => true,
+    onSaveLaunchCorrection: async () => "failed",
+  });
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  focusField(harness.panel, "launchCorrection");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
+  await new Promise((resolve) => setImmediate(resolve));
+  sendKeys(harness.panel, KEY_ESCAPE);
+  const leave = harness.panel.render(100).join("\n");
+  assert.match(leave, /Leave the changes this attempt did not write\?/);
+  assert.match(leave, /Keep editing/);
+  assert.match(leave, /Leave them/);
+  assert.doesNotMatch(leave, /Discard changes/);
+});
+
+test("the same Advisor in a different key order is not a promoted value", () => {
+  const harness = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, advisors: [{ provider: "example", model: "advisor" }] },
+    // Equal by value, written with its keys in the other order.
+    session: {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      advisors: [{ model: "advisor", provider: "example" } as never],
+    },
+  });
+  sendKeys(harness.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+  const dialog = harness.panel.render(160).join(" ");
+  assert.match(dialog, /Confirm what this save promotes/);
+  assert.match(dialog, /No value of this conversation differs from the global default/);
+  assert.doesNotMatch(dialog, /It promotes Advisor 1/);
 });
 
 test("the custom editor applies, discards, inherits, and saves defaults", async () => {
@@ -3702,7 +3944,7 @@ test("the custom editor applies, discards, inherits, and saves defaults", async 
     const saveContext = context({
       branch: [],
       runCustom: async (component) => {
-        sendKeys(component, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+        sendKeys(component, KEY_END, KEY_UP, KEY_UP, KEY_ENTER, KEY_CONFIRM);
         await waitForRenderedText(
           component,
           "Saved effective delegation settings as global defaults.",
@@ -3818,7 +4060,13 @@ test("reader settings inherit independently and persist through guarded Apply an
     save.panel.render(80);
     sendKeys(save.panel, KEY_END, KEY_UP, KEY_UP);
     assert.match(save.panel.render(80).join("\n"), /> Save effective configuration as defaults/);
+    // Reading is a global flag, so this save promotes it: the dialog names it before writing.
     sendKeys(save.panel, KEY_ENTER);
+    assert.match(
+      save.panel.render(120).join(" "),
+      /It promotes Visual Design thinking and Context protection from this conversation|from this conversation into the global default/,
+    );
+    sendKeys(save.panel, KEY_CONFIRM);
     for (let attempt = 0; attempt < 50 && !saveCompleted; attempt += 1) {
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
@@ -3891,7 +4139,7 @@ test("saving disabled ordinary defaults is global-only and does not apply the dr
       branch,
       runCustom: async (component) => {
         sendKeys(component, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_DOWN, KEY_ENTER);
-        sendKeys(component, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+        sendKeys(component, KEY_END, KEY_UP, KEY_UP, KEY_ENTER, KEY_CONFIRM);
         await waitForRenderedText(
           component,
           "Saved effective delegation settings as global defaults.",
@@ -5627,9 +5875,9 @@ test("an entry row writes the sidecar through its own callback and never the ses
   focusField(harness.panel, "vision");
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
   // The row reads the staged model with its global provenance before anything is written.
-  assert.match(harness.panel.render(100).join("\n"), /^> Vision\s+example\/\S+\s+· global/m);
+  assert.match(harness.panel.render(100).join("\n"), /^> Vision · global\s+example\/\S+/m);
   assert.equal(harness.panel.getDraft().uiDesign, undefined, "the session draft is untouched");
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   const written = saved.at(-1) as { vision: Array<{ provider: string; model: string }> };
   assert.equal(written.vision.length, 1, "one entry was staged");
@@ -5656,7 +5904,7 @@ test("removing an entry closes the gap and hides the rows that depended on it", 
   // The first choice of an entry selector is the removal itself; going up clamps there.
   sendKeys(harness.panel, KEY_ENTER, KEY_UP, KEY_UP, KEY_UP, KEY_UP, KEY_ENTER);
   // The entry behind it moved into slot 1, and the next empty slot is offered again.
-  assert.match(harness.panel.render(100).join("\n"), /^> Vision\s+example\/ui-design\s+· global/m);
+  assert.match(harness.panel.render(100).join("\n"), /^> Vision · global\s+example\/ui-design/m);
   assert.ok(fields().includes("vision2"), "one entry is left, so slot 2 is offered");
   assert.ok(!fields().includes("vision3"), "slot 3 waits for slot 2");
 });
@@ -5696,7 +5944,7 @@ test("the reading step is offered after an Advisor model and writes its flag", a
   );
   sendKeys(harness.panel, KEY_DOWN, KEY_ENTER);
   assert.match(harness.panel.render(100).join("\n"), /^> Advisor 1\s+example\/\S+ · reads files/m);
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(saved.at(-1), [true]);
 });
@@ -5758,7 +6006,7 @@ test("an admitted provider offers the reading step after the package step and re
     harness.panel.render(160).join("\n"),
     /^> Advisor 1\s+example-provider\/example-model · pi-antigravity-acp-provider 1\.0\.0 · reads files/m,
   );
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(saved.at(-1), [true]);
   assert.deepEqual(admissions.at(-1), {
@@ -5803,7 +6051,7 @@ test("the reading step opens on the flag the slot already has and keeps it", asy
     harness.panel.render(160).join("\n"),
     /^> Advisor 1\s+example-provider\/example-model · pi-antigravity-acp-provider 1\.0\.0 · reads files/m,
   );
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   // The draft still equals what the file holds, so Apply writes no flag: nothing cleared it.
   assert.deepEqual(saved, []);
@@ -5904,7 +6152,7 @@ test("the global-default row on a served Advisor asks for its package and then f
       "m",
     ),
   );
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(saved.at(-1), [true, true]);
   assert.deepEqual(admissions, [], "the admission did not change, so it is not rewritten");
@@ -5967,7 +6215,7 @@ test("the global-default row still settles the package of a served Advisor in to
   const view = harness.panel.render(120).join("\n");
   assert.doesNotMatch(view, /Advisor 2 (reading|profile)/);
   assert.match(view, /^> Advisor 2\s+example-provider\/example-model\s*$/m);
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(admissions, [], "the admission did not change, so it is not rewritten");
 });
@@ -6000,7 +6248,7 @@ test("the global-default row on an Anthropic Advisor keeps its flag and asks for
     harness.panel.render(160).join("\n"),
     /^> Advisor 2\s+anthropic\/claude · reads files\s*$/m,
   );
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   // Nothing about the capability changed, so the file is not rewritten.
   assert.deepEqual(saved, []);
@@ -6097,7 +6345,7 @@ test("a model that now reads keeps its own flag and the ones after it", async ()
     "a model change never truncates the list of flags: the third Advisor still reads",
   );
   // No flag changed, so no file is rewritten and every stored flag stays as it was.
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(saved, []);
 });
@@ -6248,13 +6496,13 @@ test("two entry edits in one session build on each other", () => {
   // Entry 1, then entry 2, both staged before anything is written.
   focusField(harness.panel, "vision");
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
-  assert.match(harness.panel.render(100).join("\n"), /^> Vision\s+example\/\S+\s+· global/m);
+  assert.match(harness.panel.render(100).join("\n"), /^> Vision · global\s+example\/\S+/m);
   focusField(harness.panel, "vision2");
-  assert.match(harness.panel.render(100).join("\n"), /^> Vision 2\s+disabled · global/m);
+  assert.match(harness.panel.render(100).join("\n"), /^> Vision 2 · global\s+disabled/m);
   // A different model: the same one twice in a family is refused on purpose.
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
-  assert.match(harness.panel.render(100).join("\n"), /^> Vision 2\s+example\/\S+\s+· global/m);
-  sendKeys(harness.panel, "a");
+  assert.match(harness.panel.render(100).join("\n"), /^> Vision 2 · global\s+example\/\S+/m);
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   return new Promise<void>((resolve) =>
     setImmediate(() => {
       const written = saved.at(-1) as { vision: unknown[] };
@@ -6320,7 +6568,7 @@ test("changing an entry model keeps that entry's thinking policy", () => {
   });
   focusField(harness.panel, "vision");
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   return new Promise<void>((resolve) =>
     setImmediate(() => {
       const written = saved.at(-1) as {
@@ -6515,7 +6763,7 @@ test("the Advisor row shows the content filter, and Apply writes the flag", asyn
   // The switch is the third pinned action: global, disable, then the switch.
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER, "\u001b");
   assert.match(harness.panel.render(100).join("\n"), /^> Advisor 1\s+example\/\S+ · cyber filter/m);
-  sendKeys(harness.panel, "a");
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(saved.at(-1), [true]);
 });
@@ -6624,12 +6872,22 @@ test("a flag on an unlaunchable Advisor claims nothing about the Advisor the blo
   assert.match(block, /Advisor 2 \(optional\)/);
 });
 
-test("a changed model clears that slot's content filter", () => {
+test("a model chosen for this conversation leaves the shared filter flag alone", async () => {
+  const filterWrites: boolean[][] = [];
+  const readWrites: boolean[][] = [];
   const harness = createPanelHarness({
     rows: 30,
     global: { ...defaults, advisor, advisorMode: "on", advisorLaunch: "tool" },
     advisorFilter: [true],
-    onSaveAdvisorFilter: async () => "saved",
+    advisorRead: [true],
+    onSaveAdvisorFilter: async (flags) => {
+      filterWrites.push(flags);
+      return "saved";
+    },
+    onSaveAdvisorRead: async (flags) => {
+      readWrites.push(flags);
+      return "saved";
+    },
   });
   assert.match(harness.panel.render(100).join("\n"), /· cyber filter/);
   focusField(harness.panel, "advisor");
@@ -6637,5 +6895,12 @@ test("a changed model clears that slot's content filter", () => {
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   const row = harness.panel.render(100).join("\n");
   assert.match(row, /^> Advisor 1\s+example\//m);
-  assert.doesNotMatch(row, /· cyber filter/);
+  // The flag belongs to the slot in the shared file: a session model does not rewrite it, and the row
+  // says the flag applies to whatever this slot runs.
+  assert.match(row, /· cyber filter/);
+  sendKeys(harness.panel, "a", KEY_CONFIRM);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(filterWrites, [], "a session model change writes no flag file");
+  assert.deepEqual(readWrites, [], "a session model change writes no reading file");
+  assert.deepEqual(harness.done, ["applied"], "the session-only Apply needs no confirmation");
 });

@@ -61,7 +61,11 @@ defaults set one. Sources are reported as `default`, `global`, or `session`.
 **Save effective configuration as defaults** copies the effective configuration to the global files,
 including ordinary `null` values, the effective thinking policies, and the configured ContextShunt
 mode even while delegation suspends it. It does not apply the current session draft or change the
-branch. A role with no effective policy is written without one, never as `null`. `/delegate reset`
+branch, and it names the values it would promote from this conversation before it writes anything: a
+confirmation lists them and every shared file the draft changed, takes `Y` only, and `Escape` keeps
+editing. **Apply changes** asks the same question for the files it would write, and it writes the
+branch entries first: a failed append leaves those files untouched, and a failed file write names
+the branch as already applied and says no later file was written. A role with no effective policy is written without one, never as `null`. `/delegate reset`
 writes `off` for both intensity and Advisor mode and returns the other fields to global inheritance;
 **Reset draft to off** is only a draft until Apply.
 
@@ -482,8 +486,11 @@ previous one.
 
 `/delegate advisor context manual` restores the earlier behaviour: the main agent writes the question
 and, on a first consultation, the brief, and a first call without one is refused.
-`/delegate advisor context composed` returns to the default. The mode is stored as `context` in
-`delegation-policy.advisor-level.json` ([persistence](#persistence-and-compatibility)).
+`/delegate advisor context composed` returns to the default. A branch sets its own mode with the bare
+form, in a custom session entry, and `/delegate advisor context default` clears it again;
+`/delegate advisor context global composed|manual|default` writes the mode as `context` in
+`delegation-policy.advisor-level.json` for every session, and a branch that recorded its own mode keeps
+it over that file ([persistence](#persistence-and-compatibility)).
 
 The tool launches each advisor at the highest level its model supports among `high`, `medium`, `low`,
 `minimal` and `off`, in that order. A level above `high` is used only by a model that supports none of
@@ -711,9 +718,9 @@ role has no policy.
 A test mode refuses those cases instead, which keeps the pre-correction behaviour for measurement.
 Set it in `/delegate`, on the **Launch correction** row. `correct` is the default, and `block` is the
 measurement mode. The row is global for every session, not a session setting, and the panel says so
-before you change it. **Apply changes** and **Save effective configuration as defaults** both store a
-changed value before their own step, so a failure there stops the step and reports it; **Cancel**
-discards the change and leaves the file as it was.
+before you change it. **Apply changes** appends the branch entries first and then stores this value, so
+a failure there stops the step and reports what is already on disk; **Save effective configuration as
+defaults** stores it before its own step; **Cancel** discards the change and leaves the file as it was.
 
 The panel writes `~/.pi/agent/delegation-policy.launch-correction.json`, whose format is:
 
@@ -754,10 +761,11 @@ change waits until an Advisor consultation answers, and the guard count applies 
 changes nothing in `strict`, `standard` or `off`, it acts in no subagent child, and it holds nothing
 when the session has no valid Advisor and no launcher, because a hold with no way out is worse than
 none. It opens no consultation by itself and passes no rule, so a hard rule stays refused whatever
-the switch says. The row reads `on · global`, `off · default`, or `Invalid · off` when the file
-cannot be read, and `/delegate status` reports it as `guard-consult=on (global)`. It has no session
-copy: **Apply changes** and **Save effective configuration as defaults** both write it, and a file
-this version cannot read is reported instead of replaced.
+the switch says. The row reads `Guard consult first · global  on`, `Guard consult first · global
+ off · default`, or `Invalid · off` when the file cannot be read, and `/delegate status` reports it as
+`guard-consult=on (global)`. It has no session copy: **Apply changes** and **Save effective
+configuration as defaults** both write it, and a file this version cannot read is reported instead of
+replaced.
 
 **Guard reviewer model** and **Guard reviewer mode** are the optional second opinion for `guard`, in
 user scope only and in that same `delegation-policy.guard.json`. The model row reuses the role model
@@ -926,11 +934,12 @@ revokes no instruction, and it cannot promise to arrive before the first edit. I
 provider like the rest of the request, so it is not a promise about cost or retention, and a note is
 not evidence that a consultation happened.
 
-The row is global for every session, not a session setting, and **Apply changes** and **Save effective
-configuration as defaults** both store a changed value before their own step, while **Cancel** leaves
-the file as it was. It reads `standard · global`, `standard · default` when the file sets no level, or
-`Invalid · standard` when the file cannot be read, because the level then falls back to `standard` and
-stays active, and that fallback is not a value you chose. The file is `~/.pi/agent/delegation-policy.advisor-level.json`, schema 1:
+The row is global for every session, not a session setting, and **Apply changes** appends the branch
+entries first and then stores a changed value, while **Save effective configuration as defaults**
+stores it before its own step and **Cancel** leaves the file as it was. It reads
+`Advisor nudge · global  standard`, or `Advisor nudge · global  standard · default` when the file sets
+no level, or `Invalid · standard` when the file cannot be read, because the level then falls back to
+`standard` and stays active, and that fallback is not a value you chose. The file is `~/.pi/agent/delegation-policy.advisor-level.json`, schema 1:
 
 ```json
 {

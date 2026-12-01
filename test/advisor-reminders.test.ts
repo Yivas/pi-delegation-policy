@@ -1800,7 +1800,7 @@ test("the panel shows the nudge level, stores it on Apply and leaves it alone on
             try {
               focusNudgeRow(component);
               const settings = component.render(100).join("\n");
-              assert.match(settings, /^> Advisor nudge\s+standard · default\s*$/m);
+              assert.match(settings, /^> Advisor nudge · global\s+standard · default\s*$/m);
               assert.match(
                 settings,
                 /How hard the policy pushes the main agent to consult Advisors/,
@@ -1820,9 +1820,9 @@ test("the panel shows the nudge level, stores it on Apply and leaves it alone on
               // The staged level is shown at once; the source is still the absent file.
               assert.match(
                 component.render(100).join("\n"),
-                /^> Advisor nudge\s+strict · default\s*$/m,
+                /^> Advisor nudge · global\s+strict · default\s*$/m,
               );
-              sendKeys(component, "a");
+              sendKeys(component, "a", "y");
             } catch (error) {
               reject(error as Error);
             }
@@ -1868,7 +1868,7 @@ test("the panel shows the nudge level, stores it on Apply and leaves it alone on
       },
     } as unknown as ExtensionContext;
     await openDelegateEditor(cancelContext, { appendEntry: () => undefined } as never);
-    assert.match(reopened, /^> Advisor nudge\s+strict · global\s*$/m);
+    assert.match(reopened, /^> Advisor nudge · global\s+strict\s*$/m);
     assert.equal((await readAdvisorLevelFile(configPath)).file.level, "strict");
   });
 });
@@ -1876,23 +1876,26 @@ test("the panel shows the nudge level, stores it on Apply and leaves it alone on
 test("a failed nudge write stops Apply and names what was saved", async () => {
   const { panel, done } = createPanelHarness({ onSaveAdvisorLevel: async () => "failed" });
   focusNudgeRow(panel);
-  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER, "a");
+  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER, "a", "y");
   await new Promise((resolve) => setImmediate(resolve));
   const view = panel.render(140).join("\n");
   assert.match(view, /Could not save the Advisor nudge level\. Nothing else was changed\./);
   assert.deepEqual(done, [], "the editor stays open instead of reporting success");
-  assert.match(view, /^> Advisor nudge\s+strict · default\s*$/m);
+  assert.match(view, /^> Advisor nudge · global\s+strict · default\s*$/m);
 
   // An unreadable companion keeps the level it falls back to and says the file is invalid, never
   // presenting the fallback as a level the user chose.
   const invalid = createPanelHarness({ advisorLevel: "off", advisorLevelInvalid: true });
   focusNudgeRow(invalid.panel);
-  assert.match(invalid.panel.render(120).join("\n"), /^> Advisor nudge\s+Invalid · standard\s*$/m);
+  assert.match(
+    invalid.panel.render(120).join("\n"),
+    /^> Advisor nudge · global\s+Invalid · standard\s*$/m,
+  );
 
   // An unreadable file is reported by name instead of being overwritten.
   const blocked = createPanelHarness({ onSaveAdvisorLevel: async () => "unknown-state" });
   focusNudgeRow(blocked.panel);
-  sendKeys(blocked.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER, "a");
+  sendKeys(blocked.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER, "a", "y");
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(
     blocked.panel.render(160).join("\n"),
@@ -1908,7 +1911,7 @@ test("a nudge level saved before a failing defaults step is named, not denied", 
   focusNudgeRow(panel);
   sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
   // The level is staged but not written yet; saving the defaults writes it first.
-  sendKeys(panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+  sendKeys(panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER, "y");
   await new Promise((resolve) => setImmediate(resolve));
   const view = panel.render(160).join("\n");
   assert.match(

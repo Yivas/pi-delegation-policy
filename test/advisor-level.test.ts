@@ -4,16 +4,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  ADVISOR_CONTEXT_ENTRY_TYPE,
   ADVISOR_LEVEL_ENTRY_TYPE,
+  advisorContextEntry,
   advisorLevelDiagnostic,
   advisorLevelEntry,
   emptyAdvisorLevelFile,
   getAdvisorLevelPath,
   mainModelKey,
+  parseAdvisorContextEntry,
   parseAdvisorLevelEntry,
   parseAdvisorLevelFile,
   readAdvisorLevelFile,
   resolveAdvisorLevel,
+  sessionAdvisorContext,
   sessionAdvisorLevel,
   writeAdvisorLevelFile,
 } from "../src/advisor-level.ts";
@@ -249,6 +253,49 @@ test("the newest valid session entry decides, skipping an invalid one and ignori
   assert.equal(
     sessionAdvisorLevel([entry("strict"), { data: { schemaVersion: 1, level: "off" } }]),
     "strict",
+  );
+});
+
+test("the consultation context carries its own session entry instead of a new state key", () => {
+  assert.deepEqual(advisorContextEntry("manual"), { schemaVersion: 1, context: "manual" });
+  assert.deepEqual(advisorContextEntry(null), { schemaVersion: 1, context: null });
+  assert.deepEqual(parseAdvisorContextEntry({ schemaVersion: 1, context: "manual" }), {
+    schemaVersion: 1,
+    context: "manual",
+  });
+  assert.equal(parseAdvisorContextEntry({ schemaVersion: 1, context: "fresh" }), undefined);
+  assert.equal(
+    parseAdvisorContextEntry({ schemaVersion: 1, context: "composed", extra: 1 }) !== undefined,
+    true,
+  );
+  assert.equal(parseAdvisorContextEntry({ schemaVersion: 2, context: "manual" }), undefined);
+  assert.equal(parseAdvisorContextEntry({ schemaVersion: 1 }), undefined);
+  assert.equal(parseAdvisorContextEntry(null), undefined);
+
+  const entry = (context: unknown, customType = ADVISOR_CONTEXT_ENTRY_TYPE) => ({
+    type: "custom",
+    customType,
+    data: { schemaVersion: 1, context },
+  });
+  // The level entry is a different payload under a different type: neither reads the other.
+  const levelEntry = {
+    type: "custom",
+    customType: ADVISOR_LEVEL_ENTRY_TYPE,
+    data: { schemaVersion: 1, level: "strict" },
+  };
+  assert.equal(sessionAdvisorContext([]), undefined);
+  assert.equal(sessionAdvisorContext([entry("manual")]), "manual");
+  assert.equal(sessionAdvisorContext([entry("manual"), entry("composed")]), "composed");
+  // A branch that returns to the file's mode says so with an explicit null, not by silence.
+  assert.equal(sessionAdvisorContext([entry("manual"), entry(null)]), undefined);
+  assert.equal(sessionAdvisorContext([entry("manual"), entry("fresh")]), "manual");
+  assert.equal(sessionAdvisorContext([entry("manual"), levelEntry]), "manual");
+  assert.equal(
+    sessionAdvisorContext([
+      entry("manual"),
+      { type: "custom", customType: ADVISOR_CONTEXT_ENTRY_TYPE },
+    ]),
+    "manual",
   );
 });
 

@@ -104,9 +104,11 @@ import {
   type PendingChange,
 } from "./advisor-context.ts";
 import {
+  ADVISOR_CONTEXT_ENTRY_TYPE,
   ADVISOR_CONTEXT_MODES,
   ADVISOR_LEVEL_ENTRY_TYPE,
   ADVISOR_LEVELS,
+  advisorContextEntry,
   advisorLevelEntry,
   DEFAULT_ADVISOR_CONTEXT_MODE,
   DEFAULT_ADVISOR_LEVEL,
@@ -210,7 +212,7 @@ export type CommandAction =
   | { kind: "advisor-mode"; mode: AdvisorMode }
   | { kind: "advisor-launch"; launch: AdvisorLaunch }
   | { kind: "advisor-level"; target: "session" | "global" | "model"; level: AdvisorLevel | null }
-  | { kind: "advisor-context"; mode: AdvisorContextMode }
+  | { kind: "advisor-context"; target: "session" | "global"; mode: AdvisorContextMode | null }
   | { kind: "advisor-config"; index: number; values: string[] }
   | { kind: "advisor-thinking" }
   | { kind: "advisor-threads"; action: AdvisorThreadsAction }
@@ -224,12 +226,20 @@ export type CommandAction =
 export const ADVISOR_THREADS_ACTIONS = ["status", "recover", "reset"] as const;
 export type AdvisorThreadsAction = (typeof ADVISOR_THREADS_ACTIONS)[number];
 const ADVISOR_LEVEL_CHOICES = [...ADVISOR_LEVELS, "default"] as const;
+const ADVISOR_CONTEXT_CHOICES = [...ADVISOR_CONTEXT_MODES, "default"] as const;
 
 /** `default` clears the level at its scope; null says so, and undefined is not a choice. */
 function parseLevelChoice(value: string | undefined): AdvisorLevel | null | undefined {
   if (value === undefined) return undefined;
   if (value === "default") return null;
   return ADVISOR_LEVELS.includes(value as AdvisorLevel) ? (value as AdvisorLevel) : undefined;
+}
+
+/** The same rule for the consultation context, where the default mode is one of the modes. */
+function parseContextChoice(value: string | undefined): AdvisorContextMode | undefined {
+  return ADVISOR_CONTEXT_MODES.includes(value as AdvisorContextMode)
+    ? (value as AdvisorContextMode)
+    : undefined;
 }
 
 export function parseCommand(args: string): CommandAction {
@@ -256,11 +266,15 @@ export function parseCommand(args: string): CommandAction {
         return { kind: "advisor-level", target: target ?? "session", level };
       return { kind: "invalid" };
     }
-    if (parts[1] === "context" && parts.length === 3) {
-      const mode = parts[2] as AdvisorContextMode;
-      return ADVISOR_CONTEXT_MODES.includes(mode)
-        ? { kind: "advisor-context", mode }
-        : { kind: "invalid" };
+    if (parts[1] === "context") {
+      // `global` is not a mode value, so the same shape as `advisor level` keeps the two scopes
+      // apart: the bare form writes this branch, and the file needs the word `global`.
+      const target = parts[2] === "global" ? "global" : undefined;
+      const value = target === undefined ? parts[2] : parts[3];
+      const mode = value === "default" ? null : parseContextChoice(value);
+      if (mode !== undefined && parts.length === (target === undefined ? 3 : 4))
+        return { kind: "advisor-context", target: target ?? "session", mode };
+      return { kind: "invalid" };
     }
     const position = Number(parts[1]);
     const isPosition = Number.isInteger(position) && position >= 1 && position <= MAX_ADVISORS;
@@ -335,7 +349,8 @@ export function getArgumentCompletions(prefix: string): AutocompleteItem[] | nul
     ...ADVISOR_LEVEL_CHOICES.map((choice) => `advisor level ${choice}`),
     ...ADVISOR_LEVEL_CHOICES.map((choice) => `advisor level global ${choice}`),
     ...ADVISOR_LEVEL_CHOICES.map((choice) => `advisor level model ${choice}`),
-    ...ADVISOR_CONTEXT_MODES.map((mode) => `advisor context ${mode}`),
+    ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context ${mode}`),
+    ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context global ${mode}`),
     ...Array.from({ length: MAX_ADVISORS }, (_, index) => `advisor ${index + 1} model`),
     "vision model",
     "vision 2 model",
@@ -2703,19 +2718,31 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           return;
         }
         if (action.kind === "advisor-context") {
-          const refusal = await saveAdvisorLevelCompanion((file) => {
-            if (action.mode === "composed") delete file.context;
-            else file.context = action.mode;
-            return undefined;
-          });
-          if (refusal !== undefined) {
-            ctx.ui.notify(refusal, "error");
-            return;
+          if (action.target === "session") {
+            // This branch only: the companion file keeps what every other session reads.
+            pi.appendEntry(ADVISOR_CONTEXT_ENTRY_TYPE, advisorContextEntry(action.mode));
+          } else {
+            const refusal = await saveAdvisorLevelCompanion((file) => {
+              if (action.mode === null) delete file.context;
+              else file.context = action.mode;
+              return undefined;
+            });
+            if (refusal !== undefined) {
+              ctx.ui.notify(refusal, "error");
+              return;
+            }
           }
           const state = rememberRuntime(await loadRuntime(ctx));
           updateStatus(ctx, state);
+          const effective = state.advisorContextMode ?? DEFAULT_ADVISOR_CONTEXT_MODE;
+          // What the file now holds. `default` clears it, which leaves the built-in mode there, so
+          // this cannot be compared against the effective mode: that one may come from the branch.
+          const written = action.mode ?? DEFAULT_ADVISOR_CONTEXT_MODE;
+          // The message names what this branch runs, and where it was written. A file write this
+          // branch overrides says so instead of reporting a mode the conversation does not use.
+          const shadowed = action.target === "global" && effective !== written;
           ctx.ui.notify(
-            `Advisor consultation context: ${state.advisorContextMode ?? DEFAULT_ADVISOR_CONTEXT_MODE}.`,
+            `Advisor consultation context: ${effective} (${action.target === "session" ? "this branch" : `${getAdvisorLevelPath()}${shadowed ? "; this branch keeps its own override" : ""}`}).`,
             "info",
           );
           return;

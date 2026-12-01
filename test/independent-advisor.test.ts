@@ -466,6 +466,10 @@ test("Advisor commands and request hooks independently update and remove the own
       "advisor level model default",
       "advisor context composed",
       "advisor context manual",
+      "advisor context default",
+      "advisor context global composed",
+      "advisor context global manual",
+      "advisor context global default",
       "advisor 1 model",
       "advisor 2 model",
       "advisor 3 model",
@@ -496,10 +500,36 @@ test("Advisor commands and request hooks independently update and remove the own
     target: "model",
     level: null,
   });
+  // The bare form writes this branch, like `advisor level`; the shared file needs the word `global`,
+  // which is not a mode value, so the two scopes can never be confused.
   assert.deepEqual(parseCommand("advisor context manual"), {
     kind: "advisor-context",
+    target: "session",
     mode: "manual",
   });
+  assert.deepEqual(parseCommand("advisor context default"), {
+    kind: "advisor-context",
+    target: "session",
+    mode: null,
+  });
+  assert.deepEqual(parseCommand("advisor context global composed"), {
+    kind: "advisor-context",
+    target: "global",
+    mode: "composed",
+  });
+  assert.deepEqual(parseCommand("advisor context global default"), {
+    kind: "advisor-context",
+    target: "global",
+    mode: null,
+  });
+  for (const input of [
+    "advisor context",
+    "advisor context global",
+    "advisor context fresh",
+    "advisor context global fresh",
+    "advisor context global manual composed",
+  ])
+    assert.deepEqual(parseCommand(input), { kind: "invalid" }, input);
   for (const input of [
     "advisor level",
     "advisor level loud",

@@ -8,7 +8,7 @@ import {
   writeConfig,
 } from "./config.ts";
 import { ANTHROPIC_PROVIDER_PACKAGE } from "./advisor-provider-extension.ts";
-import { DelegatePanel, type DelegatePanelResult } from "./delegate-panel.ts";
+import { DelegatePanel, savedClause, type DelegatePanelResult } from "./delegate-panel.ts";
 import { getProviderAdmissionsPath, writeProviderAdmissions } from "./provider-admissions.ts";
 import { getLaunchCorrectionPath, writeLaunchCorrectionMode } from "./launch-correction-mode.ts";
 import { emptyAdvisorLevelFile, writeAdvisorLevelFile } from "./advisor-level.ts";
@@ -87,6 +87,9 @@ export async function openDelegateEditor(
     .filter(({ message }) => !reportedErrors.has(message))
     .map(({ message }) => message);
 
+  // The panel writes the branch and any shared file an Apply confirmed, so the notification that
+  // follows it names both instead of reporting only the branch.
+  let appliedFiles: readonly string[] = [];
   const result = await ctx.ui.custom<DelegatePanelResult>(
     (tui, theme, _keybindings, done) =>
       new DelegatePanel({
@@ -238,13 +241,19 @@ export async function openDelegateEditor(
             diagnostics: loaded.diagnostics.map(({ message }) => message),
           };
         },
+        onApplied: (savedFiles) => {
+          appliedFiles = savedFiles;
+        },
         onDone: done,
       }),
   );
 
   if (result === "applied") {
     try {
-      ctx.ui.notify("Applied delegation settings to this session branch.", "info");
+      ctx.ui.notify(
+        `Applied delegation settings to this session branch.${savedClause(appliedFiles)}`,
+        "info",
+      );
     } catch {
       // The session entry is authoritative; notification failure must not invite a retry.
     }

@@ -39,6 +39,7 @@ import {
   mainModelKey,
   readAdvisorLevelFile,
   resolveAdvisorLevel,
+  sessionAdvisorContext,
   sessionAdvisorLevel,
   type AdvisorContextMode,
   type AdvisorLevelFile,
@@ -354,11 +355,12 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
   const reminder = await readAdvisorReminderMode(getAdvisorRemindersPath(path));
   const level = await readAdvisorLevelFile(path);
   const mainModel = mainModelKey(ctx.model);
+  const branch = ctx.sessionManager.getBranch();
   const roleFiles = await readRoleEntries(path);
   const advisorReading = await readAdvisorRead(path);
   const advisorFilterFile = await readAdvisorFilters(path);
   const guard = await readGuardMode(path);
-  const restored = restoreSessionStateWithDiagnostics(ctx.sessionManager.getBranch());
+  const restored = restoreSessionStateWithDiagnostics(branch);
   const state: RuntimeState = {
     effective: resolveDelegateState(loaded.defaults, restored.session, roleFiles.entries),
     global: loaded.defaults,
@@ -387,7 +389,7 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
     advisorReminder: reminder.mode,
     advisorReminderInvalid: reminder.invalid === true,
     advisorLevel: resolveAdvisorLevel({
-      session: sessionAdvisorLevel(ctx.sessionManager.getBranch()),
+      session: sessionAdvisorLevel(branch),
       file: level.file,
       filePresent: level.present,
       // The old on/off reminder only survives here as its own `off`: on its own it never carried
@@ -397,7 +399,9 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
     }),
     advisorLevelFile: level.file,
     advisorLevelInvalid: level.invalid,
-    advisorContextMode: level.file.context ?? DEFAULT_ADVISOR_CONTEXT_MODE,
+    // The mode is a behaviour of one conversation, so its branch entry wins over the shared file.
+    advisorContextMode:
+      sessionAdvisorContext(branch) ?? level.file.context ?? DEFAULT_ADVISOR_CONTEXT_MODE,
     guardMode: guard,
     ...(mainModel === undefined ? {} : { mainModel }),
     modelStatuses: new Map(),

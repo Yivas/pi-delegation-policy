@@ -312,6 +312,12 @@ test("the provider-extension step admits, removes and discards only through the 
   );
   assert.equal(target.isDirty(), true);
   target.handleInput("a");
+  // The admission is a shared file, so Apply states it before writing and Enter writes nothing.
+  assert.match(target.render(120).join(" "), /delegation-policy\.provider-extensions\.json/);
+  target.handleInput("\r");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(saved, [], "Enter is not the confirmation key");
+  target.handleInput("y");
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(saved, [{ "example-provider": { package: PACKAGE, version: VERSION } }]);
   assert.equal(applied, 1);

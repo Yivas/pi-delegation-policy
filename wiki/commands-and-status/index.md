@@ -25,7 +25,8 @@ available. The editor requires TUI mode, while these arguments also work in othe
 | `/delegate advisor level off\|standard\|strict\|guard\|default`        | Set the branch Advisor nudge level; `default` clears it.                  |
 | `/delegate advisor level global off\|standard\|strict\|guard\|default` | Set the global Advisor nudge level; `default` clears it.                  |
 | `/delegate advisor level model off\|standard\|strict\|guard\|default`  | Set the level for the current main model; `default` clears it.            |
-| `/delegate advisor context composed\|manual`                           | Choose who writes the consultation context.                               |
+| `/delegate advisor context composed\|manual\|default`                  | Set who writes the consultation context for this branch.                  |
+| `/delegate advisor context global composed\|manual\|default`           | Set it in the shared file every session reads.                            |
 | `/delegate context off`                                                | Stop ContextShunt work for this branch.                                   |
 | `/delegate context observe`                                            | Record what enforcement would block without changing calls.               |
 | `/delegate context enforce`                                            | Enforce recognized budgets and bounded recovery.                          |
@@ -59,7 +60,8 @@ Advisor configuration also works without the panel:
 /delegate advisor level off|standard|strict|guard|default
 /delegate advisor level global off|standard|strict|guard|default
 /delegate advisor level model off|standard|strict|guard|default
-/delegate advisor context composed|manual
+/delegate advisor context composed|manual|default
+/delegate advisor context global composed|manual|default
 /delegate advisor 1|2|3 model PROVIDER/MODEL
 /delegate advisor 1|2|3 model remove
 /delegate advisor 1|2|3 model inherit
@@ -76,6 +78,11 @@ current main model, refused when the main model cannot be named. `default` clear
 scope. `/delegate advisor context` chooses `composed`, where the extension writes the consultation
 context, or `manual`, where the main agent writes the question and the brief; see
 [what a consultation sends](/configuration/#advisor-consultation).
+
+The context mode has the same two scopes as the level: the bare form appends an entry to this branch,
+and `global` writes `delegation-policy.advisor-level.json` for every session. `default` clears the
+value at that scope. `global` is not a mode value, so the two forms cannot be confused. A branch that
+records its own mode keeps it, and a file write the branch overrides says so when it is reported.
 
 There is no separate off shortcut: run `/delegate off` or choose `off` in the editor. Quick commands
 write the session branch directly. **Reset draft to off** only changes the draft until Apply.
@@ -110,8 +117,10 @@ actions. Fixed and range are distinguishable from their text, not only from colo
 The Advisor rows are **Advisor mode** (inheritance, `off`, `on`, `with-delegation`), **Advisor
 launch** (`role` or `tool`), **Advisor nudge** (`standard`, `strict`, `guard` or `off`) and **Advisor 1**.
 **Advisor nudge** is global, is saved to `delegation-policy.advisor-level.json`, and reads for example
-`standard · global`, `standard · default` when the file sets no level, or `Invalid · standard` when it
-cannot be read, because the level then falls back to `standard` and stays active. **Advisor 2** appears once Advisor 1 exists and
+`Advisor nudge · global  standard`, `Advisor nudge · global  standard · default` when the file sets no
+level, or `Invalid · standard` when it cannot be read, because the level then falls back to `standard`
+and stays active. The label is what says the row is global; the value states the level and, with
+`· default`, that no level is stored. **Advisor 2** appears once Advisor 1 exists and
 **Advisor 3** once Advisor 2 exists. Choosing an `anthropic` model in one of them asks for its
 profile, **Standard** or **Anthropic auth**, and the row shows `· Anthropic auth` when the opt-in
 is set. A model whose provider an extension supplies asks for its provider extension instead, and
@@ -126,9 +135,13 @@ a mode can act.
 
 The panel keeps one explicit draft:
 
-- **Apply changes** or `A` writes the draft to the current branch.
+- **Apply changes** or `A` writes the draft to the current branch, and then any shared file the draft
+  changed. A draft that stages one of those files opens a confirmation first: it names every file it
+  would write and takes `Y`, the branch entries are appended before those files so a failed append
+  leaves them untouched, and `Escape` keeps editing. `Enter` never confirms.
 - **Save effective configuration as defaults** updates only the global files and does not apply the
-  session draft.
+  session draft. It states what it would promote from this conversation and which shared files it
+  would write, and writes nothing until `Y`; `Escape` keeps editing.
 - **Reset draft to off** makes an off draft with ordinary roles inherited until Apply.
 - `Escape` returns from a field editor. Closing a modified draft asks whether to **Keep editing** or
   **Discard changes**.

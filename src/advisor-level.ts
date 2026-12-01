@@ -17,6 +17,12 @@ export type AdvisorContextMode = (typeof ADVISOR_CONTEXT_MODES)[number];
 export const ADVISOR_LEVEL_SCHEMA_VERSION = 1;
 /** Custom session entry type. The newest valid entry on the branch decides. */
 export const ADVISOR_LEVEL_ENTRY_TYPE = "pi-delegation-policy:advisor-level";
+/**
+ * The consultation-context mode has a session scope of its own, in its own entry type: the mode is a
+ * behaviour of this conversation, and adding a key to the session state would change the shape of
+ * every branch entry this extension already wrote.
+ */
+export const ADVISOR_CONTEXT_ENTRY_TYPE = "pi-delegation-policy:advisor-context";
 export const DEFAULT_ADVISOR_LEVEL: AdvisorLevel = "standard";
 export const DEFAULT_ADVISOR_CONTEXT_MODE: AdvisorContextMode = "composed";
 
@@ -214,6 +220,38 @@ export function sessionAdvisorLevel(branch: readonly unknown[]): AdvisorLevel | 
       continue;
     const parsed = parseAdvisorLevelEntry(entry.data);
     if (parsed) return parsed.level ?? undefined;
+  }
+  return undefined;
+}
+
+/** Session entry payload: `context: null` means inherit the mode the companion file holds. */
+export type AdvisorContextEntry = { schemaVersion: 1; context: AdvisorContextMode | null };
+
+export function advisorContextEntry(context: AdvisorContextMode | null): AdvisorContextEntry {
+  return { schemaVersion: ADVISOR_LEVEL_SCHEMA_VERSION, context };
+}
+
+export function parseAdvisorContextEntry(data: unknown): AdvisorContextEntry | undefined {
+  if (!isRecord(data) || data.schemaVersion !== ADVISOR_LEVEL_SCHEMA_VERSION) return undefined;
+  if (data.context === null) return advisorContextEntry(null);
+  return isAdvisorContextMode(data.context) ? advisorContextEntry(data.context) : undefined;
+}
+
+/**
+ * The newest valid entry of ADVISOR_CONTEXT_ENTRY_TYPE on the branch decides; null or none means
+ * inherit. An entry this reader cannot parse is skipped for the same reason the level reader skips it.
+ */
+export function sessionAdvisorContext(branch: readonly unknown[]): AdvisorContextMode | undefined {
+  for (let index = branch.length - 1; index >= 0; index -= 1) {
+    const entry = branch[index];
+    if (
+      !isRecord(entry) ||
+      entry.type !== "custom" ||
+      entry.customType !== ADVISOR_CONTEXT_ENTRY_TYPE
+    )
+      continue;
+    const parsed = parseAdvisorContextEntry(entry.data);
+    if (parsed) return parsed.context ?? undefined;
   }
   return undefined;
 }
