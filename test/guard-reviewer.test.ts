@@ -694,7 +694,7 @@ function completion(overrides: Record<string, unknown> = {}): Record<string, unk
 
 function createHarness(
   directory: string,
-  options: { replies: readonly Reply[]; activeTools?: readonly string[] },
+  options: { replies: readonly Reply[]; activeTools?: readonly string[]; child?: boolean },
 ) {
   const handlers = new Map<
     string,
@@ -766,8 +766,9 @@ function createHarness(
   };
   const start = async (): Promise<void> => {
     await handler("session_start")({ type: "session_start", reason: "startup" }, ctx);
-    // The completion channel is admitted in the background: wait until it listens.
-    await bus.listening(COMPLETE_EVENT);
+    // The completion channel is admitted in the background: wait until it listens. A child process
+    // subscribes nothing, so its start is complete as soon as the hook returns.
+    if (options.child !== true) await bus.listening(COMPLETE_EVENT);
   };
   const prompt = async (text = "Refactor the loader", source = "interactive"): Promise<void> => {
     branch.push({ type: "message", message: { role: "user", content: [{ type: "text", text }] } });
@@ -889,6 +890,7 @@ async function withHarness(
     if (options.child === true) process.env.PI_SUBAGENT_CHILD = "1";
     const harness = createHarness(directory, {
       replies: options.replies,
+      child: options.child === true,
       ...(options.activeTools === undefined ? {} : { activeTools: options.activeTools }),
     });
     await harness.start();
@@ -1062,6 +1064,10 @@ test("a subagent child, the main model and another level start no call", async (
   ];
   for (const item of cases) {
     await withHarness(item.options, async (harness) => {
+      // A child process never subscribes the completion channel the other cases wait on; the guard
+      // reviewer is refused by the child flag itself, before any launch.
+      if (item.options.child === true)
+        await assert.rejects(harness.bus.listening(COMPLETE_EVENT, 200), /Nothing listened for/);
       await harness.prompt();
       const result = await harness.toolCall("edit", EDIT);
       assert.equal(result, undefined, item.why);
@@ -1981,8 +1987,9 @@ test("a subagent child stays inert across the rules, the switch, the reviewer an
         await harness.toolCall("bash", { command: "git push --force origin main" }),
         undefined,
       );
-      await launchBackgroundRun(harness, "run-1");
-      harness.bus.emit(COMPLETE_EVENT, completion({ runId: "run-1" }));
+      // A child registers no completion channel at all, which is stronger than ignoring one: a
+      // completion cannot lift, bind or count anything it never hears.
+      await assert.rejects(harness.bus.listening(COMPLETE_EVENT, 200), /Nothing listened for/);
       assert.equal(await harness.toolCall("edit", { path: "src/other.ts", edits: [] }), undefined);
       assert.equal(harness.calls.length, 0, "a child pays for no review");
       await harness.settled();

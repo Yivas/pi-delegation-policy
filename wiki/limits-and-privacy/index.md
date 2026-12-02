@@ -222,8 +222,11 @@ files, and unredacted logs from anything you publish.
 
 Advisor has no model by default and stays outside the ordinary-role minimum. Its entries, launch mode,
 and mode are configured in [configuration](/configuration/#advisor). This section states only what a
-consultation sends and retains. The packaged no-tools/no-extensions
-`pi-delegation-policy.advisor` profile advises and executes nothing.
+consultation sends and retains. The standard `pi-delegation-policy.advisor` profile has no Pi tools
+and inherits your extensions in a role launch; `consult_advisor` uses
+`pi-delegation-policy.advisor-tool` for a slot no packaged package serves, whose empty `extensions:`
+loads none (an admitted package or the Anthropic opt-in keeps its own packaged pair). Both profiles instruct the
+Advisor to advise and execute nothing.
 
 `tool` is the default launch mode, and it also runs when no setting names a mode. In `role` mode the
 main agent launches each valid advisor and the extension only observes matching attempts. In `tool`
@@ -326,8 +329,10 @@ An [admitted provider extension](/configuration/#admitted-provider-extensions) w
 any other provider, with a weaker check: only its installed identity and listed user source are
 verified, and only in the parent. The child does not revalidate the package, because it has to load
 it to resolve the model at all. Once the host loads it, it is trusted host code with your files,
-network and its own accounts. The admission applies to every session, and each packaged profile names
-one package, so a second one needs its own profile and its own review.
+network and its own accounts. The admission applies to every session. A packaged profile names one
+package and is the only way tool launch can load it; role launch needs no admission because the child
+inherits your extensions. A second package therefore runs in role launch as trusted host code, but
+tool launch keeps the standard tool profile.
 
 ### The execution child of a provider extension {#execution-child}
 

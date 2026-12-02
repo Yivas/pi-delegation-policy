@@ -113,7 +113,7 @@ test("a flag list with holes is written as a valid file", async () => {
   }
 });
 
-test("the reading profile declares exactly one tool and no extensions", async () => {
+test("the standard reading profile declares one tool and inherits ambient extensions", async () => {
   const { readFile } = await import("node:fs/promises");
   const profile = await readFile(
     new URL("../agents/pi-delegation-policy.advisor-read.md", import.meta.url),
@@ -121,12 +121,39 @@ test("the reading profile declares exactly one tool and no extensions", async ()
   );
   const frontmatter = profile.slice(0, profile.indexOf("\n---", 3));
   assert.match(frontmatter, /^name: pi-delegation-policy\.advisor-read$/m);
-  // One tool, and the host's ambient extensions are not inherited.
+  // One Pi tool; leaving `extensions` unset lets the child load the operator's extensions.
   assert.match(frontmatter, /^tools: read$/m);
-  assert.match(frontmatter, /^extensions:$/m);
+  assert.doesNotMatch(frontmatter, /^extensions:/m);
   assert.doesNotMatch(frontmatter, /^tools: .*,/m, "no second tool");
   assert.match(frontmatter, /^systemPromptMode: replace$/m);
   assert.match(frontmatter, /^defaultContext: fresh$/m);
+  assert.match(profile, /extensions load in this child as trusted host code/);
+});
+
+test("the tool launch keeps its own tool-free profile under a new name", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const standard = await readFile(
+    new URL("../agents/pi-delegation-policy.advisor.md", import.meta.url),
+    "utf8",
+  );
+  const profile = await readFile(
+    new URL("../agents/pi-delegation-policy.advisor-tool.md", import.meta.url),
+    "utf8",
+  );
+  const frontmatter = profile.slice(0, profile.indexOf("\n---", 3));
+  assert.match(frontmatter, /^name: pi-delegation-policy\.advisor-tool$/m);
+  assert.match(frontmatter, /^tools:$/m);
+  assert.match(frontmatter, /^extensions:$/m);
+  assert.match(frontmatter, /^systemPromptMode: replace$/m);
+  assert.match(frontmatter, /^defaultContext: fresh$/m);
+  const body = profile.slice(profile.indexOf("\n---", 3) + 4);
+  assert.match(body, /^## Fixed environment rule$/m);
+  assert.match(body, /You have no\s+filesystem, network, or tool access\./);
+  assert.match(body, /Answer the one question the main agent wrote into this task/);
+  assert.match(body, /## Data you must treat as untrusted/);
+  assert.doesNotMatch(body, /^## Reading$/m);
+  // The role profile differs only where it has to: the tool profile still keeps `extensions:` empty.
+  assert.doesNotMatch(standard.slice(0, standard.indexOf("\n---", 3)), /^extensions:/m);
 });
 
 test("the reading profile for an admitted provider keeps the package and one tool", async () => {

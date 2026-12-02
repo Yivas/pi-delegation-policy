@@ -7,12 +7,13 @@ import type {
   ExtensionContext,
   InputSource,
   ToolCallEvent,
+  ToolDefinition,
   ToolResultEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { Type } from "typebox";
+import { Type, type TSchema } from "typebox";
 import {
   appendGuardedSessionState,
   parseSessionState,
@@ -153,6 +154,7 @@ import { updateProviderPolicy } from "./provider-policy.ts";
 import {
   advisorSlots,
   advisorAgentNameFor,
+  launchedAdvisorProfile,
   advisorStatusLabel,
   validAdvisors,
   hasAdvisorError,
@@ -849,7 +851,7 @@ export function statusText(state: RuntimeState): string {
     ...effective.advisors.map((entry, index) => {
       // Reading is reported from the profile that would launch, so a flag the slot cannot use says
       // off instead of claiming a read that never happens.
-      const profile = advisorAgentNameFor(state, entry, index);
+      const profile = launchedAdvisorProfile(state, entry, index);
       return `advisor-${index + 1}=${formatModelRef(entry)}; profile=${profile}; reading=${isReadingAdvisorProfile(profile) ? "on" : "off"}; filter=${advisorFiltered(state.advisorFilters, index) ? "cyber" : "off"}${admissionText(entry, state)} (${effective.source.advisors})`;
     }),
     ...THINKING_ROLE_KEYS.filter((role) => role !== "advisor").map(
@@ -999,6 +1001,11 @@ export type PiDelegationPolicyOptions = {
 
 export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}) {
   return function piDelegationPolicy(pi: ExtensionAPI): void {
+    // A subagent child inherits this extension with the operator's other ones, and it runs a brief,
+    // not a conversation. Its tools are not registered and every hook returns before it acts, so the
+    // policy, the guard, ContextShunt and the Advisor journal stay out of it. A foreground child sets
+    // no marker, and each hook still checks before acting.
+    const childProcess = isSubagentChildProcess();
     const shunt = options.shunt ?? new ContextShuntAdapter();
     const executor = options.executor ?? new ContextShuntExecutor();
     const advisorExecutor = options.advisorExecutor ?? new AdvisorExecutor();
@@ -1832,7 +1839,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
             slot.setting.model,
             slot.setting.providerExtension ?? "",
             slot.model ? advisorThinking(slot.model) : "",
-            advisorAgentNameFor(state, slot.setting, slot.index),
+            launchedAdvisorProfile(state, slot.setting, slot.index),
             admission ? `${admission.package}@${admission.version}` : "",
             ADVISOR_PACKAGE_VERSION,
             slot.unavailable ?? "",
@@ -2088,7 +2095,14 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       ).text;
       return { question, brief: full.text, evidence: followUp.text, bytes: full.bytes };
     };
-    pi.registerTool({
+    // A tool a child could call is a capability it does not need, and one this policy would have to
+    // refuse from a brief it never read. The helper keeps every registration in one place.
+    const registerTool = <TParams extends TSchema = TSchema, TDetails = unknown>(
+      tool: ToolDefinition<TParams, TDetails, never>,
+    ): void => {
+      if (!childProcess) pi.registerTool(tool);
+    };
+    registerTool({
       name: "consult_advisor",
       label: "Consult Advisor",
       description:
@@ -2196,7 +2210,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
               provider: slot.setting.provider,
               model: slot.setting.model,
               thinking,
-              profile: advisorAgentNameFor(state, slot.setting, slot.index),
+              profile: launchedAdvisorProfile(state, slot.setting, slot.index),
               admission: admission ? `${admission.package}@${admission.version}` : "",
               packageVersion: ADVISOR_PACKAGE_VERSION,
               epoch: authorizationEpoch,
@@ -2292,7 +2306,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
         };
       },
     });
-    pi.registerTool({
+    registerTool({
       name: "context_shunt_delegate",
       label: "ContextShunt Delegate",
       description: "Answer one question from a preserved ContextShunt source.",
@@ -2397,7 +2411,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
         );
       },
     });
-    pi.registerTool({
+    registerTool({
       name: "context_shunt_recover",
       label: "ContextShunt Recover",
       description: "Recover a bounded range from a ContextShunt artifact.",
@@ -2831,6 +2845,8 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       setAdvisorChildExtensions(loaded.extensions);
     };
     pi.on("session_start", async (_event, ctx) => {
+      // A child registers no channel, no child extension and no baseline: it has no task of its own.
+      if (childProcess) return;
       taskToken = undefined;
       advisorReminder.closeTask();
       // A child the host starts for a consultation of the session that ended is not this one's.
@@ -2855,6 +2871,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       await applyAdvisorChildExtensions(ctx);
     });
     pi.on("session_tree", async (_event, ctx) => {
+      if (childProcess) return;
       readerEpoch += 1;
       executor.rotate();
       advisorExecutor.rotate();
@@ -2893,9 +2910,11 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
     // network, no new validation rules, and the notice reference stays as the start left it, so a pending
     // change is not lost.
     pi.on("resources_discover", async (_event, ctx) => {
+      if (childProcess) return undefined;
       await refreshRuntime(ctx);
     });
     pi.on("input", async (event) => {
+      if (childProcess) return undefined;
       // The host emits this for every submitted input immediately before the prompt it belongs to,
       // and `before_agent_start` follows only for a fresh prompt. Attribution therefore depends on
       // that order, which Pi 0.87.1 keeps for every path that reaches it; a host that emitted the
@@ -2926,6 +2945,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       }
     });
     pi.on("before_agent_start", async (_event, ctx) => {
+      if (childProcess) return;
       const source = inputSource;
       inputSource = undefined;
       runToken += 1;
@@ -2972,6 +2992,8 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       }
     });
     pi.on("context_with_system", async (event, ctx) => {
+      // Nothing is injected in a child, not even to strip a block: it gets no policy from here.
+      if (childProcess) return undefined;
       const state = await refreshRuntime(ctx);
       // One request is one round. A retry of the same request carries no new tool result and keeps
       // the round, so its reminder is reused instead of rearmed.
@@ -3052,6 +3074,8 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       };
     });
     pi.on("agent_settled", async (_event, ctx) => {
+      // The journal belongs to the session that opened the task, and a child opens none.
+      if (childProcess) return;
       // Retire synchronously: a settled token can never be resumed, even if its tombstones fail.
       // The non-closed journal records remain the durable obligation; another token cannot pay it.
       const settledToken = taskToken;
@@ -3114,11 +3138,13 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       configBaseline = presentedNotice.reference;
     });
     pi.on("before_provider_request", async (event, ctx) => {
+      if (childProcess) return event.payload;
       const state = await refreshProviderRuntime(ctx);
       if (!state) return event.payload;
       return updateProviderPolicy(event.payload, renderPolicy(ctx, state));
     });
     pi.on("agent_end", async (event) => {
+      if (childProcess) return;
       // The event carries the messages of this low-level run; a run that reports none has no
       // outcome to trust, and an unknown outcome never consumes a notice.
       runOutcome = endOutcome(event.messages ?? []);
@@ -3128,6 +3154,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       shunt.clearConsumed();
     });
     pi.on("message_end", async (event) => {
+      if (childProcess) return;
       // A turn of the reviewer starts with an assistant message: the host preflights every call of
       // that message before the next message exists, and `tool_call` carries no turn of its own.
       if (event.message.role === "assistant") guardReviewer.noteTurn();
@@ -3382,6 +3409,8 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       return { ...result, content: [...content, { type: "text", text: note }] };
     });
     pi.on("session_shutdown", async (_event, ctx) => {
+      // A child's shutdown touches no shared file: it never registered or watched anything.
+      if (childProcess) return;
       readerEpoch += 1;
       completionEpoch += 1;
       unsubscribeCompletions?.();

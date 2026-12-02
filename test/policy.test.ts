@@ -2659,10 +2659,10 @@ test("status reports the advisor token and its provenance without renaming exist
     statusText(admitted),
     /profile=pi-delegation-policy\.advisor-provider-extension-read; reading=on;/,
   );
-  // Tool launch runs the packaged tool-free profile, so the same stored flag reads off there too.
+  // Tool launch runs its own tool-free profile, so the same stored flag reads off there too.
   assert.match(
     statusText(reading({ ...defaults, advisor }, "tool")),
-    /advisor-1=example\/advisor; profile=pi-delegation-policy\.advisor; reading=off;/,
+    /advisor-1=example\/advisor; profile=pi-delegation-policy\.advisor-tool; reading=off;/,
   );
 });
 
@@ -3290,7 +3290,7 @@ test("a saved global step is named when the defaults step cannot confirm its wri
   });
 });
 
-test("an admission is stored at the edit and the correction step fails on its own", async () => {
+test("an admission is stored at the edit in tool mode and the correction step fails on its own", async () => {
   await withAgentDirectory(async (directory) => {
     const admissionPath = join(directory, "admissions.json");
     const blocked = join(directory, "blocked");
@@ -3306,7 +3306,7 @@ test("an admission is stored at the edit and the correction step fails on its ow
         ...defaults,
         advisors: [{ provider: "example-provider", model: "example-model" }],
         advisorMode: "on",
-        advisorLaunch: "role",
+        advisorLaunch: "tool",
       },
       candidates: [
         { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
@@ -3321,7 +3321,8 @@ test("an admission is stored at the edit and the correction step fails on its ow
       onSaveLaunchCorrection: (mode) => writeLaunchCorrectionMode(mode, correctionPath),
     });
     // Advisor 1 row, its model selector (three pinned actions), the provider-extension step, and
-    // the confirmation a package asks for: the admission is stored here, at the edit.
+    // the confirmation a package asks for: the admission is stored here, at the edit. A tool launch
+    // has no reading question, so this chain ends back at the settings list.
     focusField(harness.panel, "advisor");
     sendKeys(
       harness.panel,
@@ -3334,8 +3335,6 @@ test("an admission is stored at the edit and the correction step fails on its ow
       KEY_ENTER,
       KEY_ENTER,
     );
-    // The reading question follows the package step, and it is answered by leaving it as it is.
-    sendKeys(harness.panel, KEY_ESCAPE);
     // The admission is written asynchronously at the edit; wait for the file, not the narrow render.
     const deadline = Date.now() + 5_000;
     while (
@@ -3343,7 +3342,9 @@ test("an admission is stored at the edit and the correction step fails on its ow
       Date.now() < deadline
     )
       await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.match(harness.panel.render(200).join("\n"), /example-provider-extension 1\.2\.3/);
+    const settled = harness.panel.render(200).join("\n");
+    assert.match(settled, /example-provider-extension 1\.2\.3/);
+    assert.doesNotMatch(settled, /Advisor 1 reading/);
     assert.deepEqual((await readProviderAdmissions(admissionPath)).admissions, {
       "example-provider": { package: "example-provider-extension", version: "1.2.3" },
     });
@@ -3377,6 +3378,44 @@ test("an admission is stored at the edit and the correction step fails on its ow
     // The failed step keeps its draft, so it can be retried once the file is fixed.
     assert.match(view, /Launch correction\s+block · measurement/);
   });
+});
+
+test("a role launch takes a served model to reading with no admission step", async () => {
+  const saved: Array<readonly (boolean | undefined)[]> = [];
+  const admissions: unknown[] = [];
+  const harness = createPanelHarness({
+    rows: 30,
+    global: {
+      ...defaults,
+      advisor: { provider: "example-provider", model: "example-model" },
+      advisorMode: "on",
+      advisorLaunch: "role",
+    },
+    candidates: [
+      { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
+    ] as never,
+    admissions: {},
+    extensionCandidates: [{ package: "example-provider-extension", version: "1.2.3" }],
+    extensionProviders: ["example-provider"],
+    onSaveAdmissions: async (next) => {
+      admissions.push(next);
+      return true;
+    },
+    onSaveAdvisorRead: async (flags) => {
+      saved.push(flags);
+      return "saved";
+    },
+  });
+  focusField(harness.panel, "advisor");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  const step = harness.panel.render(160).join("\n");
+  assert.match(step, /Advisor 1 reading/);
+  assert.doesNotMatch(step, /provider extension|Anthropic auth|Standard profile/);
+  sendKeys(harness.panel, KEY_DOWN, KEY_ENTER);
+  saveAsDefaults(harness.panel);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(saved.at(-1), [true]);
+  assert.deepEqual(admissions, [], "a role launch never asks for a package");
 });
 
 test("the delegate editor stores the global launch correction mode on Save and reopens with it", async () => {
@@ -3850,7 +3889,7 @@ test("a flag for a slot with no Advisor reads as absent and writes no flag file"
   assert.deepEqual(harness.done, ["applied"]);
 });
 
-test("a failed admission is named where it is made, and an Apply still writes the branch", async () => {
+test("a failed admission in tool mode is named where it is made, and an Apply still writes the branch", async () => {
   const writes: BranchWrite[] = [];
   const harness = createPanelHarness({
     rows: 30,
@@ -3858,7 +3897,7 @@ test("a failed admission is named where it is made, and an Apply still writes th
       ...defaults,
       advisors: [{ provider: "example-provider", model: "example-model" }],
       advisorMode: "on",
-      advisorLaunch: "role",
+      advisorLaunch: "tool",
     },
     candidates: [
       { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
@@ -3892,9 +3931,9 @@ test("a failed admission is named where it is made, and an Apply still writes th
     "Could not store the admission for example-provider; the previous admission is still in place.",
     200,
   );
-  // The Apply is the branch and nothing else: no admission failure can stop it. The reading question
-  // still follows the package step, and Escape leaves it as it is.
-  sendKeys(harness.panel, KEY_ESCAPE);
+  // The Apply is the branch and nothing else: no admission failure can stop it. The tool launch
+  // returned to the settings list after the failed confirmation, with no reading question.
+  assert.doesNotMatch(harness.panel.render(160).join("\n"), /Advisor 1 reading/);
   focusField(harness.panel, "intensity");
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
   sendKeys(harness.panel, "a");
@@ -4434,6 +4473,7 @@ test("public package contents exclude private planning, tests, archives, and old
     "agents/pi-delegation-policy.advisor-provider-extension-read.md",
     "agents/pi-delegation-policy.advisor-provider-extension.md",
     "agents/pi-delegation-policy.advisor-read.md",
+    "agents/pi-delegation-policy.advisor-tool.md",
     "agents/pi-delegation-policy.advisor.md",
     "agents/pi-delegation-policy.bulk-reader.md",
     "agents/pi-delegation-policy.context-shunt-inline-reader.md",
@@ -4529,12 +4569,15 @@ test("public package contents exclude private planning, tests, archives, and old
   assert.ok(advisorFrontmatter, "advisor profile must have frontmatter");
   assert.match(
     advisorFrontmatter,
-    /^name: pi-delegation-policy\.advisor\ndescription: .*\ntools:\nextensions:\nsystemPromptMode: replace\ninheritProjectContext: false\ninheritSkills: false\ndefaultContext: fresh$/m,
+    /^name: pi-delegation-policy\.advisor\ndescription: .*\ntools:\nsystemPromptMode: replace\ninheritProjectContext: false\ninheritSkills: false\ndefaultContext: fresh$/m,
   );
   assert.match(advisorFrontmatter, /^tools:$/m);
-  assert.match(advisorFrontmatter, /^extensions:$/m);
+  assert.doesNotMatch(
+    advisorFrontmatter,
+    /^extensions:/m,
+    "role profiles inherit ambient extensions",
+  );
   assert.doesNotMatch(advisorFrontmatter, /^tools:[ \t]+\S+/m);
-  assert.doesNotMatch(advisorFrontmatter, /^extensions:[ \t]+\S+/m);
   for (const field of [
     "model",
     "thinking",
@@ -4564,9 +4607,9 @@ test("public package contents exclude private planning, tests, archives, and old
   );
   // The Advisor normally receives only the brief, and its profile says what to do if the host forks
   // the session anyway, so the guard's refusal and this text do not contradict each other.
-  assert.match(advisorProfile, /You normally receive only the task text/);
+  assert.match(advisorProfile, /You normally\s+receive only the task text/);
   assert.match(advisorProfile, /use that brief as the evidence/i);
-  assert.match(advisorProfile, /if the host branches the session anyway/);
+  assert.match(advisorProfile, /if the host\s+branches the session anyway/);
   assert.doesNotMatch(advisorProfile, /forked context, you also see its conversation/);
   assert.doesNotMatch(advisorProfile, /\bfilesystem access is available\b/);
 });
@@ -4602,6 +4645,7 @@ test("every packaged profile that must not change state opens with the fixed env
 
   for (const file of [
     "pi-delegation-policy.advisor.md",
+    "pi-delegation-policy.advisor-tool.md",
     "pi-delegation-policy.advisor-anthropic-auth-read.md",
     "pi-delegation-policy.advisor-anthropic-auth.md",
     "pi-delegation-policy.advisor-provider-extension.md",
@@ -6110,7 +6154,7 @@ test("the reading step is offered after an Advisor model and writes its flag", a
   // The plain profile is the one that reads nothing else, and the step still says so.
   assert.match(
     harness.panel.render(160).join("\n").replace(/\s+/g, " "),
-    /has one tool, read, and no shell, write, network or extensions/,
+    /has one Pi tool, read, and no shell, write or network\. In a role launch it inherits your extensions as trusted host code/,
   );
   sendKeys(harness.panel, KEY_DOWN, KEY_ENTER);
   assert.match(harness.panel.render(100).join("\n"), /^> Advisor 1\s+example\/\S+ · reads files/m);
@@ -6120,7 +6164,7 @@ test("the reading step is offered after an Advisor model and writes its flag", a
   assert.deepEqual(saved.at(-1), [true]);
 });
 
-test("an admitted provider offers the reading step after the package step and records it", async () => {
+test("an admitted provider offers the reading step without a package step and records it", async () => {
   const saved: Array<readonly (boolean | undefined)[]> = [];
   const admissions: unknown[] = [];
   const harness = createPanelHarness({
@@ -6134,9 +6178,9 @@ test("an admitted provider offers the reading step after the package step and re
     candidates: [
       { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
     ] as never,
-    admissions: {},
-    // A packaged admission is the one that keeps the profile loading the package: any other one
-    // falls back to the plain reading profile, which is a different question to ask.
+    // The file already admits the reviewed package. A role launch inherits the operator's
+    // extensions, so no package step stages this again: the question describes the profile it runs.
+    admissions: { "example-provider": { package: REVIEWED_PACKAGE.package, version: "1.0.0" } },
     extensionCandidates: [{ package: REVIEWED_PACKAGE.package, version: "1.0.0" }],
     extensionProviders: ["example-provider"],
     onSaveAdmissions: async (next) => {
@@ -6148,13 +6192,14 @@ test("an admitted provider offers the reading step after the package step and re
       return "saved";
     },
   });
-  // Advisor 1 row, the three pinned selector actions, and the one model on that provider.
+  // Advisor 1 row, the three pinned selector actions, and the one model on that provider. In a
+  // role launch the child inherits the operator's extensions, so the file's admission needs no step:
+  // the model goes straight to the reading question.
   focusField(harness.panel, "advisor");
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
-  // The package step comes first, and a chosen package is admitted at the edit, which asks for its
-  // own confirmation before the reading question follows.
-  sendKeys(harness.panel, KEY_DOWN, KEY_ENTER, KEY_ENTER);
-  assert.match(harness.panel.render(100).join("\n"), /Advisor 1 reading/);
+  const direct = harness.panel.render(160).join("\n");
+  assert.match(direct, /Advisor 1 reading/);
+  assert.doesNotMatch(direct, /provider extension|Standard profile|Anthropic auth/);
   // The step describes the profile this slot would run. It loads the admitted package, so it cannot
   // promise "no extensions", and the fixed rule is what forbids the write.
   const step = harness.panel.render(160).join("\n").replace(/\s+/g, " ");
@@ -6181,12 +6226,49 @@ test("an admitted provider offers the reading step after the package step and re
   saveAsDefaults(harness.panel);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(saved.at(-1), [true]);
+  assert.deepEqual(admissions, [], "the admission in the file was not rewritten");
+});
+
+test("an admitted provider settles its package in tool mode without asking to read", async () => {
+  const admissions: unknown[] = [];
+  const harness = createPanelHarness({
+    rows: 30,
+    global: {
+      ...defaults,
+      advisor: { provider: "example-provider", model: "example-model" },
+      advisorMode: "on",
+      advisorLaunch: "tool",
+    },
+    candidates: [
+      { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
+    ] as never,
+    admissions: {},
+    extensionCandidates: [{ package: REVIEWED_PACKAGE.package, version: "1.0.0" }],
+    extensionProviders: ["example-provider"],
+    onSaveAdmissions: async (next) => {
+      admissions.push(next);
+      return true;
+    },
+  });
+  focusField(harness.panel, "advisor");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  assert.match(harness.panel.render(100).join("\n"), /provider extension/);
+  sendKeys(harness.panel, KEY_DOWN, KEY_ENTER, KEY_ENTER);
+  const settled = harness.panel.render(160).join("\n");
+  assert.doesNotMatch(settled, /reading|reads files/);
+  assert.match(
+    settled,
+    new RegExp(
+      `^> Advisor 1\\s+example-provider/example-model · ${REVIEWED_PACKAGE.package} 1\\.0\\.0`,
+      "m",
+    ),
+  );
   assert.deepEqual(admissions.at(-1), {
     "example-provider": { package: REVIEWED_PACKAGE.package, version: "1.0.0" },
   });
 });
 
-test("the reading step opens on the flag the slot already has and keeps it", async () => {
+test("a role launch opens the reading step on the flag the slot already has and keeps it", async () => {
   const saved: Array<readonly (boolean | undefined)[]> = [];
   const harness = createPanelHarness({
     rows: 30,
@@ -6199,7 +6281,7 @@ test("the reading step opens on the flag the slot already has and keeps it", asy
     candidates: [
       { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
     ] as never,
-    admissions: {},
+    admissions: { "example-provider": { package: REVIEWED_PACKAGE.package, version: "1.0.0" } },
     extensionCandidates: [{ package: REVIEWED_PACKAGE.package, version: "1.0.0" }],
     extensionProviders: ["example-provider"],
     advisorRead: [true],
@@ -6211,9 +6293,9 @@ test("the reading step opens on the flag the slot already has and keeps it", asy
   });
   focusField(harness.panel, "advisor");
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
-  // The package choice is an admission, confirmed on its own screen before the reading question.
-  sendKeys(harness.panel, KEY_DOWN, KEY_ENTER, KEY_ENTER);
-  // The question opens on the answer the slot already had: no model choice clears it.
+  // No package step appears in a role launch. The question opens on the answer the slot already
+  // had: no model choice clears it.
+  assert.doesNotMatch(harness.panel.render(160).join("\n"), /provider extension|Anthropic auth/);
   assert.match(
     harness.panel.render(160).join("\n"),
     /^> On: it may open only the paths the brief names/m,
@@ -6277,7 +6359,7 @@ test("the global-default row asks the reading question and keeps the answer of a
   assert.deepEqual(saved, [], "nothing changed, so nothing is written");
 });
 
-test("the global-default row on a served Advisor asks for its package and then for reading", async () => {
+test("the global-default row on a served Advisor goes straight to reading in role mode", async () => {
   const saved: Array<readonly (boolean | undefined)[]> = [];
   const admissions: unknown[] = [];
   const served: ModelRef = { provider: "example-provider", model: "example-model" };
@@ -6307,15 +6389,12 @@ test("the global-default row on a served Advisor asks for its package and then f
     /^> Use global default \(example-provider\/example-model\)/m,
   );
   sendKeys(harness.panel, KEY_ENTER);
-  // The provider's package comes first, on this row too, and the admitted one is preselected.
-  assert.match(harness.panel.render(100).join("\n"), /Advisor 2 provider extension/);
-  assert.match(
-    harness.panel.render(160).join("\n"),
-    new RegExp(`^> ${REVIEWED_PACKAGE.package} 1\\.0\\.0`, "m"),
-  );
-  // Escape keeps the admission the provider already had, and the question is still unanswered.
-  sendKeys(harness.panel, KEY_ESCAPE);
-  assert.match(harness.panel.render(100).join("\n"), /Advisor 2 reading/);
+  // The inherited model is answered directly: a role launch inherits the extension, so this row
+  // never asks for the admitted package.
+  const direct = harness.panel.render(160).join("\n");
+  assert.match(direct, /Advisor 2 reading/);
+  assert.doesNotMatch(direct, /provider extension|Anthropic auth|Standard profile/);
+  // This slot has no flag yet, so the question opens on Off; selecting On writes only slot 2.
   sendKeys(harness.panel, KEY_DOWN, KEY_ENTER);
   focusField(harness.panel, "advisor2");
   assert.match(
@@ -6329,6 +6408,44 @@ test("the global-default row on a served Advisor asks for its package and then f
   await new Promise((resolve) => setImmediate(resolve));
   // Save sends a patch: Advisor 1 keeps the file's flag, and only Advisor 2's flag is written.
   assert.deepEqual(saved.at(-1), [undefined, true]);
+  assert.deepEqual(admissions, [], "the admission did not change, so it is not rewritten");
+});
+
+test("the global-default row settles a served provider's package in tool mode", async () => {
+  const admissions: unknown[] = [];
+  const served: ModelRef = { provider: "example-provider", model: "example-model" };
+  const harness = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, advisors: [advisor, served], advisorMode: "on", advisorLaunch: "tool" },
+    candidates: [model(advisor), model(served)],
+    admissions: { "example-provider": { package: REVIEWED_PACKAGE.package, version: "1.0.0" } },
+    extensionCandidates: [{ package: REVIEWED_PACKAGE.package, version: "1.0.0" }],
+    extensionProviders: ["example-provider"],
+    onSaveAdmissions: async (next) => {
+      admissions.push(next);
+      return true;
+    },
+  });
+  focusField(harness.panel, "advisor2");
+  sendKeys(harness.panel, KEY_ENTER, KEY_ENTER);
+  assert.match(harness.panel.render(100).join("\n"), /Advisor 2 provider extension/);
+  assert.match(
+    harness.panel.render(160).join("\n"),
+    new RegExp(`^> ${REVIEWED_PACKAGE.package} 1\\.0\\.0`, "m"),
+  );
+  // Escape keeps the admission the provider already had; a tool launch then returns to the list.
+  sendKeys(harness.panel, KEY_ESCAPE);
+  const settled = harness.panel.render(160).join("\n");
+  assert.doesNotMatch(settled, /reading|reads files/);
+  assert.match(
+    settled,
+    new RegExp(
+      `^> Advisor 2\\s+example-provider/example-model · ${REVIEWED_PACKAGE.package} 1\\.0\\.0`,
+      "m",
+    ),
+  );
+  sendKeys(harness.panel, "a");
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(admissions, [], "the admission did not change, so it is not rewritten");
 });
 
@@ -6448,7 +6565,38 @@ test("the global-default row with no global entry removes that slot instead of a
   assert.match(view, /Advisor 2\s+not configured/);
 });
 
-test("escaping the package step still asks the reading question", () => {
+test("escaping the package step in tool mode keeps the admission and returns to the list", () => {
+  const harness = createPanelHarness({
+    rows: 30,
+    global: {
+      ...defaults,
+      advisor: { provider: "example-provider", model: "example-model" },
+      advisorMode: "on",
+      advisorLaunch: "tool",
+    },
+    candidates: [
+      { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
+    ] as never,
+    admissions: {},
+    extensionCandidates: [{ package: "example-provider-extension", version: "1.2.3" }],
+    extensionProviders: ["example-provider"],
+    onSaveAdvisorRead: async () => "saved",
+  });
+  focusField(harness.panel, "advisor");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  // The admission the provider already had is kept. With no reading question in a tool launch,
+  // Escape returns straight to the list.
+  sendKeys(harness.panel, KEY_ESCAPE);
+  const view = harness.panel.render(100).join("\n");
+  assert.doesNotMatch(view, /Advisor 1 reading|· reads files/);
+  assert.match(view, /^> Advisor 1\s+example-provider\/example-model\s*$/m);
+  assert.deepEqual(harness.panel.getDraftAdmissions(), {});
+  assert.deepEqual(harness.panel.getDraft().advisors, [
+    { provider: "example-provider", model: "example-model" },
+  ]);
+});
+
+test("escaping the reading question in role mode keeps the served model and no flag", () => {
   const harness = createPanelHarness({
     rows: 30,
     global: {
@@ -6467,14 +6615,15 @@ test("escaping the package step still asks the reading question", () => {
   });
   focusField(harness.panel, "advisor");
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
-  // The admission the provider already had is kept, and the reading question is still unanswered.
-  sendKeys(harness.panel, KEY_ESCAPE);
-  assert.match(harness.panel.render(100).join("\n"), /Advisor 1 reading/);
+  const step = harness.panel.render(100).join("\n");
+  assert.match(step, /Advisor 1 reading/);
+  assert.doesNotMatch(step, /provider extension|Anthropic auth|Standard profile/);
   sendKeys(harness.panel, KEY_ESCAPE);
   assert.doesNotMatch(harness.panel.render(100).join("\n"), /· reads files/);
   assert.deepEqual(harness.panel.getDraft().advisors, [
     { provider: "example-provider", model: "example-model" },
   ]);
+  assert.deepEqual(harness.panel.getDraftAdmissions(), {});
 });
 
 test("a model that now reads keeps its own flag and the ones after it", async () => {

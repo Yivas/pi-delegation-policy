@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Advisors on extension-served providers work in role launch.** The two standard Advisor profiles now leave `extensions` unset, so the child loads the operator's extensions like any other child. A model served by an extension, including one with no packaged profile here, resolves and runs without an admission. The extension is trusted host code, not a sandbox; the Advisor's Pi tools are still none or `read`, and this policy is inert in the child. A second admitted package no longer reports an Advisor error.
+
+### Changed
+
+- **The panel asks for no provider package in a role launch.** With Advisor launch `role` the child
+  inherits your extensions, so choosing an Advisor model goes straight to the reading question: no
+  provider-extension step and no Anthropic opt-in. Those questions remain only for launch `tool`,
+  whose profile loads no ambient extension.
+- **`consult_advisor` uses its own profile.** Tool launch keeps the former tool-free profile under `pi-delegation-policy.advisor-tool`, with `extensions:` empty and the same prompt and tool list as before. Role launch keeps `pi-delegation-policy.advisor` and `pi-delegation-policy.advisor-read`. The public launch contract, preflight and terminal checks are unchanged. A warning about a provider extension now appears only for tool launch, which loads no ambient extension.
+
 ## 0.39.0 - 2026-12-02
 
 ### Fixed

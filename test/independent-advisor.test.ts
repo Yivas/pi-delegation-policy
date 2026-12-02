@@ -914,7 +914,7 @@ test("panel preview counts only the available advisor when Advisor 1 is invalid"
   assert.match(panel.render(100).join("\n"), /1 of 2 advisors valid/);
 });
 
-test("Advisors 2 and 3 appear in order, pick their profile with the model and stage one list", () => {
+test("Advisors 2 and 3 appear in order, pick reading with the model and stage one list", () => {
   const anthropicModel = { provider: "anthropic", id: "claude", name: "Claude", reasoning: true };
   const panel = new DelegatePanel({
     tui: { terminal: { rows: 30 }, requestRender: () => undefined } as never,
@@ -926,6 +926,7 @@ test("Advisors 2 and 3 appear in order, pick their profile with the model and st
     hasRuntimeError: false,
     onApply: async () => ({ kind: "applied" }),
     onSaveDefaults: async () => ({ kind: "unchanged" }),
+    onSaveAdvisorRead: async () => "saved",
     onDone: () => undefined,
   });
   const down = String.fromCharCode(27) + "[B",
@@ -953,32 +954,24 @@ test("Advisors 2 and 3 appear in order, pick their profile with the model and st
   focus("advisor3");
   assert.match(view(), /^> Advisor 3\s+not configured\s*$/m);
   send(enter, down, down, enter);
-  assert.match(view(), /Advisor 3 profile/);
-  send(down, enter);
-  assert.deepEqual(panel.getDraft().advisors, [
-    advisor,
-    ordinary,
-    { ...claude, providerExtension: "anthropic-auth" },
-  ]);
-  // The Anthropic opt-in is a profile that reads, so the reading question follows it like any other
-  // packaged provider's, and its default Off leaves the slot as it was.
   assert.match(view(), /Advisor 3 reading/);
-  send(enter);
-  assert.doesNotMatch(view(), /reads files/);
-  assert.match(view(), /^> Advisor 3\s+anthropic\/claude · Anthropic auth\s*$/m);
-  focus("advisorLaunch");
-  send(enter, down, down, enter);
-  assert.equal(panel.getDraft().advisorLaunch, "tool");
-  // Removing Advisor 2 moves Advisor 3 up together with its profile. The selector opens on the
+  assert.doesNotMatch(view(), /Advisor 3 (profile|provider extension)/);
+  // A role launch inherits the operator's extensions, so choosing an Anthropic model asks only
+  // about reading: no opt-in is staged and the answer On makes the row say the slot reads files.
+  send(down, enter);
+  assert.deepEqual(panel.getDraft().advisors, [advisor, ordinary, claude]);
+  assert.match(view(), /^> Advisor 3\s+anthropic\/claude · reads files/m);
+  // Removing Advisor 2 moves Advisor 3 up together with its reading flag. The selector opens on the
   // current model: clamping the selection at the top and stepping once reaches `Disable for this
   // session`, whatever the number of pinned actions.
   focus("advisor2");
   const up = String.fromCharCode(27) + "[A";
   send(enter, ...Array.from({ length: 8 }, () => up), down, enter);
-  assert.deepEqual(panel.getDraft().advisors, [
-    advisor,
-    { ...claude, providerExtension: "anthropic-auth" },
-  ]);
+  assert.deepEqual(panel.getDraft().advisors, [advisor, claude]);
+  assert.match(view(), /^> Advisor 2\s+anthropic\/claude · reads files/m);
+  focus("advisorLaunch");
+  send(enter, down, down, enter);
+  assert.equal(panel.getDraft().advisorLaunch, "tool");
   for (const width of [100, 60, 40]) {
     const lines = panel.render(width);
     assert.ok(lines.every((line) => visibleWidth(line) <= width));
@@ -990,4 +983,54 @@ test("Advisors 2 and 3 appear in order, pick their profile with the model and st
     index: 2,
     values: ["Example/CaseSensitive"],
   });
+});
+
+test("a tool launch settles the Anthropic profile in order and ends back at the settings list", () => {
+  const anthropicModel = { provider: "anthropic", id: "claude", name: "Claude", reasoning: true };
+  const panel = new DelegatePanel({
+    tui: { terminal: { rows: 30 }, requestRender: () => undefined } as never,
+    theme: theme as never,
+    global: { ...empty, advisors: [advisor], advisorMode: "on", advisorLaunch: "tool" },
+    session: empty,
+    candidates: [advisorModel as never, workerModel as never, anthropicModel as never],
+    diagnostics: [],
+    hasRuntimeError: false,
+    onApply: async () => ({ kind: "applied" }),
+    onSaveDefaults: async () => ({ kind: "unchanged" }),
+    onDone: () => undefined,
+  });
+  const down = "\u001b[B",
+    enter = "\r",
+    home = "\u001b[H";
+  const send = (...keys: string[]) => {
+    for (const key of keys) panel.handleInput(key);
+  };
+  const focus = (field: string) => {
+    send(home);
+    const fields = panel.visibleFields();
+    const target = fields.indexOf(field as never);
+    assert.ok(target >= 0, `the panel shows ${field}: ${fields.join(", ")}`);
+    send(...Array.from({ length: target }, () => down));
+  };
+  const view = () => panel.render(100).join("\n");
+  const claude = { provider: "anthropic", model: "claude" };
+  panel.render(100);
+  focus("advisor2");
+  assert.match(view(), /^> Advisor 2\s+not configured\s*$/m);
+  send(enter, down, down, down, down, enter);
+  assert.deepEqual(panel.getDraft().advisors, [advisor, ordinary]);
+  focus("advisor3");
+  assert.match(view(), /^> Advisor 3\s+not configured\s*$/m);
+  send(enter, down, down, enter);
+  assert.match(view(), /Advisor 3 profile/);
+  // Only the tool launch offers the opt-in: selecting it stages the package on this slot and the
+  // chain ends back at the settings list, because a tool launch has no reading question.
+  send(down, enter);
+  assert.deepEqual(panel.getDraft().advisors, [
+    advisor,
+    ordinary,
+    { ...claude, providerExtension: "anthropic-auth" },
+  ]);
+  assert.doesNotMatch(view(), /Advisor 3 reading/);
+  assert.match(view(), /^> Advisor 3\s+anthropic\/claude · Anthropic auth\s*$/m);
 });

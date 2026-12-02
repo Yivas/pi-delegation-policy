@@ -3,9 +3,8 @@ import {
   ANTHROPIC_PROVIDER_PACKAGE,
   isPackagedAdmission,
   KNOWN_TOOL_SURFACE,
-  REVIEWED_PACKAGE,
 } from "./advisor-provider-extension.ts";
-import { advisorAgentName } from "./advisor-executor.ts";
+import { ADVISOR_TOOL_AGENT_NAME, advisorAgentName, advisorProfile } from "./advisor-executor.ts";
 import {
   admissionFor,
   getProviderAdmissionsPath,
@@ -169,8 +168,9 @@ export type RuntimeState = {
 
 /**
  * The profile a launch must name for this Advisor: the packaged one, or its reading variant when the user
- * turned reading on for that slot. Every caller that prints or checks a profile goes through here.
- * Reading belongs to a role launch; `consult_advisor` always runs the packaged profile, so a flag set
+ * turned reading on for that slot. A caller that reports the profile a slot actually launches uses
+ * `launchedAdvisorProfile`, which adds the tool-launch profile this one does not know about.
+ * Reading belongs to a role launch; a tool launch always runs a tool-free profile, so a flag set
  * there is never reported as a capability the launch has.
  */
 export function advisorAgentNameFor(
@@ -188,6 +188,28 @@ export function advisorAgentNameFor(
   const reads =
     state.effective.advisorLaunch === "role" && advisorCanRead(state.advisorRead, index);
   return advisorAgentName(setting, state.admissions, reads);
+}
+
+/**
+ * The profile a configured slot actually launches. Tool launch has one profile of its own: the one
+ * with an empty `extensions:` list, which is the standard profile unless a packaged package serves
+ * the model. Role launch inherits the operator's extensions, so it keeps the pair by capability.
+ */
+export function launchedAdvisorProfile(
+  state: RuntimeState,
+  setting: AdvisorSetting,
+  slot?: number,
+): string {
+  return state.effective.advisorLaunch === "tool" &&
+    advisorProfile(setting, state.admissions) === undefined
+    ? ADVISOR_TOOL_AGENT_NAME
+    : advisorAgentName(
+        setting,
+        state.admissions,
+        slot === undefined
+          ? undefined
+          : state.effective.advisorLaunch === "role" && advisorCanRead(state.advisorRead, slot),
+      );
 }
 
 export function isAdvisorEnabled(effective: EffectiveDelegateState): boolean {
@@ -542,7 +564,7 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
             state.providerPackageVersions[ANTHROPIC_PROVIDER_PACKAGE] = located.version;
         }
       } else if (status.kind === "available") {
-        const check = providerExtensionCheck(ctx, label, setting, state.admissions ?? {});
+        const check = providerExtensionCheck(ctx, label, setting, state);
         if (check?.kind === "error") errors.push(check.message);
         else if (check) state.advisorWarnings.push(check.message);
       }
@@ -639,11 +661,11 @@ function resolveProviderProfiles(ctx: ExtensionContext, state: RuntimeState): vo
 }
 
 /**
- * An admitted package must pass the identity check the parent applies, and name the package a
- * packaged profile loads. The child does not repeat the check, so a failure here leaves the Advisor
- * out instead of launching a profile that cannot serve it. Without an admission, a provider that an
- * extension replaced natively in this session runs as a different implementation in the child,
- * which loads no extension. That is only a warning: the built-in provider may still answer with its
+ * A package a packaged profile loads must pass the identity check the parent applies. The child
+ * does not repeat the check, so a failure here leaves the Advisor out instead of launching a profile
+ * that cannot serve it. A role launch inherits the operator's extensions, so another admitted package
+ * needs no profile there. The tool launch's own profile keeps `extensions:` empty: for it, a provider
+ * an extension supplies is only a warning, because the built-in provider may still answer with its
  * own credentials. Auth sources are not used as proof: a native provider reports its own key as an
  * environment source.
  */
@@ -651,17 +673,17 @@ function providerExtensionCheck(
   ctx: ExtensionContext,
   label: string,
   setting: AdvisorSetting,
-  admissions: ProviderAdmissions,
+  state: RuntimeState,
 ): { kind: "error" | "warning"; message: string } | undefined {
-  const pkg = admissionFor(admissions, setting.provider);
+  const pkg = admissionFor(state.admissions ?? {}, setting.provider);
   if (pkg) {
-    // The reviewed profile loads one package; a second admitted package needs its own profile and
-    // its own review, so naming it is an error rather than a silent route to the ordinary profile.
     if (!isPackagedAdmission(pkg))
-      return {
-        kind: "error",
-        message: `${label} provider extension ${pkg.package} cannot be served: this release ships one packaged provider profile, and it loads ${REVIEWED_PACKAGE.package}, so a second package needs its own profile and its own review. Use an Advisor whose provider needs no extension, or wait for a pi-delegation-policy release that adds a profile for ${pkg.package}.`,
-      };
+      return state.effective.advisorLaunch === "tool"
+        ? {
+            kind: "warning",
+            message: `${label} provider extension ${pkg.package} is admitted, but the tool-launch Advisor profile loads no ambient extension; switch Advisor launch to "role" to have it inherit your extensions.`,
+          }
+        : undefined;
     const located = locateSiblingPackage(ctx.cwd, PACKAGE_ROOT, pkg.package, { configured: true });
     return located.ok
       ? undefined
@@ -672,10 +694,10 @@ function providerExtensionCheck(
   }
   if (setting.provider === RESERVED_PROVIDER) return undefined;
   const native = ctx.modelRegistry?.getRegisteredNativeProvider?.(setting.provider);
-  return native
+  return native && state.effective.advisorLaunch === "tool"
     ? {
         kind: "warning",
-        message: `${label} provider ${setting.provider} is replaced by an extension in this session, and the Advisor child does not load it; if its consultations fail, select its provider extension in /delegate.`,
+        message: `${label} provider ${setting.provider} is supplied by an extension here, and the tool-launch Advisor profile loads no ambient extension; switch Advisor launch to "role" so the Advisor inherits it.`,
       }
     : undefined;
 }

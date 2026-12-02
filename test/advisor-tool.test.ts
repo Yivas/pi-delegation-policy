@@ -7,7 +7,12 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { AdvisorExecutor, ADVISOR_AGENT_NAME, advisorAgentName } from "../src/advisor-executor.ts";
+import {
+  AdvisorExecutor,
+  ADVISOR_AGENT_NAME,
+  ADVISOR_TOOL_AGENT_NAME,
+  advisorAgentName,
+} from "../src/advisor-executor.ts";
 import {
   ANTHROPIC_ADVISOR_AGENT,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
@@ -223,10 +228,10 @@ async function fakeModules(
       contract.runId = fields.runId;
       contract.agent = {
         ...(contract.agent as Payload),
-        name: ADVISOR_AGENT_NAME,
-        localName: ADVISOR_AGENT_NAME,
+        name: ADVISOR_TOOL_AGENT_NAME,
+        localName: ADVISOR_TOOL_AGENT_NAME,
         filePath: resolve(
-          fileURLToPath(new URL("../agents/pi-delegation-policy.advisor.md", import.meta.url)),
+          fileURLToPath(new URL("../agents/pi-delegation-policy.advisor-tool.md", import.meta.url)),
         ),
       };
       contract.context = fields.context;
@@ -1125,6 +1130,10 @@ test("tool starts both exact models in parallel, preserves a partial answer and 
     assert.equal(run.bus.requests.length, 0);
     const call = run.call();
     await until(() => run.bus.requests.length === 2);
+    assert.deepEqual(
+      run.bus.requests.map((request) => request.agent),
+      [ADVISOR_TOOL_AGENT_NAME, ADVISOR_TOOL_AGENT_NAME],
+    );
     assert.deepEqual(
       run.bus.requests.map((request) => [
         request.model,
@@ -2202,7 +2211,7 @@ test("advisor group terminal timeout cancels each child and settles locally", as
           provider: "example",
           model: id,
           thinking: "high",
-          profile: ADVISOR_AGENT_NAME,
+          profile: ADVISOR_TOOL_AGENT_NAME,
           admission: "",
           packageVersion: "0.27.0",
           epoch: 0,
@@ -2415,7 +2424,7 @@ class RpcHost {
   resumes: Payload[] = [];
   stops: string[] = [];
   sessionId = "synthetic-session";
-  agent = ADVISOR_AGENT_NAME;
+  agent = ADVISOR_TOOL_AGENT_NAME;
   thinking = "high";
   answer: (slot: number) => string | undefined = (slot) => `answer-${slot}`;
   state: (slot: number) => "complete" | "running" | "failed" = () => "complete";
@@ -2924,7 +2933,7 @@ test("a lost receipt blocks only while the host still lists a run for that profi
     assert.match(await run.call({ question: "third" }), /without a usable run id/);
 
     // The session still lists a live run of this profile, so nothing may be closed for it.
-    rpc.extraRuns = [{ id: "orphan-run", label: ADVISOR_AGENT_NAME, state: "running" }];
+    rpc.extraRuns = [{ id: "orphan-run", label: ADVISOR_TOOL_AGENT_NAME, state: "running" }];
     const requests = run.bus.requests.length;
     const resumes = rpc.resumes.length;
     await run.newTask();

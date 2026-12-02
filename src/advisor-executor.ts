@@ -66,6 +66,8 @@ import {
 export const ADVISOR_AGENT_NAME = "pi-delegation-policy.advisor";
 /** The same advisor with one tool: `read`, so it can open a file the brief names. */
 export const ADVISOR_READ_AGENT_NAME = "pi-delegation-policy.advisor-read";
+/** The tool launch's own profile: its empty `extensions:` keeps ambient extensions out. */
+export const ADVISOR_TOOL_AGENT_NAME = "pi-delegation-policy.advisor-tool";
 export const ADVISOR_PACKAGE_VERSION = (
   JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
     version: string;
@@ -219,9 +221,9 @@ export function advisorContinuityText(code: AdvisorContinuityCode): string {
 }
 
 const DEFINITION: AgentLaunchDefinition<AdvisorRequest, string> = {
-  agentName: ADVISOR_AGENT_NAME,
+  agentName: ADVISOR_TOOL_AGENT_NAME,
   agentPath: resolve(
-    fileURLToPath(new URL("../agents/pi-delegation-policy.advisor.md", import.meta.url)),
+    fileURLToPath(new URL("../agents/pi-delegation-policy.advisor-tool.md", import.meta.url)),
   ),
   internalTools: [],
   // An operator's extra child extensions, registered for the session before any launch of this
@@ -241,8 +243,9 @@ export function advisorProfile(
 ): AdvisorRequest["providerExtension"] {
   if (setting.providerExtension === "anthropic-auth") return "anthropic-auth";
   const admitted = admissionFor(admissions, setting.provider);
-  // The packaged profile pins one package, so an admission naming another one cannot be served. It
-  // fails closed here instead of loading a package the current admission no longer authorizes.
+  // Only the reviewed package has a profile the tool launch can load: its empty `extensions:` keeps
+  // ambient extensions out. Another package needs no profile in a role launch, whose child inherits
+  // the operator's extensions, so it keeps the standard profile there and in tool mode.
   return admitted && isPackagedAdmission(admitted) ? "admitted" : undefined;
 }
 
@@ -525,7 +528,7 @@ export type AdvisorExecutorDependencies = AgentLaunchDependencies & {
  *
  * The two reading profiles are chosen by a role launch, which the host performs by name, so this
  * executor only ever launches the three tool-free definitions: in tool mode reading is off for every
- * slot, and that is what keeps `consult_advisor` on the tool-free profile.
+ * slot, and that is what keeps `consult_advisor` on its own tool-free profile.
  */
 export class AdvisorExecutor {
   private readonly launches: AgentLaunch<AdvisorRequest, string>[];

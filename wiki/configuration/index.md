@@ -271,9 +271,9 @@ its place, and the block already says that model cannot see.
 An Advisor never executes work, and by default it also reads nothing: it answers from the context the
 host composes, or from the brief the main agent writes in `manual` mode. Reading is a separate
 capability, off until you turn it on for a specific Advisor. It applies to role launches only:
-`consult_advisor` always launches the packaged, tool-free profile, so the panel does not ask the
-question while Advisor launch is `tool`, and a flag left over from a role launch changes nothing
-there.
+`consult_advisor` runs a tool-free profile instead (the tool profile `pi-delegation-policy.advisor-tool`
+unless a packaged package serves that slot), so the panel does not ask the question while Advisor
+launch is `tool`, and a flag left over from a role launch changes nothing there.
 
 In a role launch the panel asks right after you choose that Advisor's model — **Advisor N reading**,
 `Off` or `On` — and the flags are stored in `delegation-policy.advisor-read.json`, one boolean per slot,
@@ -285,12 +285,15 @@ model a packaged provider serves reads through that package's reading half,
 `pi-delegation-policy.advisor-provider-extension-read` for an admitted provider and
 `pi-delegation-policy.advisor-anthropic-auth-read` for Anthropic's opt-in. Both declare `read` as
 their only Pi tool, a declaration qualified in the list below, and both load their provider's package:
-the admitted one through `subagentOnlyExtensions`, the Anthropic pair through its guard. The panel asks that question after the package step, and the row then shows the package
+the admitted one through `subagentOnlyExtensions`, the Anthropic pair through its guard. In a tool
+launch that slot settles its package first and is asked no reading question; in a role launch the
+question comes right after the model and there is no package step. The row then shows the package
 and ` · reads files` together.
 
 The flag belongs to the slot, not to the model. Choosing a model in the selector asks the question
-again and opens on the answer already stored, and **Use global default** runs the same package and
-reading steps as a hand-picked model, so inheriting the model asks it too. A slot re-pointed by
+again and opens on the answer already stored, and **Use global default** asks it the same way a
+hand-picked model does, so inheriting the model asks it too; the package step belongs to a tool
+launch and is offered there only. A slot re-pointed by
 `/delegate advisor N …` keeps the flag as it is. An Advisor moved onto an admitted provider can
 therefore be reading before the question is asked, and the row says ` · reads files` while that is
 true, and a slot moved to Anthropic's opt-in keeps its flag for the same reason: both halves of that
@@ -374,8 +377,11 @@ mode defaults to `with-delegation`, so a configured Advisor is consulted while d
 Configure **Advisor 1** and optional **Advisor 2** and **Advisor 3**, each with an exact model. Advisor thinking is not a
 setting: role launch lets the main agent choose it per run, and tool launch picks it automatically.
 Every valid advisor gets the same question, so each extra advisor adds a consultation at every
-checkpoint. Weigh disagreements; agreement is not proof. The packaged no-tools/no-extensions
-`pi-delegation-policy.advisor` profile advises and executes nothing.
+checkpoint. Weigh disagreements; agreement is not proof. The role-launch profiles
+`pi-delegation-policy.advisor` and `advisor-read` advise and execute nothing: they declare no Pi tool
+(or only `read`), and the fixed rule in their prompt forbids changing state with any tool, its own
+extensions and the provider's native ones included. A provider's package their extensions load is
+trusted host code, not a sandbox.
 
 **Advisor launch** inherits globally or per branch, defaulting to `tool`. An explicit `role` keeps
 working exactly as before, and the schema default is `tool`:
@@ -529,9 +535,11 @@ for the signals and the retention of the executor and its provider.
 
 ### Provider extension
 
-The default profile remains `pi-delegation-policy.advisor`, with no configured tools or extensions.
-Choosing an `anthropic` model in an **Advisor** row asks for the profile: **Standard** or an
-explicit **Anthropic auth package** opt-in. Escape keeps the profile that entry already had. The
+The default role-launch profile is `pi-delegation-policy.advisor` (or `advisor-read` when the slot
+may read), with no configured Pi tools and `extensions` unset, so the child inherits yours. The tool
+launch (`consult_advisor`) runs `pi-delegation-policy.advisor-tool`, with no tools and
+`extensions:` empty, for every slot a packaged package does not serve. Choosing an `anthropic` model in an **Advisor** row asks for the profile only
+when Advisor launch is `tool`: **Standard** or an explicit **Anthropic auth package** opt-in. Escape keeps the profile that entry already had. The
 opt-in selects the packaged pair `pi-delegation-policy.advisor-anthropic-auth` and
 `pi-delegation-policy.advisor-anthropic-auth-read`, in tool and role mode alike. The model stays
 unchanged; role launches remain background. In configuration this is
@@ -575,17 +583,20 @@ state leaves them off until repaired. Without an opt-in, the envelope-1 format b
 ### Admitted provider extensions {#admitted-provider-extensions}
 
 Some providers exist only because an extension registers them, for example a provider that keeps its
-keys in its own vault instead of Pi's credentials. The standard Advisor profile loads no extension, so
-such an Advisor fails with a missing credential. Choosing a model of such a provider in an
-**Advisor** row asks for its provider extension: **Standard profile (no provider extension)** or one
-of your installed packages, shown as `<package> <version> · trusted extension, identity only`. The
-row then shows `· <package> <version>`. The step appears only when an extension registered that
-provider in the current session, or when the provider already has an admission. Anthropic keeps its
-own opt-in above and never appears here.
+keys in its own vault instead of Pi's credentials. In a role launch the standard Advisor profile
+leaves `extensions` unset, so the child loads your extensions and that provider works without an
+admission: choosing its model asks nothing and goes straight to the reading question. Only a tool
+launch (`consult_advisor`), whose profile keeps `extensions:` empty, needs a packaged profile to load
+one, and only there does choosing such a model ask for a provider extension:
+**Standard profile (no provider extension)** or one of your installed packages, shown as
+`<package> <version> · trusted extension, identity only`. The row then shows
+`· <package> <version>`. Anthropic keeps its own opt-in, which is also asked only for a tool launch.
 
-An admission is global and per provider: every Advisor with that provider, in every session, uses
-the package profile `pi-delegation-policy.advisor-provider-extension`, or its reading variant
-`pi-delegation-policy.advisor-provider-extension-read` when that slot may read. Choosing a package
+An admission is global and per provider: when it names the reviewed package, every Advisor with that
+provider, in every session, uses the package profile `pi-delegation-policy.advisor-provider-extension`,
+or its reading variant `pi-delegation-policy.advisor-provider-extension-read` when that slot may read.
+Another package keeps the standard profile: role launch inherits it from your extensions, tool
+launch does not load it. Choosing a package
 opens a confirmation that says it applies to every session; `Enter` or `Space` stores the admission
 at once and `Escape` keeps the one the provider had. It is never part of **Apply**, and **Standard**
 removes it. The file is `~/.pi/agent/delegation-policy.provider-extensions.json`:
@@ -615,8 +626,9 @@ file: installed as a user package, that is `<agentDir>/npm/node_modules/pi-antig
 No version appears anywhere, so updating that package needs no release of this one. Its registration
 is the only one reviewed, and it may register `antigravity_acp_permission`, the tool that asks
 Antigravity for a permission decision the provider itself issued. The Advisor child launches with an
-empty tool allowlist, so that tool never reaches the model. A different package needs its own profile
-and its own review: a static profile names one.
+empty tool allowlist, so that tool never reaches the model. A different package has no packaged
+profile to load here: role launch inherits it from your extensions, while tool launch keeps the
+standard tool profile.
 
 What the parent checks before a launch is identity, not version or content: the path the profile
 resolves is the managed install, that install exists, it is not reached through a link, its manifest
@@ -667,10 +679,12 @@ This is trusted code, not a sandbox. The package identity is checked in this ses
 only check: the child loads the installed package before it can inspect anything. It can read files,
 use the network and reach its own accounts, and a provider it registers is the one used. Per-process
 state stays per process: a quota-rotating extension checks quota again in each child and can pick an
-account the main session already exhausted. An Advisor whose provider an extension replaced in the
-main session, with no admission, gets a warning in `/delegate status` and stays consulted, because
-the built-in provider may still answer with its own credentials. An admission whose package no longer
-passes the check, or whose package is not the reviewed one, is an Advisor error instead. The candidate
+account the main session already exhausted. An Advisor whose provider an extension supplies stays
+consulted and needs no admission in role launch, where the child inherits that extension; only a tool
+launch, whose profile loads no ambient extension, warns about it in `/delegate status`. An admission
+whose package passes the check but is not the reviewed one is not an error either: role launch
+inherits it, tool launch keeps the standard profile and warns. An admission whose reviewed package
+fails the check is an Advisor error. The candidate
 list holds every configured user package, not only providers. Releases before this option ignore the
 file and launch the standard profile, which may answer through the built-in provider or fail as
 before.
@@ -1158,9 +1172,10 @@ what runs.
 
 ## Advisor child extensions {#advisor-child-extensions}
 
-An Advisor child runs with its own system prompt and without the session's ambient extensions. To add
-a personal one anyway, name it in `delegation-policy.advisor-extensions.json` beside the delegation
-document:
+An Advisor child in a role launch runs with its own system prompt and inherits the session's ambient
+extensions. The tool-launch profile and the packaged provider profiles keep `extensions:` empty and
+load no ambient extension. To add a personal extension everywhere a native child can load one,
+name it in `delegation-policy.advisor-extensions.json` beside the delegation document:
 
 ```json
 { "schemaVersion": 1, "extensions": [{ "package": "example-prompt-layer", "version": "1.2.3" }] }

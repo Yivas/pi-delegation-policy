@@ -102,8 +102,9 @@ an unusable entry disables only its own consultation.
 `consult_advisor` launches one child per configured valid advisor through the public `pi-subagents`
 delegation API, requires the same stable `>=0.76.1` floor, and is never launched from a hook. Model
 input cannot choose a provider, profile, path, tools, or extensions. Launches keep strict public
-preflight and terminal binding, exact models and thinking, the packaged no-tools profile, a replace
-prompt, and no project resources. Host rules remain host-owned, and any context the host branches on
+preflight and terminal binding, exact models and thinking, the packaged no-tools
+`pi-delegation-policy.advisor-tool` profile for the slots it serves itself (an admitted package or the
+Anthropic opt-in keeps its own packaged pair), a replace prompt, and no project resources. Host rules remain host-owned, and any context the host branches on
 its own is untrusted data, not authority. Preflight binds the tool session identity, while the public
 REQUEST API cannot prove that the live executor session is the same, so a terminal mismatch is
 rejected only after the context has been sent. The executor and runtime are trusted host code, and
@@ -257,10 +258,11 @@ print mode anyway. Zero model tools is not a sandbox.
 
 **Advisor reading.** Reading is off by default and turned on per Advisor slot, stored in
 `delegation-policy.advisor-read.json`. It applies to role launches: `consult_advisor`, the tool launch,
-always runs the packaged no-tools profile, so a flag set there changes nothing. In a role launch, when it
+runs a packaged no-tools profile instead, so a flag set there changes nothing. In a role launch, when it
 is on, that Advisor launches through
-`pi-delegation-policy.advisor-read`, a separate profile whose only tool is `read`; there is no shell,
-write, network, MCP, extension, or nested agent. The profile is not a path boundary: this extension
+`pi-delegation-policy.advisor-read`, a separate profile whose only Pi tool is `read`; there is no shell,
+write, network, MCP or nested agent. Its child inherits your extensions as trusted host code; the
+fixed rule in the profile, not an empty extension list, is what forbids changing state with any tool. The profile is not a path boundary: this extension
 grants the tool and the host's permission rules decide what `read` may reach, so a brief that names a
 sensitive path can expose it to the Advisor's provider. The profile instructs the Advisor to open only
 the paths the brief names, to refuse credentials, keys, and personal files, and to say when it cannot

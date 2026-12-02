@@ -437,9 +437,9 @@ const PROVIDER_DESCRIPTION =
   "Standard uses the ordinary Advisor profile. Anthropic auth uses a separate pair of profiles that load the installed managed-user pi-anthropic-auth package with its normal configuration, startup hook and account diagnostic command; its tool-free profile adds no model tools. The model is unchanged. No version is compared, and a missing or unconfirmed package disables only this Advisor.";
 
 const EXTENSION_STANDARD = "Standard profile (no provider extension)";
-/** What the reading step promises for the plain profile: one tool, and nothing else loaded. */
+/** What the reading step promises for the plain profile: one Pi tool, with trusted extensions. */
 const ADVISOR_READ_DESCRIPTION =
-  "The reading profile has one tool, read, and no shell, write, network or extensions.";
+  "The reading profile has one Pi tool, read, and no shell, write or network. In a role launch it inherits your extensions as trusted host code; the fixed rule forbids changing state with any tool.";
 /**
  * The same question for a slot whose provider is served by an installed package, admitted or
  * Anthropic's opt-in. The package still loads, so the honest statement is the Pi tool list plus the
@@ -460,7 +460,7 @@ function admissionConfirmText(provider: string, pkg: ProviderPackage | undefined
 }
 
 function extensionDescription(provider: string): string {
-  return `An Advisor child loads no extension of its own, so a ${provider} model that an extension supplies only works once you admit that extension here. The admitted package runs as trusted code in every ${provider} Advisor, in every session, and only its installed identity is checked, in this session. One packaged profile loads one package, ${REVIEWED_PACKAGE.package}, and nothing compares its version: updating that package needs no release of this extension. Admitting a different one reports that Advisor as an error instead of serving it. Admitting stores this choice for every session as soon as you confirm it; Standard removes it.`;
+  return `In a role launch the Advisor child inherits your extensions, so a ${provider} model served by one works with the standard profile. The tool launch loads no ambient extension: only ${REVIEWED_PACKAGE.package} has a packaged profile that brings its package itself, checked by installed identity and not by version. An admission stores the package for every ${provider} Advisor in every session; another package leaves the tool launch on the standard profile. An extension is trusted host code, not a sandbox. Admitting stores this choice as soon as you confirm it; Standard removes it.`;
 }
 
 const FIELD_LABELS: Record<DelegateField, string> = {
@@ -2030,6 +2030,15 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   /**
+   * Whether choosing an Advisor model asks for a provider package. A role launch inherits the
+   * operator's extensions, so its package needs no admission and no opt-in; only the tool launch,
+   * whose profile loads no ambient extension, still has to name one.
+   */
+  private admissionOffered(): boolean {
+    return resolveDelegateState(this.global, this.draft).advisorLaunch === "tool";
+  }
+
+  /**
    * The step that follows one Advisor's model, once its provider-extension admission is settled: the
    * reading question, or the settings list when this launch happens in tool mode.
    */
@@ -2392,7 +2401,7 @@ export class DelegatePanel implements Component, Focusable {
           : this.extensionCandidates.includes(pkg)
             ? isPackagedAdmission(pkg)
               ? `${pkg.package} ${pkg.version} · trusted extension, identity only`
-              : `${pkg.package} ${pkg.version} · no packaged profile serves it`
+              : `${pkg.package} ${pkg.version} · inherited in role launch; no tool profile`
             : `${pkg.package} ${pkg.version} · no longer installed as admitted`,
         width,
         index === mode.selected,
@@ -3881,7 +3890,15 @@ export class DelegatePanel implements Component, Focusable {
       // a session edit, and a flag past the list reads as absent. The switch in this picker is where
       // the flag is turned on or off, and the row shows the result. Only a removal, above, moves the
       // flags, because it is the one edit that changes what each slot means.
-      if (choice.kind === "model" && choice.reference.provider === RESERVED_PROVIDER) {
+      // A role launch inherits the operator's extensions, so the model is the whole answer there:
+      // no package to admit and no opt-in to state. Only the tool launch, whose profile loads no
+      // ambient extension, asks about the package that serves the provider.
+      const wantsPackage = this.admissionOffered();
+      if (
+        wantsPackage &&
+        choice.kind === "model" &&
+        choice.reference.provider === RESERVED_PROVIDER
+      ) {
         // Anthropic's own opt-in, then the reading question: the same chain as any other provider,
         // with its two profiles instead of a provider admission.
         this.mode = {
@@ -3889,7 +3906,7 @@ export class DelegatePanel implements Component, Focusable {
           index,
           selected: entries[index]?.providerExtension ? 1 : 0,
         };
-      } else if (reference && this.offersExtension(reference.provider)) {
+      } else if (wantsPackage && reference && this.offersExtension(reference.provider)) {
         // A model goes through the same chain whether it was picked by hand or inherited from the
         // global default: its provider's package first, then the reading question.
         const provider = reference.provider;

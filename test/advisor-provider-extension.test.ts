@@ -133,12 +133,13 @@ function routeAndReport(): void {
     }),
     "pi-delegation-policy.advisor-provider-extension",
   );
-  // One packaged profile loads one package, so an admission naming another one must not route to it.
+  // Only the reviewed package has a packaged profile. Another admission uses the standard role
+  // profile, which inherits that extension in a role launch, including its reading variant.
+  const foreignAdmissions = { "example-provider": { package: PACKAGE, version: VERSION } };
+  assert.equal(advisorAgentName(advisors[0]!, foreignAdmissions), "pi-delegation-policy.advisor");
   assert.equal(
-    advisorAgentName(advisors[0]!, {
-      "example-provider": { package: PACKAGE, version: VERSION },
-    }),
-    "pi-delegation-policy.advisor",
+    advisorAgentName(advisors[0]!, foreignAdmissions, true),
+    "pi-delegation-policy.advisor-read",
   );
   assert.equal(advisorAgentName(advisors[1]!, admissions), "pi-delegation-policy.advisor");
   assert.equal(
@@ -180,10 +181,21 @@ function routeAndReport(): void {
 
   const unadmitted = state({});
   validateRuntime(context(["example-provider"]), unadmitted);
-  // A warning only: the built-in provider may still answer, so the Advisor stays consulted.
+  // A role launch inherits the extension, so there is no warning and no refusal here.
   assert.deepEqual(unadmitted.advisorEntries?.[0]?.errors, []);
-  assert.match(unadmitted.advisorWarnings?.[0] ?? "", /replaced by an extension in this session/);
+  assert.deepEqual(unadmitted.advisorWarnings ?? [], []);
   assert.deepEqual(unadmitted.advisorEntries?.[1]?.errors, []);
+  const toolLaunch = state({});
+  toolLaunch.global = { ...settings, advisorLaunch: "tool" };
+  toolLaunch.effective = resolveDelegateState(toolLaunch.global, {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+  });
+  validateRuntime(context(["example-provider"]), toolLaunch);
+  assert.deepEqual(toolLaunch.advisorEntries?.[0]?.errors, []);
+  assert.match(
+    toolLaunch.advisorWarnings?.[0] ?? "",
+    /supplied by an extension here.*tool-launch Advisor profile loads no ambient extension/,
+  );
 
   // This package runs from a checkout here, so the profile's relative entry does not reach the
   // managed install: the cause and the remedy are both named before any launch.
@@ -202,16 +214,28 @@ function routeAndReport(): void {
   assert.equal(notManaged.packageRoot, PACKAGE_ROOT);
   assert.deepEqual(notManaged.extensionProviders, ["example-provider"]);
 
-  // One packaged profile loads one package, so an admission naming another one is an error, not a
-  // silent route to the ordinary profile, and selecting it cannot serve it.
+  // An admission naming a package without a packaged profile is not an error: it runs the standard
+  // role profile, which inherits that extension. Only tool mode, whose profile loads nothing,
+  // gets a warning.
   const foreign = state({ "example-provider": { package: PACKAGE, version: VERSION } });
   validateRuntime(context(["example-provider"]), foreign);
-  const foreignMessage = foreign.advisorEntries?.[0]?.errors[0] ?? "";
-  assert.match(foreignMessage, /cannot be served/);
-  assert.ok(foreignMessage.includes(PACKAGE));
-  assert.match(foreignMessage, /needs its own profile/);
-  assert.match(foreignMessage, /provider needs no extension/);
-  assert.doesNotMatch(foreignMessage, /install it as a user package/);
+  assert.deepEqual(foreign.advisorEntries?.[0]?.errors, []);
+  assert.deepEqual(foreign.advisorWarnings ?? [], []);
+  assert.equal(
+    advisorAgentName(foreign.effective.advisors[0]!, foreign.admissions),
+    "pi-delegation-policy.advisor",
+  );
+  const foreignTool = state({ "example-provider": { package: PACKAGE, version: VERSION } });
+  foreignTool.global = { ...settings, advisorLaunch: "tool" };
+  foreignTool.effective = resolveDelegateState(foreignTool.global, {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+  });
+  validateRuntime(context(["example-provider"]), foreignTool);
+  assert.deepEqual(foreignTool.advisorEntries?.[0]?.errors, []);
+  assert.match(
+    foreignTool.advisorWarnings?.[0] ?? "",
+    new RegExp(`${PACKAGE}.*tool-launch Advisor profile loads no ambient extension`),
+  );
 
   const unaffected = state({});
   validateRuntime(context([]), unaffected);
@@ -223,7 +247,24 @@ function routeAndReport(): void {
   assert.match(policy, /agent profile: "pi-delegation-policy\.advisor"/);
 }
 
-test("the provider-extension step admits, removes and discards only through the draft", async () => {
+/**
+ * Advisor 1 row, then its model selector: global, disable, its content-filter switch, then
+ * example-provider/example-model. The focus is resolved by name because a row can appear or
+ * disappear with the configuration.
+ */
+function chooseAdvisorModel(target: DelegatePanel): void {
+  target.handleInput("\u001b[H");
+  const advisorRow = target.visibleFields().indexOf("advisor" as never);
+  assert.ok(advisorRow >= 0, `the panel shows advisor: ${target.visibleFields().join(", ")}`);
+  for (let index = 0; index < advisorRow; index++) target.handleInput("\u001b[B");
+  target.handleInput("\r");
+  target.handleInput("\u001b[B");
+  target.handleInput("\u001b[B");
+  target.handleInput("\u001b[B");
+  target.handleInput("\r");
+}
+
+test("the tool launch admits a provider extension at the edit and discards only through the draft", async () => {
   const saved: unknown[] = [];
   let applied = 0;
   const settings: GlobalDefaults = {
@@ -234,7 +275,7 @@ test("the provider-extension step admits, removes and discards only through the 
     large: null,
     advisors: [{ provider: "example-provider", model: "example-model" }],
     advisorMode: "on",
-    advisorLaunch: "role",
+    advisorLaunch: "tool",
   };
   const panel = (rows = 24) =>
     new DelegatePanel({
@@ -265,21 +306,6 @@ test("the provider-extension step admits, removes and discards only through the 
       onSaveDefaults: async () => ({ kind: "unchanged" }),
       onDone: () => undefined,
     });
-  const chooseAdvisorModel = (target: DelegatePanel) => {
-    // Advisor 1 row, then its model selector: global, disable, its content-filter switch, then
-    // example-provider/example-model. The focus is resolved by name because a row can appear or
-    // disappear with the configuration.
-    target.handleInput("\u001b[H");
-    const advisorRow = target.visibleFields().indexOf("advisor" as never);
-    assert.ok(advisorRow >= 0, `the panel shows advisor: ${target.visibleFields().join(", ")}`);
-    for (let index = 0; index < advisorRow; index++) target.handleInput("\u001b[B");
-    target.handleInput("\r");
-    target.handleInput("\u001b[B");
-    target.handleInput("\u001b[B");
-    target.handleInput("\u001b[B");
-    target.handleInput("\r");
-  };
-
   for (const [width, rows] of [
     [80, 24],
     [40, 12],
@@ -292,8 +318,9 @@ test("the provider-extension step admits, removes and discards only through the 
     assert.ok(step.some((line) => line.startsWith("> Standard profile")));
     target.handleInput("\u001b[B");
     assert.ok(target.render(width).some((line) => line.startsWith(`> ${PACKAGE} ${VERSION}`)));
-    // Escape keeps the provider's previous admission: none.
+    // Escape keeps the provider's previous admission: none, and the list is back.
     target.handleInput("\u001b");
+    assert.doesNotMatch(target.render(width).join(" "), /reading|Standard profile/);
     assert.deepEqual(target.getDraftAdmissions(), {});
   }
 
@@ -313,11 +340,10 @@ test("the provider-extension step admits, removes and discards only through the 
   assert.deepEqual(target.getDraftAdmissions(), {
     "example-provider": { package: PACKAGE, version: VERSION },
   });
-  // The reading question follows the package step, and it is answered by leaving it as it is.
-  target.handleInput("\u001b");
-  assert.ok(
-    target.render(120).some((line) => line.includes(`example-model · ${PACKAGE} ${VERSION}`)),
-  );
+  // A tool launch has no reading question: the package step ends back at the settings list.
+  const settled = target.render(120).join("\n");
+  assert.doesNotMatch(settled, /reading|Anthropic auth/);
+  assert.match(settled, new RegExp(`example-provider/example-model · ${PACKAGE} ${VERSION}`));
   assert.equal(target.isDirty(), true);
   target.handleInput("a");
   await new Promise((resolve) => setImmediate(resolve));
@@ -346,7 +372,51 @@ test("the provider-extension step admits, removes and discards only through the 
   });
   withoutStep.render(80);
   chooseAdvisorModel(withoutStep);
-  assert.ok(!withoutStep.render(80).some((line) => line.startsWith("> Standard profile")));
+  const plain = withoutStep.render(80).join("\n");
+  assert.doesNotMatch(plain, /^> Standard profile/m);
+  assert.match(plain, /^> Advisor 1\s+example-provider\/example-model\s*$/m);
+});
+
+test("a role launch takes a served model straight to reading, with no package step", () => {
+  const panel = new DelegatePanel({
+    tui: { terminal: { rows: 24 }, requestRender: () => undefined } as never,
+    theme: {
+      fg: (_color: string, text: string) => text,
+      bg: (_color: string, text: string) => text,
+      bold: (text: string) => text,
+    } as never,
+    global: {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      intensity: "normal",
+      small: { provider: "example", model: "small" },
+      advisors: [{ provider: "example-provider", model: "example-model" }],
+      advisorMode: "on",
+      advisorLaunch: "role",
+    },
+    session: { schemaVersion: CURRENT_SCHEMA_VERSION },
+    candidates: [
+      { provider: "example-provider", id: "example-model", name: "Example", reasoning: true },
+    ] as never,
+    diagnostics: [],
+    hasRuntimeError: false,
+    admissions: {},
+    extensionCandidates: [{ package: PACKAGE, version: VERSION }],
+    extensionProviders: ["example-provider"],
+    onApply: async () => ({ kind: "applied" }),
+    onSaveDefaults: async () => ({ kind: "unchanged" }),
+    onDone: () => undefined,
+  });
+  panel.render(80);
+  chooseAdvisorModel(panel);
+  const step = panel.render(80).join("\n");
+  assert.match(step, /Advisor 1 reading/);
+  assert.doesNotMatch(step, /provider extension|Anthropic auth|Standard profile/);
+  // The model is admitted by the operator's own extensions; this panel never writes admissions.
+  panel.handleInput("\u001b");
+  const list = panel.render(120).join("\n");
+  assert.match(list, /^> Advisor 1\s+example-provider\/example-model\s*$/m);
+  assert.doesNotMatch(list, new RegExp(PACKAGE));
+  assert.deepEqual(panel.getDraftAdmissions(), {});
 });
 
 async function frontmatterOf(...segments: string[]): Promise<string> {

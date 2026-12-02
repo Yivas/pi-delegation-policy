@@ -4,7 +4,11 @@ import {
   type Api,
   type Model,
 } from "@earendil-works/pi-ai";
-import { ADVISOR_AGENT_NAME, ADVISOR_READ_AGENT_NAME } from "./advisor-executor.ts";
+import {
+  ADVISOR_AGENT_NAME,
+  ADVISOR_READ_AGENT_NAME,
+  ADVISOR_TOOL_AGENT_NAME,
+} from "./advisor-executor.ts";
 import {
   ANTHROPIC_ADVISOR_AGENT,
   ANTHROPIC_ADVISOR_READ_AGENT,
@@ -45,6 +49,7 @@ import {
 const ADVISOR_AGENTS: ReadonlySet<string> = new Set([
   ADVISOR_AGENT_NAME,
   ADVISOR_READ_AGENT_NAME,
+  ADVISOR_TOOL_AGENT_NAME,
   ANTHROPIC_ADVISOR_AGENT,
   ANTHROPIC_ADVISOR_READ_AGENT,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
