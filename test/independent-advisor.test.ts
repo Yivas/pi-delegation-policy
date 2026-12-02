@@ -551,7 +551,7 @@ test("Advisor mode supports keyboard selection, inheritance, bounded render and 
     candidates: [advisorModel as never],
     diagnostics: [],
     hasRuntimeError: false,
-    onApply: async () => true,
+    onApply: async () => ({ kind: "applied" }),
     onSaveDefaults: async () => ({ kind: "unchanged" }),
     onDone: () => undefined,
   });
@@ -875,7 +875,7 @@ test("panel removing Advisor 1 clears both entries and turns Advisor off", () =>
       candidates: [advisorModel as never, workerModel as never],
       diagnostics: [],
       hasRuntimeError: false,
-      onApply: async () => true,
+      onApply: async () => ({ kind: "applied" }),
       onSaveDefaults: async () => ({ kind: "unchanged" }),
       onDone: () => undefined,
     });
@@ -907,7 +907,7 @@ test("panel preview counts only the available advisor when Advisor 1 is invalid"
     candidates: [workerModel as never],
     diagnostics: [],
     hasRuntimeError: false,
-    onApply: async () => true,
+    onApply: async () => ({ kind: "applied" }),
     onSaveDefaults: async () => ({ kind: "unchanged" }),
     onDone: () => undefined,
   });
@@ -924,7 +924,7 @@ test("Advisors 2 and 3 appear in order, pick their profile with the model and st
     candidates: [advisorModel as never, workerModel as never, anthropicModel as never],
     diagnostics: [],
     hasRuntimeError: false,
-    onApply: async () => true,
+    onApply: async () => ({ kind: "applied" }),
     onSaveDefaults: async () => ({ kind: "unchanged" }),
     onDone: () => undefined,
   });

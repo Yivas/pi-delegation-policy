@@ -15,6 +15,18 @@ import {
 } from "@earendil-works/pi-tui";
 import { configuredAdvisors, isThinkingLevelName, resolveDelegateState } from "./config.ts";
 import {
+  advisorFlagFromSession,
+  copySessionOverrides,
+  emptySessionOverrides,
+  mergeAdvisorFlags,
+  mergeGuardMode,
+  mergeLaunchCorrection,
+  mergeRoleEntries,
+  type SessionGuardOverrides,
+  type SessionOverrides,
+  sameSessionOverrides,
+} from "./session-overrides.ts";
+import {
   admissionFor,
   type ProviderAdmissions,
   RESERVED_PROVIDER,
@@ -60,12 +72,13 @@ import {
   type Preference,
   ROLE_LABELS,
   type RoleEntries,
+  type RoleEntry,
   type SessionDelegateState,
   type SessionThinkingSettings,
   type ThinkingLevelName,
   type ThinkingPolicy,
 } from "./types.ts";
-import { copyRoleEntries, sameRoleEntries, type RoleEntriesSaveResult } from "./role-entries.ts";
+import { copyRoleEntries, type RoleEntriesSaveResult } from "./role-entries.ts";
 import { trimAdvisorRead, type AdvisorReadSaveResult } from "./advisor-read-mode.ts";
 import { trimAdvisorFilter, type AdvisorFilterSaveResult } from "./advisor-filter-mode.ts";
 import {
@@ -77,8 +90,12 @@ import {
 } from "./guard-mode.ts";
 
 const USE_GLOBAL_DEFAULT = "Use global default";
+/** Says what the first choice of a session-overridable picker does, wherever it is offered. */
+const INHERIT_DESCRIPTION = "Drop this session's value and use the global one.";
 const DISABLE_FOR_SESSION = "Disable for this session";
-const REMOVE_ENTRY = "Remove entry (global)";
+const REMOVE_ENTRY = "Remove entry";
+/** A suffix on a row value that this conversation set instead of inheriting. */
+const SESSION_MARK = " · session";
 const UNSET_FOR_SESSION = "Unset for this session (no policy)";
 const FIXED_LEVEL = "Fixed level…";
 const RANGE_LEVELS = "Range (min–max)…";
@@ -265,11 +282,15 @@ type PanelMode =
   | { kind: "guard-reviewer-mode"; selected: number }
   | { kind: "guard-reviewer-notice"; text: string }
   | { kind: "guard-reviewer-confirm"; text: string; model: string; previous: GuardReviewerMode }
-  | { kind: "global-write-confirm"; purpose: GlobalWritePurpose; text: string }
+  | {
+      kind: "admission-confirm";
+      index: number;
+      provider: string;
+      text: string;
+      next: ProviderAdmissions;
+    }
+  | { kind: "global-write-confirm"; text: string }
   | { kind: "discard-confirm"; selected: number };
-
-/** Which staged action is waiting behind the confirmation that names the global files it writes. */
-type GlobalWritePurpose = "apply" | "save-defaults";
 
 type ThinkingAction = "inherit" | "unset" | "fixed" | "range";
 type ThinkingChoice = { label: string; description: string; action: ThinkingAction };
@@ -290,6 +311,26 @@ type ModelChoice =
 export type DelegatePanelResult = "applied" | "cancelled";
 
 /**
+ * The branch entries one Apply appends. A group that is absent is already on the branch, so a retry
+ * that follows a committed write never appends the same state twice.
+ */
+export type BranchWrite = {
+  /** The schema-7 session state, appended as the guarded four-entry sequence. */
+  session?: SessionDelegateState;
+  /** The nudge level for this branch, or `null` to inherit the file again. */
+  advisorLevel?: AdvisorLevel | null;
+  /** The full session-overrides snapshot; an empty snapshot is how every override is cleared. */
+  overrides?: SessionOverrides;
+};
+
+/**
+ * What an Apply reached on the branch. `committed` names the groups an append returned for, so the
+ * panel can keep the state it reported instead of appending the same entries a second time.
+ */
+export type ApplyOutcome =
+  { kind: "applied" } | { kind: "failed"; message: string; committed: BranchWrite };
+
+/**
  * `unchanged` means this save left the previous global files in place; `partial` means it could not
  * complete or confirm the pair, so the delegation file and the Advisor companion may disagree.
  */
@@ -307,44 +348,55 @@ export interface DelegatePanelOptions {
   diagnostics: string[];
   hasRuntimeError: boolean;
   hasAdvisorError?: boolean;
-  onApply: (draft: SessionDelegateState) => Promise<boolean>;
+  /**
+   * Append what the branch is missing. Only branch entries travel here: an Apply never writes a
+   * shared file, so a value staged for this conversation cannot reach another one.
+   */
+  onApply: (write: BranchWrite) => Promise<ApplyOutcome>;
+  /** Promote this conversation's values into the shared files. The only shared write of the panel. */
   onSaveDefaults: (draft: SessionDelegateState) => Promise<SaveDefaultsOutcome>;
   onDone: (result: DelegatePanelResult) => void;
-  /**
-   * The global files an Apply wrote, so the notification that follows the closed panel names them
-   * instead of reporting only the session branch it also wrote.
-   */
-  onApplied?: (savedFiles: readonly string[]) => void;
-  /** Global provider-extension admissions; Apply and Save both store a changed set. */
+  /** The branch's session-overrides snapshot; absent means this branch overrides nothing. */
+  overrides?: SessionOverrides;
+  /** Provider-extension admissions. Global by nature, so each change is stored at the edit. */
   admissions?: ProviderAdmissions;
-  /** One flag per Advisor slot: whether that Advisor may open the files its brief names. */
+  /** One flag per Advisor slot as the file holds it: what a slot inherits. */
   advisorRead?: boolean[];
-  /** Stores the global reading flags; Apply and Save both write a changed set before their step. */
-  onSaveAdvisorRead?: (read: boolean[]) => Promise<AdvisorReadSaveResult>;
-  /** One flag per Advisor slot: whether the user flagged that Advisor's model with a content filter. */
+  /**
+   * Stores the reading flags this save changes, one entry per slot: `undefined` keeps the value the
+   * file holds, so a slot this save did not touch survives another session's edit of it.
+   */
+  onSaveAdvisorRead?: (read: readonly (boolean | undefined)[]) => Promise<AdvisorReadSaveResult>;
+  /** One flag per Advisor slot as the file holds it: what a slot inherits. */
   advisorFilter?: boolean[];
-  /** Stores the global flags; Apply and Save both write a changed set before their step. */
-  onSaveAdvisorFilter?: (filters: boolean[]) => Promise<AdvisorFilterSaveResult>;
-  /** Optional-role entry lists; absent means none configured. Apply and Save write a change. */
+  /** Stores the content-filter flags this save changes, one entry per slot, as above. */
+  onSaveAdvisorFilter?: (
+    filters: readonly (boolean | undefined)[],
+  ) => Promise<AdvisorFilterSaveResult>;
+  /** Optional-role entry lists as the file holds them; absent means none configured. */
   roleEntries?: RoleEntries;
-  /** Stores the global entry lists; Apply and Save both write a changed set before their step. */
-  onSaveRoleEntries?: (entries: RoleEntries) => Promise<RoleEntriesSaveResult>;
-  /** Global launch correction mode; absent means `correct`. */
+  /** Stores the families this save changes; a family left out keeps the list the file holds. */
+  onSaveRoleEntries?: (
+    entries: Partial<Record<OptionalRoleFamily, RoleEntry[]>>,
+  ) => Promise<RoleEntriesSaveResult>;
+  /** Launch correction mode as the file holds it; absent means `correct`. */
   launchCorrection?: LaunchCorrectionMode;
-  /** Stores the global mode; Apply and Save both write a changed value before their own step. */
+  /** Stores the file's mode; only Save writes it. */
   onSaveLaunchCorrection?: (mode: LaunchCorrectionMode) => Promise<LaunchCorrectionSaveResult>;
-  /** Global Advisor nudge level as the companion holds it; absent means the file sets none. */
+  /** The nudge level this conversation runs: the file, the per-model override, or the default. */
   advisorLevel?: AdvisorLevel;
+  /** The level entry this branch wrote; absent means it inherits the level above. */
+  advisorLevelEntry?: AdvisorLevel;
   /** The companion is unreadable or invalid, so the shown level is a suspension, not a choice. */
   advisorLevelInvalid?: boolean;
-  /** Stores the global nudge level; Apply and Save both write a changed value first. */
+  /** Stores the file's nudge level; only Save writes it. */
   onSaveAdvisorLevel?: (level: AdvisorLevel) => Promise<AdvisorLevelSaveResult>;
-  /** User scope only, as the guard companion holds it: the consult switch and the reviewer. */
+  /** The guard settings the file holds: what a row inherits when the branch says nothing. */
   guardMode?: GuardMode;
   /** The guard companion is unreadable or invalid, so all three rows show the defaults. */
   guardModeInvalid?: boolean;
-  /** Stores the guard settings; Apply and Save both write a changed value before their own step. */
-  onSaveGuardMode?: (mode: GuardMode) => Promise<GuardModeSaveResult>;
+  /** Stores the guard fields this save changes; a field left out keeps the file's value. */
+  onSaveGuardMode?: (patch: SessionGuardOverrides) => Promise<GuardModeSaveResult>;
   /** "provider/id" of the host's main model: it is never offered as the reviewer. */
   mainModel?: string;
   /** The level this session runs, so the guard rows can say they are idle outside `guard`. */
@@ -397,8 +449,18 @@ const ADVISOR_READ_DESCRIPTION =
  */
 const ADVISOR_READ_PACKAGE_DESCRIPTION =
   "This slot runs the profile that loads its provider's installed package and declares read as its only Pi tool. The provider's native tools stay outside that list and may be the ones it gets, so only the fixed rule stops it from changing a file.";
+/**
+ * What an admission means before it is stored: the package runs as trusted code in every session of
+ * that provider, so the screen names it and says that Esc keeps the admission there was.
+ */
+function admissionConfirmText(provider: string, pkg: ProviderPackage | undefined): string {
+  if (!pkg)
+    return `Remove the ${provider} extension admission for every session? ${provider} Advisors stop working here and in every other session until it is admitted again. Enter or Space removes it, and Esc keeps it.`;
+  return `Admit ${pkg.package} ${pkg.version} for ${provider} in every session? The package runs as trusted code in every ${provider} Advisor, here and in every other session, and only its installed identity is checked. Enter or Space admits it, and Esc keeps the admission there was.`;
+}
+
 function extensionDescription(provider: string): string {
-  return `An Advisor child loads no extension of its own, so a ${provider} model that an extension supplies only works once you admit that extension here. The admitted package runs as trusted code in every ${provider} Advisor, in every session, and only its installed identity is checked, in this session. One packaged profile loads one package, ${REVIEWED_PACKAGE.package}, and nothing compares its version: updating that package needs no release of this extension. Admitting a different one reports that Advisor as an error instead of serving it. Apply and Save both store this choice globally; Standard removes it.`;
+  return `An Advisor child loads no extension of its own, so a ${provider} model that an extension supplies only works once you admit that extension here. The admitted package runs as trusted code in every ${provider} Advisor, in every session, and only its installed identity is checked, in this session. One packaged profile loads one package, ${REVIEWED_PACKAGE.package}, and nothing compares its version: updating that package needs no release of this extension. Admitting a different one reports that Advisor as an error instead of serving it. Admitting stores this choice for every session as soon as you confirm it; Standard removes it.`;
 }
 
 const FIELD_LABELS: Record<DelegateField, string> = {
@@ -408,16 +470,17 @@ const FIELD_LABELS: Record<DelegateField, string> = {
   medium: "Medium model",
   large: "Large model",
   uiDesign: "Visual Design",
-  // Entry rows and the four sidecar settings live in a user-scope file only, so the row says so
-  // before it is focused: the hint line is not enough when the list itself mixes both scopes.
-  uiDesign2: "Visual Design 2 · global",
-  uiDesign3: "Visual Design 3 · global",
-  vision: "Vision · global",
-  vision2: "Vision 2 · global",
-  vision3: "Vision 3 · global",
-  writing: "Writing · global",
-  writing2: "Writing 2 · global",
-  writing3: "Writing 3 · global",
+  // Every row above the actions is a value of this conversation: it is applied to the branch, and
+  // Save is what turns it into a shared default. The row value marks the ones already written to
+  // the branch, so the list never mixes two scopes without saying which is which.
+  uiDesign2: "Visual Design 2",
+  uiDesign3: "Visual Design 3",
+  vision: "Vision",
+  vision2: "Vision 2",
+  vision3: "Vision 3",
+  writing: "Writing",
+  writing2: "Writing 2",
+  writing3: "Writing 3",
   contextShunt: "Context protection",
   contextAdvanced: "Context advanced",
   thinkingSmall: "Small thinking",
@@ -429,11 +492,11 @@ const FIELD_LABELS: Record<DelegateField, string> = {
   advisor3: "Advisor 3",
   advisorLaunch: "Advisor launch",
   advisorMode: "Advisor mode",
-  advisorLevel: "Advisor nudge · global",
-  guardConsult: "Guard consult first · global",
-  guardReviewerModel: "Guard reviewer model · global",
-  guardReviewerMode: "Guard reviewer mode · global",
-  launchCorrection: "Launch correction · global",
+  advisorLevel: "Advisor nudge",
+  guardConsult: "Guard consult first",
+  guardReviewerModel: "Guard reviewer model",
+  guardReviewerMode: "Guard reviewer mode",
+  launchCorrection: "Launch correction",
 };
 
 /**
@@ -441,12 +504,54 @@ const FIELD_LABELS: Record<DelegateField, string> = {
  * pushes, and where a session or per-model override is set instead of this file.
  */
 const NUDGE_DESCRIPTION =
-  "How hard the policy pushes the main agent to consult Advisors. Global for every session; /delegate advisor level sets a session or per-model override.";
+  "How hard the policy pushes the main agent to consult Advisors. This conversation only until you save it as a default; /delegate advisor level writes the same branch entry.";
 
-/** One alignment column for every field value, wide enough for the longest label. */
-const SETTINGS_LABEL_WIDTH = Math.max(
-  16,
-  ...FIELD_IDS.map((field) => visibleWidth(FIELD_LABELS[field]) + 1),
+/**
+ * The list is shown one section at a time, so the panel stays short and ←/→ jump between groups.
+ * The sections follow the list order, so ↑/↓ still walk every row and cross from one section into
+ * the next.
+ */
+const SETTINGS_SECTIONS: readonly { label: string; fields: readonly DelegateField[] }[] = [
+  { label: "Delegation", fields: ["intensity", "preference", "small", "medium", "large"] },
+  {
+    label: "Extras",
+    fields: [
+      "uiDesign",
+      "uiDesign2",
+      "uiDesign3",
+      "vision",
+      "vision2",
+      "vision3",
+      "writing",
+      "writing2",
+      "writing3",
+    ],
+  },
+  { label: "Context", fields: ["contextShunt", "contextAdvanced"] },
+  {
+    label: "Thinking",
+    fields: ["thinkingSmall", "thinkingMedium", "thinkingLarge", "thinkingUiDesign"],
+  },
+  {
+    label: "Advisors",
+    fields: ["advisorMode", "advisorLaunch", "advisor", "advisor2", "advisor3", "advisorLevel"],
+  },
+  {
+    label: "Guard",
+    fields: ["guardConsult", "guardReviewerModel", "guardReviewerMode", "launchCorrection"],
+  },
+];
+
+function sectionOf(field: DelegateField): number {
+  return Math.max(
+    0,
+    SETTINGS_SECTIONS.findIndex((section) => section.fields.includes(field)),
+  );
+}
+
+/** One alignment column per section, wide enough for that section's longest label. */
+const SECTION_LABEL_WIDTHS = SETTINGS_SECTIONS.map((section) =>
+  Math.max(14, ...section.fields.map((field) => visibleWidth(FIELD_LABELS[field]) + 2)),
 );
 
 const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
@@ -456,21 +561,15 @@ const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
   medium: "Planning, ambiguity, synthesis, and coordination.",
   large: "Exceptional unblocker for persistent hard problems.",
   uiDesign: "Design, assets, and bounded presentation work; no app behavior.",
-  uiDesign2:
-    "Second model for the same work; global, and its thinking policy lives in delegation-policy.roles.json.",
-  uiDesign3:
-    "Third model for the same work; global, and its thinking policy lives in delegation-policy.roles.json.",
+  uiDesign2: "Second model for the same work; this conversation until you save it as a default.",
+  uiDesign3: "Third model for the same work; this conversation until you save it as a default.",
   vision:
-    "Reads images the user chose a model for; global, and its thinking policy lives in the roles file.",
-  vision2:
-    "Second Vision entry; global, and its thinking policy lives in delegation-policy.roles.json.",
-  vision3:
-    "Third Vision entry; global, and its thinking policy lives in delegation-policy.roles.json.",
+    "Reads images the user chose a model for; this conversation until you save it as a default.",
+  vision2: "Second Vision entry; this conversation until you save it as a default.",
+  vision3: "Third Vision entry; this conversation until you save it as a default.",
   writing: "Models the user chose for text other people read; public prose and microcopy only.",
-  writing2:
-    "Second Writing entry; global, and its thinking policy lives in delegation-policy.roles.json.",
-  writing3:
-    "Third Writing entry; global, and its thinking policy lives in delegation-policy.roles.json.",
+  writing2: "Second Writing entry; this conversation until you save it as a default.",
+  writing3: "Third Writing entry; this conversation until you save it as a default.",
   contextShunt: "Off, observe, or enforce bounded context protection.",
   contextAdvanced:
     "Reader role, limits, and path patterns; each value can inherit from global defaults.",
@@ -496,11 +595,11 @@ const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
   guardConsult:
     "Holds the first change of every guard task until an Advisor consultation answers. Strict and the other levels are not affected.",
   guardReviewerModel:
-    "A second opinion that may refuse one call. It runs no tool, lifts no rule and changes no permission.",
+    "A second opinion that may refuse one call. It runs no tool, lifts no rule and changes no permission. Choosing a model here starts it observing in this conversation.",
   guardReviewerMode:
     "Observing records what it would refuse. Enforcing refuses that call until an Advisor answer covers it.",
   launchCorrection:
-    "Global for every session; Apply or Save stores it. Block refuses the launches the check would correct, to measure the original behavior.",
+    "Block refuses the launches the check would correct, to measure the original behavior. This conversation only, until you save it as a default.",
 };
 
 /**
@@ -526,9 +625,24 @@ const GUARD_REVIEWER_MODE_CHOICES = [
   "observe: record what it would refuse, and run every call",
   "enforce: refuse that call until the agent consults the Advisor",
 ] as const;
-/** What a confirmation says when its file list would be cut off: nothing it cannot state whole. */
-const GLOBAL_CONFIRM_RESIZE =
-  "The files this would write do not fit on this screen. Resize the terminal to read them, or press Esc to keep editing.";
+/**
+ * The one-key confirmation of a shared write. Nothing but `y` writes, so every other key answers
+ * with the sentence below instead of being swallowed: a key that writes nothing must say so.
+ */
+const GLOBAL_CONFIRM_HINT = "Y saves, Esc keeps editing.";
+const GLOBAL_CONFIRM_WAITING = `Nothing written yet. ${GLOBAL_CONFIRM_HINT}`;
+/**
+ * A write this editor stopped waiting for may still commit, so it refuses to append anything else: a
+ * second Apply could duplicate branch entries it cannot see.
+ */
+const PENDING_WRITE_TEXT =
+  "A previous write is still in flight. Reopen /delegate once it finishes; nothing more is appended from here.";
+/** The delegation defaults and the two companions one save replaces. */
+const DEFAULTS_FILES = [
+  "delegation-policy.json",
+  "delegation-policy.advisor.json",
+  "delegation-policy.advisor-extension.json",
+] as const;
 
 const GUARD_REVIEWER_NONE = "None";
 const GUARD_REVIEWER_NONE_DESCRIPTION = "rules only, no reviewer calls";
@@ -551,7 +665,7 @@ function reviewerRefusalText(blocker: "no-model" | "main-model" | ReviewerModelI
 }
 
 const GUARD_CONSULT_DESCRIPTION =
-  "Global for every session, not a session setting: Apply or Save stores it in delegation-policy.guard.json. When it is on, a guard task starts held, so its first change waits for an Advisor consultation that answers, and the guard count applies after it. Strict is unchanged, and with no valid Advisor and launcher nothing is held.";
+  "When it is on, a guard task starts held, so its first change waits for an Advisor consultation that answers, and the guard count applies after it. Strict is unchanged, and with no valid Advisor and launcher nothing is held. This conversation only, until you save it as a default.";
 /** Offered in this order: Enter keeps the default, and the hold is the deliberate choice. */
 const GUARD_CONSULT_CHOICES = [
   "off — hold nothing before the first change (default)",
@@ -559,13 +673,18 @@ const GUARD_CONSULT_CHOICES = [
 ] as const;
 
 const CORRECTION_DESCRIPTION =
-  "Global for every session, not a session setting: Apply or Save stores it in delegation-policy.launch-correction.json. Correct is the default; block is a measurement mode that refuses the launches the check would correct, keeping the pre-correction behavior.";
+  "Correct is the default; block is a measurement mode that refuses the launches the check would correct, keeping the pre-correction behavior. This conversation only, until you save it as a default.";
 const CORRECTION_CHOICES: Record<LaunchCorrectionMode, string> = {
   correct: "correct — fix the launch and tell the agent what was applied",
   block: "block — refuse those launches and measure the original behavior",
 };
 /** Offered in this order: the default first, so Enter keeps it, and the silent level last. */
 const NUDGE_LEVELS: readonly AdvisorLevel[] = ["standard", "strict", "guard", "off"];
+/** The nudge picker adds inheriting the file above the levels, so this is its first choice. */
+const NUDGE_CHOICE_COUNT = NUDGE_LEVELS.length + 1;
+const CORRECTION_CHOICE_COUNT = LAUNCH_CORRECTION_MODES.length + 1;
+const GUARD_CONSULT_CHOICE_COUNT = GUARD_CONSULT_CHOICES.length + 1;
+const GUARD_REVIEWER_MODE_CHOICE_COUNT = GUARD_REVIEWER_MODE_CHOICES.length + 1;
 const NUDGE_CHOICES: Record<AdvisorLevel, string> = {
   standard:
     "standard: the written rules and a short note every few tool results. It holds nothing unless a prompt starts with ?? (default)",
@@ -679,11 +798,19 @@ function advisorLevelFailureText(result: AdvisorLevelSaveResult): string {
     : "Could not save the Advisor nudge level.";
 }
 
-const ACTION_LABELS: Record<PanelAction, string> = {
-  apply: "Apply changes",
-  "save-defaults": "Save effective configuration as defaults",
-  reset: "Reset draft to off",
+/** The action bar's words: one short label each, so all four fit on one line under the list. */
+const ACTION_BAR_LABELS: Record<PanelAction, string> = {
+  apply: "Apply to this conversation",
+  "save-defaults": "Save as defaults",
+  reset: "Reset to off",
   cancel: "Cancel",
+};
+const ACTION_DESCRIPTIONS: Record<PanelAction, string> = {
+  apply: "Applies the draft to this conversation only. Nothing shared is written. Key: A.",
+  "save-defaults":
+    "Writes what this conversation runs as the default for every session, after a Y confirmation. Key: S.",
+  reset: "Turns the draft off; nothing changes until you apply it.",
+  cancel: "Closes the editor; a modified draft asks first.",
 };
 
 function cloneSession(value: SessionDelegateState): SessionDelegateState {
@@ -722,6 +849,11 @@ function sameThinkingPolicy(
   if ("level" in left || "level" in right)
     return "level" in left && "level" in right && left.level === right.level;
   return left.min === right.min && left.max === right.max;
+}
+
+/** The reviewer as one value: a model and the mode it runs in, so inheriting restores both. */
+function sameReviewer(left: GuardMode, right: GuardMode): boolean {
+  return left.reviewer.model === right.reviewer.model && left.reviewer.mode === right.reviewer.mode;
 }
 
 function sameThinking(
@@ -838,29 +970,35 @@ export class DelegatePanel implements Component, Focusable {
   private readonly onApply: DelegatePanelOptions["onApply"];
   private readonly onSaveDefaults: DelegatePanelOptions["onSaveDefaults"];
   private readonly onDone: DelegatePanelOptions["onDone"];
-  private readonly onApplied: DelegatePanelOptions["onApplied"];
   private readonly onSaveAdmissions: DelegatePanelOptions["onSaveAdmissions"];
   private readonly onSaveLaunchCorrection: DelegatePanelOptions["onSaveLaunchCorrection"];
   private readonly onSaveAdvisorLevel: DelegatePanelOptions["onSaveAdvisorLevel"];
   private readonly onSaveRoleEntries: DelegatePanelOptions["onSaveRoleEntries"];
   private readonly onSaveAdvisorRead: DelegatePanelOptions["onSaveAdvisorRead"];
+  /** The reading flags the file holds: what each slot inherits. */
   private advisorRead: boolean[];
+  /** The reading flags in effect and staged here, one per Advisor slot. */
   private draftAdvisorRead: boolean[];
   private readonly onSaveAdvisorFilter: DelegatePanelOptions["onSaveAdvisorFilter"];
   private advisorFilter: boolean[];
   private draftAdvisorFilter: boolean[];
   private readonly extensionCandidates: readonly ProviderPackage[];
   private readonly extensionProviders: readonly string[];
+  /** Admissions are stored at the edit, so what the panel holds is what the file holds. */
   private admissions: ProviderAdmissions;
+  /** The set this editor is staging until a store confirms it. */
   private draftAdmissions: ProviderAdmissions;
+  /** The mode the file holds, and the mode this conversation runs and stages. */
   private launchCorrection: LaunchCorrectionMode;
   private draftLaunchCorrection: LaunchCorrectionMode;
-  /** As the companion holds it: absent means the file sets no global level. */
+  /** The level this branch inherits; absent means the companion sets no global level. */
   private advisorLevel: AdvisorLevel | undefined;
   private draftAdvisorLevel: AdvisorLevel;
+  /** The level this branch wrote, or undefined when it inherits the file. */
+  private originalAdvisorLevel: AdvisorLevel | undefined;
   private readonly advisorLevelInvalid: boolean;
   private readonly onSaveGuardMode: DelegatePanelOptions["onSaveGuardMode"];
-  /** As the companion holds it: the guard settings are user scope only, so no session copy. */
+  /** The guard settings the file holds, and the settings this conversation runs and stages. */
   private guardMode: GuardMode;
   private draftGuardMode: GuardMode;
   private readonly guardModeInvalid: boolean;
@@ -870,11 +1008,13 @@ export class DelegatePanel implements Component, Focusable {
   private readonly reviewerModelIssue: DelegatePanelOptions["reviewerModelIssue"];
   /** Global steps already on disk from this editor, so a later failure never denies them. */
   private readonly savedGlobals = new Map<GlobalStep, string>();
-  /** Optional-role entries as the sidecar holds them, and the set this editor is staging. */
+  /** Optional-role entries as the file holds them, and the lists this conversation runs. */
   private roleEntries: RoleEntries;
   private draftRoleEntries: RoleEntries;
   /** The state the branch holds now: an appended Apply moves it, so only new edits stay dirty. */
   private original: SessionDelegateState;
+  /** The overrides snapshot the branch holds, so Apply writes only what changed. */
+  private originalOverrides: SessionOverrides;
   /** True while the branch holds this draft, so any later report about a partial write is honest. */
   private branchApplied = false;
   private readonly searchInput = new Input();
@@ -883,7 +1023,17 @@ export class DelegatePanel implements Component, Focusable {
   private draft: SessionDelegateState;
   private mode: PanelMode = { kind: "settings" };
   private settingsIndex = 0;
+  /** The section on screen; it stays put while the focus is on the action bar. */
+  private currentSection = 0;
   private working: string | undefined;
+  /** The attempt in flight, so one the operator stopped waiting for can be ignored when it returns. */
+  private workEpoch = 0;
+  /** The attempt this editor stopped waiting for, so its result never overwrites a later state. */
+  private abandonedEpoch = -1;
+  /** True once a write was abandoned: its outcome is unknown here, so nothing else is appended. */
+  private pendingWrite = false;
+  /** The attempt whose wait one Escape already offered to stop. */
+  private escapeArmedEpoch = -1;
   private message: { kind: "info" | "error"; text: string } | undefined;
   private readonly continuityStatus?: () => Promise<string>;
   private readonly onRecoverContinuity?: () => Promise<{ message: string; type: "info" | "error" }>;
@@ -909,39 +1059,78 @@ export class DelegatePanel implements Component, Focusable {
     this.onApply = options.onApply;
     this.onSaveDefaults = options.onSaveDefaults;
     this.onDone = options.onDone;
-    this.onApplied = options.onApplied;
     this.onSaveAdmissions = options.onSaveAdmissions;
     this.onSaveLaunchCorrection = options.onSaveLaunchCorrection;
     this.onSaveRoleEntries = options.onSaveRoleEntries;
     this.onSaveAdvisorRead = options.onSaveAdvisorRead;
-    this.advisorRead = [...(options.advisorRead ?? [])];
-    this.draftAdvisorRead = [...this.advisorRead];
     this.onSaveAdvisorFilter = options.onSaveAdvisorFilter;
-    this.advisorFilter = [...(options.advisorFilter ?? [])];
-    this.draftAdvisorFilter = [...this.advisorFilter];
     this.extensionCandidates = options.extensionCandidates ?? [];
     this.extensionProviders = options.extensionProviders ?? [];
     this.admissions = structuredClone(options.admissions ?? {});
-    this.draftAdmissions = structuredClone(options.admissions ?? {});
-    this.launchCorrection = options.launchCorrection ?? DEFAULT_LAUNCH_CORRECTION_MODE;
-    this.draftLaunchCorrection = this.launchCorrection;
-    this.onSaveAdvisorLevel = options.onSaveAdvisorLevel;
+    this.draftAdmissions = structuredClone(this.admissions);
+    // Every sidecar value starts as the merge of the file and the branch snapshot, so the row shows
+    // what this conversation runs and an edit only has to state the difference.
+    this.originalOverrides = copySessionOverrides(options.overrides ?? emptySessionOverrides());
     this.roleEntries = copyRoleEntries(options.roleEntries ?? emptyRoleEntries());
-    this.draftRoleEntries = copyRoleEntries(this.roleEntries);
+    this.draftRoleEntries = mergeRoleEntries(this.roleEntries, this.originalOverrides.roleEntries);
+    this.advisorRead = [...(options.advisorRead ?? [])];
+    this.draftAdvisorRead = [...this.advisorRead];
+    this.advisorFilter = [...(options.advisorFilter ?? [])];
+    this.draftAdvisorFilter = [...this.advisorFilter];
+    this.launchCorrection = options.launchCorrection ?? DEFAULT_LAUNCH_CORRECTION_MODE;
+    this.draftLaunchCorrection = mergeLaunchCorrection(
+      this.launchCorrection,
+      this.originalOverrides.launchCorrection,
+    );
+    this.onSaveAdvisorLevel = options.onSaveAdvisorLevel;
     this.advisorLevel = options.advisorLevel;
-    this.draftAdvisorLevel = options.advisorLevel ?? DEFAULT_ADVISOR_LEVEL;
+    this.originalAdvisorLevel = options.advisorLevelEntry;
+    this.draftAdvisorLevel =
+      this.originalAdvisorLevel ?? this.advisorLevel ?? DEFAULT_ADVISOR_LEVEL;
     this.advisorLevelInvalid = options.advisorLevelInvalid ?? false;
     this.onSaveGuardMode = options.onSaveGuardMode;
     this.guardMode = structuredClone(options.guardMode ?? defaultGuardMode());
-    this.draftGuardMode = structuredClone(this.guardMode);
+    this.draftGuardMode = mergeGuardMode(this.guardMode, this.originalOverrides.guard);
     this.guardModeInvalid = options.guardModeInvalid ?? false;
     this.mainModel = options.mainModel;
     this.effectiveLevel = options.effectiveLevel ?? DEFAULT_ADVISOR_LEVEL;
     this.reviewerModelIssue = options.reviewerModelIssue;
+    this.draftAdvisorRead = this.effectiveAdvisorFlags(
+      this.advisorRead,
+      this.originalOverrides.advisorRead,
+    );
+    this.draftAdvisorFilter = this.effectiveAdvisorFlags(
+      this.advisorFilter,
+      this.originalOverrides.advisorFilters,
+    );
   }
 
   get focused(): boolean {
     return this._focused;
+  }
+
+  /** Start one write attempt and return its epoch. */
+  private beginWork(): number {
+    this.workEpoch += 1;
+    return this.workEpoch;
+  }
+
+  /** Whether the operator stopped waiting for this attempt. */
+  private abandoned(epoch: number): boolean {
+    return this.abandonedEpoch >= epoch;
+  }
+
+  /**
+   * Leave a hung wait without pretending the write stopped. The writer keeps running and is no longer
+   * awaited, so its result is not reported and nothing else is appended from this editor.
+   */
+  private abandonWait(): void {
+    if (this.working === undefined) return;
+    this.abandonedEpoch = this.workEpoch;
+    this.pendingWrite = true;
+    this.working = undefined;
+    this.message = { kind: "info", text: PENDING_WRITE_TEXT };
+    this.tui.requestRender();
   }
 
   /**
@@ -967,49 +1156,101 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   isDirty(): boolean {
-    return !sameSessionState(this.original, this.draft) || this.globalsDirty();
+    return (
+      !sameSessionState(this.original, this.draft) ||
+      !sameSessionOverrides(this.stagedOverrides(), this.originalOverrides) ||
+      this.stagedAdvisorLevel() !== this.originalAdvisorLevel
+    );
   }
 
-  private admissionsDirty(): boolean {
-    return !sameAdmissions(this.admissions, this.draftAdmissions);
+  /** The Advisor list this draft resolves, so a flag is keyed by the model the slot runs. */
+  private effectiveAdvisorFlags(
+    file: readonly boolean[],
+    overrides: Record<string, boolean> | undefined,
+  ): boolean[] {
+    return mergeAdvisorFlags(file, overrides, this.effectiveAdvisors());
   }
 
-  private launchCorrectionDirty(): boolean {
-    return this.launchCorrection !== this.draftLaunchCorrection;
+  private effectiveAdvisors(): AdvisorSetting[] {
+    return resolveDelegateState(this.global, this.draft, this.draftRoleEntries).advisors;
   }
 
+  /** Whether the row now shows a level this conversation chose instead of the one it inherits. */
   private advisorLevelDirty(): boolean {
     return this.draftAdvisorLevel !== (this.advisorLevel ?? DEFAULT_ADVISOR_LEVEL);
   }
 
+  /** Whether a guard row now differs from the file, so an unreadable file is no longer what shows. */
   private guardModeDirty(): boolean {
-    if (!this.onSaveGuardMode) return false;
     return !sameGuardMode(this.guardMode, this.draftGuardMode);
   }
 
-  private roleEntriesDirty(): boolean {
-    // Without a writer there is nothing to persist, and a step that always fails would block Apply
-    // for an embedder that does not handle this file.
-    if (!this.onSaveRoleEntries) return false;
-    return !sameRoleEntries(this.roleEntries, this.draftRoleEntries);
+  /** Whether the branch already holds this guard field, for the row that shows it. */
+  private guardFromSession(field: keyof SessionGuardOverrides): boolean {
+    return this.stagedOverrides().guard?.[field] !== undefined;
   }
 
-  private advisorReadDirty(): boolean {
-    if (!this.onSaveAdvisorRead) return false;
-    return (
-      this.advisorRead.length !== this.draftAdvisorRead.length ||
-      this.advisorRead.some((flag, index) => flag !== this.draftAdvisorRead[index])
-    );
+  /** The level an Apply has to append, or undefined when the branch already inherits. */
+  private stagedAdvisorLevel(): AdvisorLevel | undefined {
+    const inherit = this.advisorLevel ?? DEFAULT_ADVISOR_LEVEL;
+    return this.draftAdvisorLevel === inherit ? undefined : this.draftAdvisorLevel;
+  }
+
+  /** The session values this draft states, each present only where it differs from the file. */
+  private stagedOverrides(): SessionOverrides {
+    const overrides = emptySessionOverrides();
+    const roleEntries: Partial<Record<OptionalRoleFamily, RoleEntry[]>> = {};
+    for (const family of OPTIONAL_ROLE_FAMILIES) {
+      // Slot 1 of Visual Design keeps its own schema-7 carrier, so only the slots this panel owns are
+      // compared here and the two cannot disagree about the same model.
+      const from = family === "uiDesign" ? 1 : 0;
+      const staged = this.draftRoleEntries[family].slice(from);
+      const file = this.roleEntries[family].slice(from);
+      if (JSON.stringify(staged) === JSON.stringify(file)) continue;
+      roleEntries[family] = this.draftRoleEntries[family].map((entry) => ({ ...entry }));
+    }
+    if (Object.keys(roleEntries).length) overrides.roleEntries = roleEntries;
+    const guard: SessionGuardOverrides = {};
+    if (this.draftGuardMode.consultBeforeFirstChange !== this.guardMode.consultBeforeFirstChange)
+      guard.consultBeforeFirstChange = this.draftGuardMode.consultBeforeFirstChange;
+    const reviewer = this.draftGuardMode.reviewer;
+    if (
+      reviewer.model !== this.guardMode.reviewer.model ||
+      reviewer.mode !== this.guardMode.reviewer.mode
+    )
+      guard.reviewer = reviewer.model === null ? null : { ...reviewer };
+    if (guard.consultBeforeFirstChange !== undefined || guard.reviewer !== undefined)
+      overrides.guard = guard;
+    if (this.draftLaunchCorrection !== this.launchCorrection)
+      overrides.launchCorrection = this.draftLaunchCorrection;
+    // A flag is stored under the model it belongs to and only when the answer differs from the file,
+    // so choosing a model here never rewrites a shared file and never moves a flag to another model.
+    const advisors = this.effectiveAdvisors();
+    const read: Record<string, boolean> = {};
+    const filters: Record<string, boolean> = {};
+    for (const [index, advisor] of advisors.entries()) {
+      const key = `${advisor.provider}/${advisor.model}`;
+      const reads = this.draftAdvisorRead[index] === true;
+      if (reads !== (this.advisorRead[index] === true)) read[key] = reads;
+      const filtered = this.draftAdvisorFilter[index] === true;
+      if (filtered !== (this.advisorFilter[index] === true)) filters[key] = filtered;
+    }
+    if (Object.keys(read).length) overrides.advisorRead = read;
+    if (Object.keys(filters).length) overrides.advisorFilters = filters;
+    return overrides;
   }
 
   /**
-   * Reading is global, so Apply and Save both write a changed set before their own step. A file this
-   * writer cannot read is reported instead of overwritten.
+   * Reading is a shared file, so only Save writes a changed set, and a file this writer cannot read
+   * is reported instead of overwritten.
    */
   private async saveAdvisorRead(): Promise<AdvisorReadSaveResult> {
     let result: AdvisorReadSaveResult;
     try {
-      result = (await this.onSaveAdvisorRead?.([...this.draftAdvisorRead])) ?? "failed";
+      result =
+        (await this.onSaveAdvisorRead?.(
+          this.advisorFlagPatch(this.advisorRead, this.draftAdvisorRead),
+        )) ?? "failed";
     } catch {
       result = "failed";
     }
@@ -1020,22 +1261,14 @@ export class DelegatePanel implements Component, Focusable {
     return result;
   }
 
-  private advisorFilterDirty(): boolean {
-    if (!this.onSaveAdvisorFilter) return false;
-    return (
-      this.advisorFilter.length !== this.draftAdvisorFilter.length ||
-      this.advisorFilter.some((flag, index) => flag !== this.draftAdvisorFilter[index])
-    );
-  }
-
-  /**
-   * The flags are global, so Apply and Save both write a changed set before their own step. A file
-   * this writer cannot read is reported instead of overwritten.
-   */
+  /** The flags are a shared file, so only Save writes a changed set. */
   private async saveAdvisorFilter(): Promise<AdvisorFilterSaveResult> {
     let result: AdvisorFilterSaveResult;
     try {
-      result = (await this.onSaveAdvisorFilter?.([...this.draftAdvisorFilter])) ?? "failed";
+      result =
+        (await this.onSaveAdvisorFilter?.(
+          this.advisorFlagPatch(this.advisorFilter, this.draftAdvisorFilter),
+        )) ?? "failed";
     } catch {
       result = "failed";
     }
@@ -1046,26 +1279,49 @@ export class DelegatePanel implements Component, Focusable {
     return result;
   }
 
-  private globalsDirty(): boolean {
-    return (
-      this.admissionsDirty() ||
-      this.launchCorrectionDirty() ||
-      this.advisorLevelDirty() ||
-      this.guardModeDirty() ||
-      this.roleEntriesDirty() ||
-      this.advisorReadDirty() ||
-      this.advisorFilterDirty()
-    );
+  /**
+   * The slots this save changes: a slot the file already answers the same way is left out, so the
+   * writer merges into a fresh read instead of replacing what another session wrote meanwhile.
+   */
+  private advisorFlagPatch(
+    file: readonly boolean[],
+    draft: readonly boolean[],
+  ): (boolean | undefined)[] {
+    const length = Math.max(file.length, draft.length);
+    return Array.from({ length }, (_, index) => {
+      const staged = draft[index] === true;
+      return staged === (file[index] === true) ? undefined : staged;
+    });
+  }
+
+  /** True while an admission this editor could not store is still staged. */
+  private admissionsDirty(): boolean {
+    return !sameAdmissions(this.admissions, this.draftAdmissions);
+  }
+
+  /** The files a Save would write besides the delegation defaults, in the order it writes them. */
+  private promotionSteps(): GlobalStep[] {
+    const overrides = this.stagedOverrides();
+    const steps: GlobalStep[] = [];
+    if (this.admissionsDirty()) steps.push("admissions");
+    if (overrides.advisorRead) steps.push("advisorRead");
+    if (overrides.advisorFilters) steps.push("advisorFilter");
+    if (overrides.roleEntries) steps.push("roleEntries");
+    if (this.stagedAdvisorLevel() !== undefined) steps.push("advisorLevel");
+    if (overrides.guard) steps.push("guardMode");
+    if (overrides.launchCorrection) steps.push("launchCorrection");
+    return steps;
   }
 
   /**
-   * Entry lists are global and live in their own file, so Apply and Save both write a changed set
-   * before their own step. An unreadable file is reported instead of overwritten.
+   * A Save promotes the families this conversation changed, and only those: a family the file
+   * already holds keeps whatever another session wrote into it meanwhile.
    */
   private async saveRoleEntries(): Promise<RoleEntriesSaveResult> {
     let result: RoleEntriesSaveResult;
     try {
-      result = (await this.onSaveRoleEntries?.(copyRoleEntries(this.draftRoleEntries))) ?? "failed";
+      result =
+        (await this.onSaveRoleEntries?.(this.stagedOverrides().roleEntries ?? {})) ?? "failed";
     } catch {
       result = "failed";
     }
@@ -1116,7 +1372,23 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   handleInput(data: string): void {
-    if (this.working) return;
+    if (this.working) {
+      // A writer that never settles must not freeze the editor, but a stray Escape must not drop a
+      // result either: the first one asks, a second stops waiting, and every other key is answered.
+      const escape = matchesKey(data, "escape") || matchesKey(data, "ctrl+c");
+      if (escape && this.escapeArmedEpoch === this.workEpoch) this.abandonWait();
+      else {
+        if (escape) this.escapeArmedEpoch = this.workEpoch;
+        this.message = {
+          kind: "info",
+          text: escape
+            ? `${this.working} Press Esc again to stop waiting; the write keeps running.`
+            : `${this.working} Esc twice stops waiting for it.`,
+        };
+        this.tui.requestRender();
+      }
+      return;
+    }
     this.message = undefined;
     // Keep the focus on the same row when an edit shows or hides Advisor rows. Navigation moves the
     // index within the previous list and edits change the list, never both, so the row is resolved
@@ -1146,6 +1418,7 @@ export class DelegatePanel implements Component, Focusable {
     else if (this.mode.kind === "guard-reviewer-notice") this.handleGuardReviewerNoticeInput(data);
     else if (this.mode.kind === "guard-reviewer-confirm")
       this.handleGuardReviewerConfirmInput(data);
+    else if (this.mode.kind === "admission-confirm") this.handleAdmissionConfirmInput(data);
     else if (this.mode.kind === "global-write-confirm") this.handleGlobalWriteConfirmInput(data);
     else if (this.mode.kind === "provider") this.handleProviderInput(data);
     else if (this.mode.kind === "advisor-read") this.handleAdvisorReadInput(data);
@@ -1196,6 +1469,13 @@ export class DelegatePanel implements Component, Focusable {
         mode.text,
         "Enter or Space confirms enforcing. Esc or Ctrl+C keeps the previous mode.",
       );
+    if (mode.kind === "admission-confirm")
+      return this.renderNotice(
+        width,
+        budget,
+        mode.text,
+        "Enter or Space admits it for every session. Esc keeps the current admission.",
+      );
     if (mode.kind === "global-write-confirm")
       return this.renderGlobalWriteConfirm(width, budget, mode);
     if (mode.kind === "provider") return this.renderProvider(width, budget, mode);
@@ -1223,6 +1503,30 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   private handleCompactInput(data: string): void {
+    // The confirmation cannot be drawn whole here, but it is still answerable: a save promised by the
+    // footer is a save this key performs, and Esc is the way back to the draft.
+    if (this.mode.kind === "global-write-confirm") {
+      if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
+        this.mode = { kind: "settings" };
+        return;
+      }
+      if (data.length === 1 && data.toLowerCase() === "y") {
+        this.mode = { kind: "settings" };
+        void this.runSaveDefaults();
+        return;
+      }
+      this.message = { kind: "info", text: GLOBAL_CONFIRM_WAITING };
+      return;
+    }
+    if (this.mode.kind === "admission-confirm") {
+      if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
+        this.mode = this.stepAfterProvider(this.mode.index);
+        return;
+      }
+      if (matchesKey(data, "enter") || matchesKey(data, "space"))
+        this.handleAdmissionConfirmInput(data);
+      return;
+    }
     if (this.mode.kind === "discard-confirm") {
       if (this.canRenderDiscardChoices(this.renderWidth, this.tui.terminal.rows)) {
         this.handleDiscardInput(data);
@@ -1278,14 +1582,22 @@ export class DelegatePanel implements Component, Focusable {
       return lines.map((line) => truncateToWidth(line, width, "")).slice(0, rows);
     }
 
-    // The confirmation of shared files cannot be answered from a screen that cannot list them, so
-    // this view says why nothing was written instead of leaving the keys silent.
+    // The confirmation cannot be shown whole here, so this view names the one key that saves and the
+    // one that returns: it never promises a key the screen rejects, and never leaves none.
     if (this.mode.kind === "global-write-confirm")
       return [
         this.theme.fg("accent", "Delegation policy"),
-        "Resize to review the files this writes.",
-        "Nothing was written yet.",
-        this.theme.fg("dim", "Esc keeps editing."),
+        "Save replaces the shared defaults.",
+        this.theme.fg("dim", "Y saves · Esc keeps editing"),
+      ]
+        .map((line) => truncateToWidth(line, width, ""))
+        .slice(0, rows);
+
+    if (this.mode.kind === "admission-confirm")
+      return [
+        this.theme.fg("accent", "Delegation policy"),
+        "Admit this provider extension?",
+        this.theme.fg("dim", "Enter admits · Esc keeps"),
       ]
         .map((line) => truncateToWidth(line, width, ""))
         .slice(0, rows);
@@ -1307,34 +1619,34 @@ export class DelegatePanel implements Component, Focusable {
       this.mode.kind === "settings" || this.mode.kind === "discard-confirm"
         ? "Delegation policy"
         : this.mode.kind === "global-write-confirm"
-          ? this.mode.purpose === "apply"
-            ? "Delegation policy / Confirm global writes"
-            : "Delegation policy / Confirm what this save promotes"
-          : this.mode.kind === "continuity"
-            ? "Delegation policy / Advisor continuity"
-            : this.mode.kind === "correction"
-              ? "Delegation policy / Launch correction (global)"
-              : this.mode.kind === "nudge"
-                ? "Delegation policy / Advisor nudge (global)"
-                : this.mode.kind === "guard-consult"
-                  ? "Delegation policy / Guard consult first (global)"
-                  : this.mode.kind === "guard-reviewer-mode"
-                    ? "Delegation policy / Guard reviewer mode (global)"
-                    : this.mode.kind === "guard-reviewer-notice" ||
-                        this.mode.kind === "guard-reviewer-confirm"
-                      ? "Delegation policy / Guard reviewer (global)"
-                      : this.mode.kind === "advanced" ||
-                          this.mode.kind === "advanced-reader-enabled" ||
-                          this.mode.kind === "advanced-reader-role" ||
-                          this.mode.kind === "advanced-input"
-                        ? "Delegation policy / Context advanced"
-                        : this.mode.kind === "advisor-read"
-                          ? `Delegation policy / Advisor ${this.mode.index + 1} reading`
-                          : this.mode.kind === "provider"
-                            ? `Delegation policy / Advisor ${this.mode.index + 1} profile`
-                            : this.mode.kind === "extension"
-                              ? `Delegation policy / Advisor ${this.mode.index + 1} provider extension`
-                              : `Delegation policy / ${FIELD_LABELS[this.mode.field]}`;
+          ? "Delegation policy / Save these values as defaults"
+          : this.mode.kind === "admission-confirm"
+            ? `Delegation policy / Admit ${this.mode.provider} extension (global)`
+            : this.mode.kind === "continuity"
+              ? "Delegation policy / Advisor continuity"
+              : this.mode.kind === "correction"
+                ? "Delegation policy / Launch correction"
+                : this.mode.kind === "nudge"
+                  ? "Delegation policy / Advisor nudge"
+                  : this.mode.kind === "guard-consult"
+                    ? "Delegation policy / Guard consult first"
+                    : this.mode.kind === "guard-reviewer-mode"
+                      ? "Delegation policy / Guard reviewer mode"
+                      : this.mode.kind === "guard-reviewer-notice" ||
+                          this.mode.kind === "guard-reviewer-confirm"
+                        ? "Delegation policy / Guard reviewer"
+                        : this.mode.kind === "advanced" ||
+                            this.mode.kind === "advanced-reader-enabled" ||
+                            this.mode.kind === "advanced-reader-role" ||
+                            this.mode.kind === "advanced-input"
+                          ? "Delegation policy / Context advanced"
+                          : this.mode.kind === "advisor-read"
+                            ? `Delegation policy / Advisor ${this.mode.index + 1} reading`
+                            : this.mode.kind === "provider"
+                              ? `Delegation policy / Advisor ${this.mode.index + 1} profile`
+                              : this.mode.kind === "extension"
+                                ? `Delegation policy / Advisor ${this.mode.index + 1} provider extension`
+                                : `Delegation policy / ${FIELD_LABELS[this.mode.field]}`;
     const status = this.working ?? (this.isDirty() ? "Modified" : "");
     const gap = Math.max(1, width - visibleWidth(modeLabel) - visibleWidth(status));
     const statusText = this.theme.fg("warning", status);
@@ -1364,57 +1676,133 @@ export class DelegatePanel implements Component, Focusable {
   private renderFooter(width: number): string[] {
     const hint =
       this.mode.kind === "settings"
-        ? "↑↓ move · Enter edit · A apply · C continuity · Esc close"
+        ? "↑↓ move · ←→ section · Enter edit · A apply · S save defaults · C continuity · Esc close"
         : this.mode.kind === "global-write-confirm"
-          ? "Y confirms every write · Esc keeps editing"
-          : this.mode.kind === "model"
-            ? "Type search · ↑↓ move · PgUp/PgDn · Enter choose · Esc back"
-            : this.mode.kind === "advanced"
-              ? "↑↓ move · Enter edit · Esc back"
-              : this.mode.kind === "advanced-input"
-                ? "Type value · Enter save · Esc back"
-                : this.mode.kind === "discard-confirm"
-                  ? "↑↓ move · Enter choose · Esc keep editing"
-                  : "↑↓ move · Enter choose · Esc back";
+          ? "Y saves · Esc keeps editing"
+          : this.mode.kind === "admission-confirm"
+            ? "Enter or Space admits · Esc keeps"
+            : this.mode.kind === "model"
+              ? "Type search · ↑↓ move · PgUp/PgDn · Enter choose · Esc back"
+              : this.mode.kind === "advanced"
+                ? "↑↓ move · Enter edit · Esc back"
+                : this.mode.kind === "advanced-input"
+                  ? "Type value · Enter save · Esc back"
+                  : this.mode.kind === "discard-confirm"
+                    ? "↑↓ move · Enter choose · Esc keep editing"
+                    : "↑↓ move · Enter choose · Esc back";
     return [
       this.theme.fg("borderMuted", "─".repeat(width)),
       truncateToWidth(this.theme.fg("dim", hint), width, ""),
     ];
   }
 
+  /**
+   * The section that holds the focus, with its tab strip above and the action bar below. Only one
+   * section is drawn, so the panel is as tall as its largest group and not as the whole list.
+   */
   private renderSettings(width: number, budget: number): string[] {
     const effective = resolveDelegateState(this.global, this.draft);
-    const preview = this.renderPolicyPreview(width, budget, effective);
-    const hintRows = this.settingsHintRows(width, budget - preview.length);
-    const settingsBudget = Math.max(1, budget - preview.length - hintRows);
     const items = this.settingsItems();
-    const blocks = items.map((item, index) => {
-      const selected = index === this.settingsIndex;
-      if (isDelegateField(item)) {
-        const row = this.settingsRow(item, this.settingsValue(item, effective), width);
-        return [selectedLine(this.theme, row, width, selected)];
-      }
-      const disabled = item === "apply" && !this.isDirty();
-      const label = disabled ? `${ACTION_LABELS[item]} (no changes)` : ACTION_LABELS[item];
-      const line = selectedLine(this.theme, label, width, selected);
-      return [disabled ? this.theme.fg("dim", line) : line];
-    });
     const focused = items[this.settingsIndex];
-    const hint = focused && isDelegateField(focused) ? this.settingsHint(focused, width) : [];
+    this.syncSection();
+    const section = this.currentSection;
+    const tabs = [this.renderSectionTabs(width, section)];
+    const preview = this.renderPolicyPreview(width, budget, effective);
+    const actions = ["", this.renderActionBar(width, items, focused)];
+    const fixed = tabs.length + preview.length + actions.length;
+    const hintRows = this.settingsHintRows(width, budget - fixed);
+    const settingsBudget = Math.max(1, budget - fixed - hintRows);
+    const rows = items.flatMap((item, index) =>
+      isDelegateField(item) && sectionOf(item) === section ? [{ item, index }] : [],
+    );
+    const labelWidth = Math.max(
+      10,
+      Math.min(SECTION_LABEL_WIDTHS[section] ?? 16, Math.floor(width * 0.5)),
+    );
+    const blocks = rows.map(({ item, index }) => [
+      selectedLine(
+        this.theme,
+        `${pad(FIELD_LABELS[item], labelWidth)}${this.settingsValue(item, effective)}`,
+        width,
+        index === this.settingsIndex,
+      ),
+    ]);
+    const selected = Math.max(
+      0,
+      rows.findIndex(({ index }) => index === this.settingsIndex),
+    );
+    const hint =
+      focused === undefined
+        ? []
+        : isDelegateField(focused)
+          ? this.settingsHint(focused, width)
+          : wrapTextWithAnsi(ACTION_DESCRIPTIONS[focused], Math.max(1, width - 2)).map((line) =>
+              this.theme.fg("dim", `  ${line}`),
+            );
 
     return [
+      ...tabs,
       ...preview,
-      ...this.renderBlockViewport(blocks, this.settingsIndex, width, settingsBudget),
+      ...this.renderBlockViewport(blocks, selected, width, settingsBudget),
+      ...actions,
       ...hint.slice(0, hintRows),
     ];
   }
 
-  /** One line per field: padded label followed by the effective value. */
-  private settingsRow(field: DelegateField, value: string, width: number): string {
-    // Align every value on one column so the list scans vertically. The width cap only matters on
-    // very narrow terminals, where a longer label would leave no room for the value at all.
-    const labelWidth = Math.max(16, Math.min(SETTINGS_LABEL_WIDTH, Math.floor(width * 0.6)));
-    return `${pad(FIELD_LABELS[field], labelWidth)}${value}`;
+  /** Every section name on one line; the current one is bracketed, so it reads without colour. */
+  private renderSectionTabs(width: number, current: number): string {
+    const tabs = SETTINGS_SECTIONS.filter((_, index) => this.sectionHasRows(index)).map(
+      (section) => {
+        const index = SETTINGS_SECTIONS.indexOf(section);
+        return index === current
+          ? this.theme.fg("accent", this.theme.bold(`[${section.label}]`))
+          : this.theme.fg("dim", section.label);
+      },
+    );
+    return truncateToWidth(tabs.join("  "), width, "…");
+  }
+
+  /** The four actions on one line; the focused one is marked with `>` as well as by colour. */
+  private renderActionBar(
+    width: number,
+    items: SettingsItem[],
+    focused: SettingsItem | undefined,
+  ): string {
+    const parts = items.flatMap((item) => {
+      if (isDelegateField(item)) return [];
+      const nothing = item === "apply" && !this.isDirty();
+      const label = ACTION_BAR_LABELS[item];
+      if (item === focused)
+        return [this.theme.bg("selectedBg", this.theme.fg("accent", `> ${label}`))];
+      return [nothing ? this.theme.fg("dim", `  ${label}`) : `  ${label}`];
+    });
+    return truncateToWidth(parts.join("  "), width, "…");
+  }
+
+  private sectionHasRows(section: number): boolean {
+    return this.visibleFields().some((field) => sectionOf(field) === section);
+  }
+
+  /** ←/→ jump to the first row of the previous or next section that has rows, wrapping around. */
+  private moveSection(delta: number): void {
+    const items = this.settingsItems();
+    const focused = items[this.settingsIndex];
+    // On the action bar the arrows move along it, which is the direction it is drawn in.
+    if (focused !== undefined && !isDelegateField(focused)) {
+      const next = Math.min(items.length - 1, Math.max(0, this.settingsIndex + delta));
+      if (!isDelegateField(items[next]!)) this.settingsIndex = next;
+      return;
+    }
+    const count = SETTINGS_SECTIONS.length;
+    for (let step = 1; step <= count; step += 1) {
+      const target = (this.currentSection + delta * step + count * step) % count;
+      const index = items.findIndex((item) => isDelegateField(item) && sectionOf(item) === target);
+      if (index >= 0) {
+        this.settingsIndex = index;
+        this.currentSection = target;
+        return;
+      }
+    }
   }
 
   /**
@@ -1477,9 +1865,10 @@ export class DelegatePanel implements Component, Focusable {
   ): string {
     if (isThinkingField(field)) return this.thinkingValue(field);
     if (isEntryField(field)) {
-      // The label already says the row is global, so the value states only the entry.
       const current = this.entryList(entryKeyOf(field));
-      return current ? modelText(current) : "disabled";
+      // The marker follows the draft, so the row says what this conversation will run after Apply.
+      const fromSession = this.stagedOverrides().roleEntries?.[entryFamilyOf(entryKeyOf(field))];
+      return `${current ? modelText(current) : "disabled"}${fromSession ? SESSION_MARK : ""}`;
     }
     if (isAdvisorField(field)) {
       const entry = effective.advisors[advisorIndex(field)];
@@ -1496,7 +1885,12 @@ export class DelegatePanel implements Component, Focusable {
         : admitted
           ? ` · ${admitted.package} ${admitted.version}`
           : "";
-      return `${modelText(entry)}${served}${reading}${filtered}`;
+      // A flag that came from this branch outlives a swap of the model it was written for nowhere, so
+      // the row says which of its two capabilities this conversation set.
+      const flagged =
+        advisorFlagFromSession(this.stagedOverrides().advisorRead, entry) ||
+        advisorFlagFromSession(this.stagedOverrides().advisorFilters, entry);
+      return `${modelText(entry)}${served}${reading}${filtered}${flagged ? SESSION_MARK : ""}`;
     }
     if (
       field === "intensity" ||
@@ -1514,27 +1908,23 @@ export class DelegatePanel implements Component, Focusable {
     // An unreadable companion falls back to `standard` and keeps working, so the row names the level
     // in effect and says it is not a choice the user made, until a different value is staged for the
     // file that would replace it.
-    // The label states the scope, so the value only adds the one fact the label cannot: whether the
-    // file sets a level at all, or the row shows the built-in default.
     if (field === "advisorLevel")
       return this.advisorLevelInvalid && !this.advisorLevelDirty()
         ? "Invalid · standard"
-        : this.advisorLevel === undefined
-          ? `${this.draftAdvisorLevel} · default`
-          : this.draftAdvisorLevel;
+        : `${this.draftAdvisorLevel}${this.stagedAdvisorLevel() === undefined ? "" : SESSION_MARK}`;
     // An unreadable companion changes nothing by itself: the level behaves as it does with the
     // switch off and no reviewer, and the row says that is not a choice the user made until a
     // different value is staged.
     if (field === "guardConsult")
       return this.guardModeInvalid && !this.guardModeDirty()
         ? "Invalid · off"
-        : !this.draftGuardMode.consultBeforeFirstChange
-          ? "off · default"
-          : "on";
-    if (field === "guardReviewerModel") return this.guardReviewerModelValue();
-    if (field === "guardReviewerMode") return this.guardReviewerModeValue();
+        : `${this.draftGuardMode.consultBeforeFirstChange ? "on" : "off"}${this.guardFromSession("consultBeforeFirstChange") ? SESSION_MARK : ""}`;
+    if (field === "guardReviewerModel")
+      return `${this.guardReviewerModelValue()}${this.guardFromSession("reviewer") ? SESSION_MARK : ""}`;
+    if (field === "guardReviewerMode")
+      return `${this.guardReviewerModeValue()}${this.guardFromSession("reviewer") ? SESSION_MARK : ""}`;
     if (field === "launchCorrection")
-      return this.draftLaunchCorrection === "block" ? "block · measurement" : "correct";
+      return `${this.draftLaunchCorrection === "block" ? "block · measurement" : "correct"}${this.stagedOverrides().launchCorrection === undefined ? "" : SESSION_MARK}`;
     if (field === "uiDesign")
       return effective.uiDesign ? modelText(effective.uiDesign) : "disabled";
     return rawModelText(effective[field], "not configured");
@@ -1592,9 +1982,15 @@ export class DelegatePanel implements Component, Focusable {
                 validAdvisorCount,
               )),
         ];
-    const maximum =
-      width >= 60 && budget >= 8 ? (effective.intensity === "orchestrator" ? 5 : 4) : 2;
-    return ["Effective policy preview", ...lines]
+    // One line: the summary and the role states side by side. The exact role bases are already on
+    // the rows, so they are left out here. Errors and the orchestrator rule keep their own line.
+    const summary = lines.filter((line) => !line.includes("exact model plus per-task thinking"));
+    const errors = summary.filter((line) => /^[DA]:ERR/.test(line));
+    const rest = summary.filter((line) => !/^[DA]:ERR/.test(line));
+    const rule = rest.filter((line) => line.startsWith("Delegate all transferable work"));
+    const head = rest.filter((line) => !rule.includes(line)).join(" · ");
+    const maximum = width >= 60 && budget >= 8 ? 3 : 1;
+    return [...errors, ...(head ? [head] : []), ...rule]
       .slice(0, maximum)
       .map((line) => truncateToWidth(this.theme.fg("dim", line), width, "…"));
   }
@@ -1607,6 +2003,12 @@ export class DelegatePanel implements Component, Focusable {
     if (!isAdvisorField(field)) return state[field];
     const advisors = configuredAdvisors(state);
     return advisors === null ? null : advisors?.[advisorIndex(field)];
+  }
+
+  /** The list the roles file holds for this row's family, as the picker states it. */
+  private fileEntryList(field: EntryField): string {
+    const list = this.roleEntries[entryFamilyOf(entryKeyOf(field))];
+    return list.length ? list.map((entry) => modelText(entry)).join(", ") : "none";
   }
 
   /** The sidecar list this panel is editing, so an entry row never touches the session draft. */
@@ -1865,10 +2267,10 @@ export class DelegatePanel implements Component, Focusable {
         `global ${
           this.advisorLevelInvalid ? "unreadable or invalid" : (this.advisorLevel ?? "none")
         }`,
-        "session or model override: /delegate advisor level",
+        `session ${this.originalAdvisorLevel ?? "inherit"}`,
       ];
     if (isGuardField(field)) {
-      const reviewer = this.draftGuardMode.reviewer;
+      const reviewer = this.guardMode.reviewer;
       const global = this.guardModeInvalid
         ? "unreadable or invalid"
         : field === "guardConsult"
@@ -1878,13 +2280,25 @@ export class DelegatePanel implements Component, Focusable {
           : reviewer.model === null
             ? "no reviewer"
             : `${reviewer.model} ${reviewer.mode}`;
-      return ["built-in off", `global ${global}`, "not a session setting"];
+      const session =
+        field === "guardConsult"
+          ? this.originalOverrides.guard?.consultBeforeFirstChange === undefined
+            ? "inherit"
+            : this.originalOverrides.guard.consultBeforeFirstChange
+              ? "on"
+              : "off"
+          : this.originalOverrides.guard?.reviewer === undefined
+            ? "inherit"
+            : this.originalOverrides.guard.reviewer === null
+              ? "no reviewer"
+              : `${this.originalOverrides.guard.reviewer.model} ${this.originalOverrides.guard.reviewer.mode}`;
+      return ["built-in off", `global ${global}`, `session ${session}`];
     }
     if (field === "launchCorrection")
       return [
         `built-in ${DEFAULT_LAUNCH_CORRECTION_MODE}`,
         `global ${this.launchCorrection}`,
-        "not a session setting",
+        `session ${this.originalOverrides.launchCorrection ?? "inherit"}`,
       ];
     if (field === "uiDesign" || isAdvisorField(field)) {
       return [
@@ -1905,11 +2319,12 @@ export class DelegatePanel implements Component, Focusable {
     }
     if (isEntryField(field)) {
       const key = entryKeyOf(field);
-      const current = this.entryList(key);
+      const family = entryFamilyOf(key);
+      const file = this.roleEntries[family].map((entry) => modelText(entry)).join(", ");
       return [
         "built-in disabled",
-        `global ${current ? modelText(current) : "—"}`,
-        "not a session setting",
+        `global ${file || "—"}`,
+        `session ${this.originalOverrides.roleEntries?.[family] ? "set" : "inherit"}`,
       ];
     }
     return [
@@ -2010,34 +2425,51 @@ export class DelegatePanel implements Component, Focusable {
       const admissions = { ...this.draftAdmissions };
       delete admissions[provider];
       if (pkg) admissions[provider] = { ...pkg };
-      this.draftAdmissions = admissions;
-      this.mode = this.stepAfterProvider(index);
+      // An admission is shared by every session, so it is stated here and stored at this edit rather
+      // than carried in the draft an Apply writes.
+      if (sameAdmissions(admissions, this.draftAdmissions)) {
+        this.mode = this.stepAfterProvider(index);
+        return;
+      }
+      this.mode = {
+        kind: "admission-confirm",
+        index,
+        provider,
+        text: admissionConfirmText(provider, pkg),
+        next: admissions,
+      };
     }
   }
 
   private handleCorrectionInput(data: string): void {
     if (this.mode.kind !== "correction") return;
-    const count = LAUNCH_CORRECTION_MODES.length;
+    const count = CORRECTION_CHOICE_COUNT;
     if (matchesKey(data, "up")) this.mode.selected = (this.mode.selected - 1 + count) % count;
     else if (matchesKey(data, "down")) this.mode.selected = (this.mode.selected + 1) % count;
     else if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))
       this.mode = { kind: "settings" };
     else if (matchesKey(data, "enter") || matchesKey(data, "space")) {
+      // The first choice drops the session's mode instead of stating another one.
       this.draftLaunchCorrection =
-        LAUNCH_CORRECTION_MODES[this.mode.selected] ?? this.draftLaunchCorrection;
+        this.mode.selected === 0
+          ? this.launchCorrection
+          : (LAUNCH_CORRECTION_MODES[this.mode.selected - 1] ?? this.draftLaunchCorrection);
       this.mode = { kind: "settings" };
     }
   }
 
   private handleNudgeInput(data: string): void {
     if (this.mode.kind !== "nudge") return;
-    const count = NUDGE_LEVELS.length;
+    const count = NUDGE_CHOICE_COUNT;
     if (matchesKey(data, "up")) this.mode.selected = (this.mode.selected - 1 + count) % count;
     else if (matchesKey(data, "down")) this.mode.selected = (this.mode.selected + 1) % count;
     else if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))
       this.mode = { kind: "settings" };
     else if (matchesKey(data, "enter") || matchesKey(data, "space")) {
-      this.draftAdvisorLevel = NUDGE_LEVELS[this.mode.selected] ?? this.draftAdvisorLevel;
+      this.draftAdvisorLevel =
+        this.mode.selected === 0
+          ? (this.advisorLevel ?? DEFAULT_ADVISOR_LEVEL)
+          : (NUDGE_LEVELS[this.mode.selected - 1] ?? this.draftAdvisorLevel);
       this.mode = { kind: "settings" };
     }
   }
@@ -2048,21 +2480,18 @@ export class DelegatePanel implements Component, Focusable {
    */
   private handleGuardConsultInput(data: string): void {
     if (this.mode.kind !== "guard-consult") return;
-    const count = GUARD_CONSULT_CHOICES.length;
+    const count = GUARD_CONSULT_CHOICE_COUNT;
     if (matchesKey(data, "up")) this.mode.selected = (this.mode.selected - 1 + count) % count;
     else if (matchesKey(data, "down")) this.mode.selected = (this.mode.selected + 1) % count;
     else if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))
       this.mode = { kind: "settings" };
     else if (matchesKey(data, "enter") || matchesKey(data, "space")) {
-      // Without a writer the switch would show in the row and never reach the file, so it is refused.
-      if (!this.onSaveGuardMode) {
-        this.message = { kind: "error", text: noWriterText("delegation-policy.guard.json") };
-        this.mode = { kind: "settings" };
-        return;
-      }
       this.draftGuardMode = {
         ...this.draftGuardMode,
-        consultBeforeFirstChange: this.mode.selected === 1,
+        consultBeforeFirstChange:
+          this.mode.selected === 0
+            ? this.guardMode.consultBeforeFirstChange
+            : this.mode.selected === 2,
       };
       this.mode = { kind: "settings" };
     }
@@ -2076,14 +2505,15 @@ export class DelegatePanel implements Component, Focusable {
    */
   private handleGuardReviewerModeInput(data: string): void {
     if (this.mode.kind !== "guard-reviewer-mode") return;
-    const count = GUARD_REVIEWER_MODE_CHOICES.length;
+    const count = GUARD_REVIEWER_MODE_CHOICE_COUNT;
     if (matchesKey(data, "up")) this.mode.selected = (this.mode.selected - 1 + count) % count;
     else if (matchesKey(data, "down")) this.mode.selected = (this.mode.selected + 1) % count;
     else if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))
       this.mode = { kind: "settings" };
     else if (matchesKey(data, "enter") || matchesKey(data, "space")) {
-      if (!this.onSaveGuardMode) {
-        this.message = { kind: "error", text: noWriterText("delegation-policy.guard.json") };
+      if (this.mode.selected === 0) {
+        // Inheriting restores the file's reviewer whole: the mode and the model it runs on.
+        this.draftGuardMode = { ...this.draftGuardMode, reviewer: { ...this.guardMode.reviewer } };
         this.mode = { kind: "settings" };
         return;
       }
@@ -2098,7 +2528,7 @@ export class DelegatePanel implements Component, Focusable {
         this.mode = { kind: "settings" };
         return;
       }
-      const mode: GuardReviewerMode = this.mode.selected === 1 ? "enforce" : "observe";
+      const mode: GuardReviewerMode = this.mode.selected === 2 ? "enforce" : "observe";
       const previous = this.draftGuardMode.reviewer.mode;
       this.draftGuardMode = { ...this.draftGuardMode, reviewer: { model: reviewer.model, mode } };
       // Enforcing is staged behind a confirmation that can be declined: Escape puts the previous
@@ -2142,9 +2572,9 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   /**
-   * A confirmation that names shared files takes one explicit key. It has no preselected button, so
-   * an Enter left over from the row that opened this screen writes nothing, and Escape returns to the
-   * draft with every file where it was.
+   * The one shared write takes one explicit key, so an Enter left over from the row that opened this
+   * screen saves nothing. Every other key states that nothing was written instead of doing nothing
+   * silently, and the screen is always answerable: a text it cannot show whole is cut, never gated.
    */
   private handleGlobalWriteConfirmInput(data: string): void {
     if (this.mode.kind !== "global-write-confirm") return;
@@ -2152,44 +2582,57 @@ export class DelegatePanel implements Component, Focusable {
       this.mode = { kind: "settings" };
       return;
     }
-    // A list this screen could not show whole is not a confirmation, so only Escape acts there.
-    if (!this.globalWriteConfirmFits(this.mode.text)) return;
-    if (data.length !== 1 || data.toLowerCase() !== "y") return;
-    const purpose = this.mode.purpose;
-    this.mode = { kind: "settings" };
-    void (purpose === "apply" ? this.runApply() : this.runSaveDefaults());
+    if (data.length === 1 && data.toLowerCase() === "y") {
+      this.mode = { kind: "settings" };
+      void this.runSaveDefaults();
+      return;
+    }
+    this.message = { kind: "info", text: GLOBAL_CONFIRM_WAITING };
   }
 
-  /**
-   * The files a confirmation names have to be readable for it to be a confirmation, so a screen that
-   * cannot hold them takes no confirmation at all and says why.
-   */
+  /** The confirmation text as far as the screen holds it; the keys work either way. */
   private renderGlobalWriteConfirm(
     width: number,
     budget: number,
     mode: Extract<PanelMode, { kind: "global-write-confirm" }>,
   ): string[] {
-    const lines = wrapTextWithAnsi(mode.text, width);
-    if (lines.length > Math.max(1, budget))
-      return wrapTextWithAnsi(GLOBAL_CONFIRM_RESIZE, width).slice(0, budget);
-    return lines.slice(0, budget);
+    return wrapTextWithAnsi(mode.text, width).slice(0, budget);
   }
 
-  /** The same fit the renderer decides, resolved from the size the panel last drew at. */
-  private globalWriteConfirmFits(text: string): boolean {
-    // The live terminal size, never the width of the last frame: a resize between the draw and the
-    // keystroke must be able to refuse a list the screen no longer shows.
-    const width = this.terminalWidth();
-    const rows = Math.max(1, this.tui.terminal.rows);
-    if (width < 26 || rows < 9) return false;
-    const budget = rows - this.renderTitle(width).length - this.renderFooter(width).length;
-    return wrapTextWithAnsi(text, width).length <= Math.max(1, budget);
+  /**
+   * An admission belongs to the provider and every session, so it is stored where it is chosen and
+   * only after this statement of what that means. Esc keeps the admission the provider had.
+   */
+  private handleAdmissionConfirmInput(data: string): void {
+    if (this.mode.kind !== "admission-confirm") return;
+    if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
+      this.mode = this.stepAfterProvider(this.mode.index);
+      return;
+    }
+    if (!matchesKey(data, "enter") && !matchesKey(data, "space")) return;
+    const { provider, next, index } = this.mode;
+    this.draftAdmissions = next;
+    this.mode = this.stepAfterProvider(index);
+    void this.commitAdmissions(provider);
   }
 
-  /** The width the host reports now, falling back to the last frame when it reports none. */
-  private terminalWidth(): number {
-    const columns = (this.tui.terminal as { columns?: number }).columns;
-    return Math.max(1, typeof columns === "number" && columns > 0 ? columns : this.renderWidth);
+  /** Store the admission the operator confirmed, and say what a failure leaves behind. */
+  private async commitAdmissions(provider: string): Promise<void> {
+    let saved: boolean;
+    try {
+      saved = (await this.onSaveAdmissions?.(structuredClone(this.draftAdmissions))) ?? false;
+    } catch {
+      saved = false;
+    }
+    if (saved) {
+      this.admissions = structuredClone(this.draftAdmissions);
+      return;
+    }
+    this.message = {
+      kind: "error",
+      text: `Could not store the admission for ${provider}; the previous admission is still in place.`,
+    };
+    this.tui.requestRender();
   }
 
   private handleAdvisorReadInput(data: string): void {
@@ -2270,9 +2713,10 @@ export class DelegatePanel implements Component, Focusable {
     budget: number,
     mode: Extract<PanelMode, { kind: "correction" }>,
   ): string[] {
-    const blocks = LAUNCH_CORRECTION_MODES.map((value, index) => [
-      selectedLine(this.theme, CORRECTION_CHOICES[value], width, index === mode.selected),
-    ]);
+    const blocks = [
+      `${USE_GLOBAL_DEFAULT} (${this.launchCorrection})`,
+      ...LAUNCH_CORRECTION_MODES.map((value) => CORRECTION_CHOICES[value]),
+    ].map((label, index) => [selectedLine(this.theme, label, width, index === mode.selected)]);
     // Reserve the choices first, so a wrapped explanation never hides the selection.
     const description = wrapTextWithAnsi(CORRECTION_DESCRIPTION, width).slice(
       0,
@@ -2289,9 +2733,10 @@ export class DelegatePanel implements Component, Focusable {
     budget: number,
     mode: Extract<PanelMode, { kind: "guard-consult" }>,
   ): string[] {
-    const blocks = GUARD_CONSULT_CHOICES.map((choice, index) => [
-      selectedLine(this.theme, choice, width, index === mode.selected),
-    ]);
+    const blocks = [
+      `${USE_GLOBAL_DEFAULT} (${this.guardMode.consultBeforeFirstChange ? "on" : "off"})`,
+      ...GUARD_CONSULT_CHOICES,
+    ].map((label, index) => [selectedLine(this.theme, label, width, index === mode.selected)]);
     // Reserve the choices first, so a wrapped explanation never hides the selection.
     const description = wrapTextWithAnsi(GUARD_CONSULT_DESCRIPTION, width).slice(
       0,
@@ -2325,9 +2770,11 @@ export class DelegatePanel implements Component, Focusable {
   ): string[] {
     const reviewer = this.reviewerState();
     const blocker = reviewer.model === null ? "no-model" : reviewer.blocker;
-    const blocks = GUARD_REVIEWER_MODE_CHOICES.map((choice, index) => [
-      selectedLine(this.theme, choice, width, index === mode.selected),
-    ]);
+    const inherited = this.guardMode.reviewer;
+    const blocks = [
+      `${USE_GLOBAL_DEFAULT} (${inherited.model === null ? "no reviewer" : `${inherited.model} ${inherited.mode}`})`,
+      ...GUARD_REVIEWER_MODE_CHOICES,
+    ].map((label, index) => [selectedLine(this.theme, label, width, index === mode.selected)]);
     // Reserve the choices first, so a wrapped explanation never hides the selection.
     const description = wrapTextWithAnsi(
       blocker ? reviewerRefusalText(blocker) : GUARD_REVIEWER_MODE_DESCRIPTION,
@@ -2344,9 +2791,10 @@ export class DelegatePanel implements Component, Focusable {
     budget: number,
     mode: Extract<PanelMode, { kind: "nudge" }>,
   ): string[] {
-    const blocks = NUDGE_LEVELS.map((value, index) => [
-      selectedLine(this.theme, NUDGE_CHOICES[value], width, index === mode.selected),
-    ]);
+    const blocks = [
+      `${USE_GLOBAL_DEFAULT} (${this.advisorLevelInvalid ? "unreadable or invalid" : (this.advisorLevel ?? DEFAULT_ADVISOR_LEVEL)})`,
+      ...NUDGE_LEVELS.map((value) => NUDGE_CHOICES[value]),
+    ].map((label, index) => [selectedLine(this.theme, label, width, index === mode.selected)]);
     // Reserve the choices first, so a wrapped explanation never hides the selection.
     const description = wrapTextWithAnsi(NUDGE_DESCRIPTION, width).slice(
       0,
@@ -2807,12 +3255,23 @@ export class DelegatePanel implements Component, Focusable {
     else if (matchesKey(data, "end")) this.settingsIndex = this.settingsItems().length - 1;
     else if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) this.requestClose();
     else if (matchesKey(data, "enter") || matchesKey(data, "space")) this.activateSettingsItem();
+    else if (matchesKey(data, "left")) this.moveSection(-1);
+    else if (matchesKey(data, "right")) this.moveSection(1);
     else if (data.toLowerCase() === "a") void this.applyDraft();
+    // Save still asks for its own Y, so this key only opens the question.
+    else if (data.toLowerCase() === "s") void this.saveDefaults();
     // Advisor continuity is one extra row of the same panel, not a second interface.
     else if (data.toLowerCase() === "c") {
       this.mode = { kind: "continuity", selected: 0 };
       void this.loadContinuity();
     }
+    this.syncSection();
+  }
+
+  /** The section follows a focused row at once, so it does not wait for the next render. */
+  private syncSection(): void {
+    const focused = this.settingsItems()[this.settingsIndex];
+    if (focused !== undefined && isDelegateField(focused)) this.currentSection = sectionOf(focused);
   }
 
   private moveSettings(delta: number): void {
@@ -2870,14 +3329,22 @@ export class DelegatePanel implements Component, Focusable {
     if (item === "advisorLevel") {
       this.mode = {
         kind: "nudge",
-        selected: NUDGE_LEVELS.indexOf(this.draftAdvisorLevel),
+        selected:
+          this.stagedAdvisorLevel() === undefined
+            ? 0
+            : NUDGE_LEVELS.indexOf(this.draftAdvisorLevel) + 1,
       };
       return;
     }
     if (item === "guardConsult") {
       this.mode = {
         kind: "guard-consult",
-        selected: this.draftGuardMode.consultBeforeFirstChange ? 1 : 0,
+        selected:
+          this.draftGuardMode.consultBeforeFirstChange === this.guardMode.consultBeforeFirstChange
+            ? 0
+            : this.draftGuardMode.consultBeforeFirstChange
+              ? 2
+              : 1,
       };
       return;
     }
@@ -2886,24 +3353,41 @@ export class DelegatePanel implements Component, Focusable {
       return;
     }
     if (item === "guardReviewerMode") {
+      const inherited = sameReviewer(this.draftGuardMode, this.guardMode);
       this.mode = {
         kind: "guard-reviewer-mode",
-        selected: this.draftGuardMode.reviewer.mode === "enforce" ? 1 : 0,
+        selected: inherited ? 0 : this.draftGuardMode.reviewer.mode === "enforce" ? 2 : 1,
       };
       return;
     }
     if (item === "launchCorrection") {
       this.mode = {
         kind: "correction",
-        selected: LAUNCH_CORRECTION_MODES.indexOf(this.draftLaunchCorrection),
+        selected:
+          this.draftLaunchCorrection === this.launchCorrection
+            ? 0
+            : LAUNCH_CORRECTION_MODES.indexOf(this.draftLaunchCorrection) + 1,
       };
       return;
     }
     if (item === "apply") void this.applyDraft();
     else if (item === "save-defaults") void this.saveDefaults();
-    else if (item === "reset")
-      this.draft = { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "off", advisorMode: "off" };
+    else if (item === "reset") this.resetDraft();
     else this.requestClose();
+  }
+
+  /**
+   * Back to an off draft. The document draft starts empty, and every value this panel also stages as
+   * a session override goes back to inheriting its file, so Apply clears the branch snapshot too.
+   */
+  private resetDraft(): void {
+    this.draft = { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "off", advisorMode: "off" };
+    this.draftAdvisorLevel = this.advisorLevel ?? DEFAULT_ADVISOR_LEVEL;
+    this.draftGuardMode = structuredClone(this.guardMode);
+    this.draftLaunchCorrection = this.launchCorrection;
+    this.draftRoleEntries = copyRoleEntries(this.roleEntries);
+    this.draftAdvisorRead = [...this.advisorRead];
+    this.draftAdvisorFilter = [...this.advisorFilter];
   }
 
   private handleEnumInput(data: string): void {
@@ -3421,9 +3905,9 @@ export class DelegatePanel implements Component, Focusable {
       return;
     }
     if (field === "guardReviewerModel") {
-      // Without a writer the choice would show in the row and never reach the file, so it is refused.
-      if (!this.onSaveGuardMode) {
-        this.message = { kind: "error", text: noWriterText("delegation-policy.guard.json") };
+      if (choice.kind === "global") {
+        // Inheriting restores the file's reviewer whole: the model and the mode it runs in.
+        this.draftGuardMode = { ...this.draftGuardMode, reviewer: { ...this.guardMode.reviewer } };
         this.mode = { kind: "settings" };
         return;
       }
@@ -3442,26 +3926,17 @@ export class DelegatePanel implements Component, Focusable {
     if (isEntryField(field)) {
       const key = entryKeyOf(field);
       const family = entryFamilyOf(key);
-      if (!this.onSaveRoleEntries) {
-        this.message = { kind: "error", text: noWriterText("delegation-policy.roles.json") };
-        this.mode = { kind: "settings" };
-        return;
-      }
-      // A branch value applies to this session only and cannot be written to the global sidecar, so
-      // an entry edit refuses instead of persisting it as "the global default".
-      const firstKey = optionalRoleEntryKeys(family)[0]!;
-      if (Object.hasOwn(this.draft, firstKey)) {
-        this.message = {
-          kind: "error",
-          text: `Clear the session override of ${ROLE_LABELS[firstKey]} (session.${firstKey}) before configuring the global entries.`,
-        };
+      // The snapshot replaces a family's list whole, so dropping the override is the same answer for
+      // every slot of it and the rows show the file again.
+      if (choice.kind === "global") {
+        this.draftRoleEntries[family] = copyRoleEntries(this.roleEntries)[family];
         this.mode = { kind: "settings" };
         return;
       }
       const index = optionalRoleEntryKeys(family).indexOf(key);
       // Seed from what this editor has staged, so two edits in one session build on each other, and
-      // mirror the document's Visual Design entry 1 in because the sidecar may not hold it yet. The
-      // branch case is refused above, so nothing from this session can reach the shared file.
+      // mirror the document's Visual Design entry 1 in because the sidecar may not hold it yet. An
+      // entry row is a value of this conversation now, so nothing is written here.
       const entries = copyRoleEntries(this.draftRoleEntries)[family];
       const documentEntry = family === "uiDesign" ? this.global.uiDesign : undefined;
       if (documentEntry) {
@@ -3552,7 +4027,20 @@ export class DelegatePanel implements Component, Focusable {
           : "disabled"
         : rawModelText(global, "not configured");
     const pinned: ModelChoice[] = isEntryField(field)
-      ? [{ kind: "disabled", key: "disabled", label: REMOVE_ENTRY, description: globalDescription }]
+      ? [
+          {
+            kind: "global",
+            key: "global",
+            label: USE_GLOBAL_DEFAULT,
+            description: `${INHERIT_DESCRIPTION} (${this.fileEntryList(field)})`,
+          },
+          {
+            kind: "disabled",
+            key: "disabled",
+            label: REMOVE_ENTRY,
+            description: globalDescription,
+          },
+        ]
       : [
           {
             kind: "global",
@@ -3609,7 +4097,14 @@ export class DelegatePanel implements Component, Focusable {
           `${model.provider} ${model.provider}/${model.id} ${model.provider} ${model.id} ${model.name ?? ""}`.trim(),
         )
       : this.candidates;
+    const file = this.guardMode.reviewer;
     return [
+      {
+        kind: "global",
+        key: "global",
+        label: USE_GLOBAL_DEFAULT,
+        description: `${INHERIT_DESCRIPTION} (${file.model === null ? GUARD_REVIEWER_NONE_DESCRIPTION : `${file.model} ${file.mode}`})`,
+      },
       {
         kind: "disabled",
         key: "disabled",
@@ -3650,85 +4145,108 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   private async applyDraft(): Promise<void> {
-    if (!this.isDirty()) {
-      this.message = { kind: "info", text: "No changes to apply." };
+    if (this.pendingWrite) {
+      this.message = { kind: "error", text: PENDING_WRITE_TEXT };
       this.tui.requestRender();
       return;
     }
-    // A draft that also changes a user-scope file states which files those are before it starts,
-    // and writes nothing until the user confirms them.
-    if (this.globalsDirty()) {
-      this.mode = { kind: "global-write-confirm", purpose: "apply", text: this.applyConfirmText() };
+    // An Apply appends branch entries and nothing else, so it has nothing shared to confirm: no file
+    // another session reads is touched, whatever the draft holds.
+    if (!this.isDirty()) {
+      // An admission is stored where it is chosen, so one that failed there is not part of an Apply
+      // and is named instead of leaving the operator with a silent "no changes".
+      this.message = {
+        kind: "info",
+        text: this.admissionsDirty()
+          ? "No changes to apply to this branch. The provider admission was not stored; Save retries it."
+          : "No changes to apply.",
+      };
+      this.tui.requestRender();
       return;
     }
     await this.runApply();
   }
 
-  /**
-   * Write the branch first and the shared files second: a failed append then leaves every global file
-   * untouched, and a failed global write is reported with the session part already on disk.
-   */
-  private async runApply(): Promise<void> {
-    this.working = "Applying changes…";
-    this.tui.requestRender();
-    try {
-      // Only a changed session draft has an entry to append: a draft that stages sidecar settings
-      // alone leaves the branch as it is.
-      const appends = !sameSessionState(this.original, this.draft);
-      // The branch only holds the draft once this attempt appended it; a stale flag would let a later
-      // failure claim a part that a newer edit has not reached yet.
-      if (appends) this.branchApplied = false;
-      if (appends && !(await this.onApply(cloneSession(this.draft)))) {
-        this.message = {
-          kind: "error",
-          text: "Could not apply session settings. No global file was written; try again.",
-        };
-        return;
-      }
-      if (appends) this.branchApplied = true;
-      // The branch holds this state now, so a retry after a failed global write skips the append, and
-      // the retry still reports the branch as written instead of denying the previous attempt.
-      this.original = cloneSession(this.draft);
-      if (this.globalsDirty() && !(await this.saveGlobalSteps(this.branchApplied))) return;
-      const savedFiles = this.savedGlobalFiles();
-      if (savedFiles.length) this.onApplied?.(savedFiles);
-      this.onDone("applied");
-    } catch {
-      this.message = {
-        kind: "error",
-        text: `Could not apply session settings. Try again.${savedClause(this.savedGlobalsList())}`,
-      };
-    } finally {
-      this.working = undefined;
-      this.tui.requestRender();
-    }
+  /** What the branch is still missing, so a committed group is never appended twice. */
+  private branchWrite(): BranchWrite {
+    const write: BranchWrite = {};
+    if (!sameSessionState(this.original, this.draft)) write.session = cloneSession(this.draft);
+    const overrides = this.stagedOverrides();
+    if (!sameSessionOverrides(overrides, this.originalOverrides)) write.overrides = overrides;
+    const level = this.stagedAdvisorLevel();
+    if (level !== this.originalAdvisorLevel) write.advisorLevel = level ?? null;
+    return write;
   }
 
   /**
-   * This save replaces the shared defaults with what this conversation runs, so it states the values
-   * it would promote and the files it would write, and writes nothing until the user confirms them.
+   * Append what the branch is missing. Nothing here writes a shared file, so a value staged for this
+   * conversation cannot reach another one.
+   */
+  private async runApply(): Promise<void> {
+    this.working = "Applying changes…";
+    const epoch = this.beginWork();
+    this.tui.requestRender();
+    const write = this.branchWrite();
+    try {
+      const outcome = await this.onApply(write);
+      if (this.abandoned(epoch)) return;
+      if (outcome.kind === "applied") {
+        this.rememberBranch(write);
+        this.onDone("applied");
+        return;
+      }
+      // A committed group is this branch's state even when the editor could not re-read it, so the
+      // retry the message invites never appends the same entries a second time.
+      this.rememberBranch(outcome.committed);
+      this.message = { kind: "error", text: outcome.message };
+    } catch {
+      this.message = { kind: "error", text: "Could not apply session settings. Try again." };
+    } finally {
+      if (!this.abandoned(epoch)) {
+        this.working = undefined;
+        this.tui.requestRender();
+      }
+    }
+  }
+
+  /** The branch holds this draft now, so only edits made after it stay dirty. */
+  private rememberBranch(write: BranchWrite): void {
+    if (write.session) this.original = cloneSession(this.draft);
+    if (write.overrides) this.originalOverrides = copySessionOverrides(write.overrides);
+    if (write.advisorLevel !== undefined)
+      this.originalAdvisorLevel = write.advisorLevel ?? undefined;
+    this.branchApplied = true;
+  }
+
+  /**
+   * This save replaces the shared defaults with what this conversation runs, so it states what it
+   * promotes and which files it writes, and writes nothing until the user confirms with `y`.
    */
   private async saveDefaults(): Promise<void> {
-    this.mode = {
-      kind: "global-write-confirm",
-      purpose: "save-defaults",
-      text: this.saveDefaultsConfirmText(),
-    };
+    if (this.pendingWrite) {
+      this.message = { kind: "error", text: PENDING_WRITE_TEXT };
+      this.tui.requestRender();
+      return;
+    }
+    this.mode = { kind: "global-write-confirm", text: this.saveDefaultsConfirmText() };
   }
 
   private async runSaveDefaults(): Promise<void> {
     this.working = "Saving defaults…";
+    const epoch = this.beginWork();
     this.tui.requestRender();
     try {
-      if (this.globalsDirty() && !(await this.saveGlobalSteps(false))) return;
+      if (!(await this.saveGlobalSteps())) return;
       const kept = savedClause(this.savedGlobalsList());
       const outcome = await this.onSaveDefaults(cloneSession(this.draft));
+      if (this.abandoned(epoch)) return;
       if (outcome.kind === "saved") {
         this.global = structuredClone(outcome.defaults);
         this.diagnostics.length = 0;
+        this.branchInheritsNow();
         this.message = {
           kind: "info",
-          text: `Saved effective delegation settings as global defaults.${kept}`,
+          text: `Saved effective delegation settings as global defaults. This branch now inherits them.${kept}`,
         };
       } else if (outcome.kind === "partial") {
         if (outcome.defaults) this.global = structuredClone(outcome.defaults);
@@ -3739,7 +4257,8 @@ export class DelegatePanel implements Component, Focusable {
           text: `Partially saved: the delegation file and the Advisor companion may disagree.${kept}`,
         };
       } else {
-        // The defaults step did not commit. A global step that did is named instead of denied.
+        // `unchanged` means the writer could not read the previous state and wrote nothing, so the
+        // branch keeps its own values and the failure names any shared step that did commit.
         this.message = {
           kind: "error",
           text: kept
@@ -3753,17 +4272,26 @@ export class DelegatePanel implements Component, Focusable {
         text: `Could not save global defaults. Check /delegate status before retrying.${savedClause(this.savedGlobalsList())}`,
       };
     } finally {
-      this.working = undefined;
-      this.tui.requestRender();
+      if (!this.abandoned(epoch)) {
+        this.working = undefined;
+        this.tui.requestRender();
+      }
     }
   }
 
   /**
-   * Admissions are global, so Apply and Save both store a changed set before their own step. A
-   * failure stops that step, and it reports the branch as written whenever this attempt already
-   * appended the draft.
+   * The files hold what this conversation ran, so the branch's copies of those values are redundant
+   * and it returns to inheriting them. The host appends the cleared snapshot with the save.
    */
-  private async saveAdmissions(sessionApplied: boolean): Promise<boolean> {
+  private branchInheritsNow(): void {
+    this.draft = { schemaVersion: CURRENT_SCHEMA_VERSION };
+    this.original = cloneSession(this.draft);
+    this.originalOverrides = emptySessionOverrides();
+    this.originalAdvisorLevel = undefined;
+  }
+
+  /** Admission rows are stored at the edit, so this step only retries one that failed there. */
+  private async saveAdmissions(): Promise<boolean> {
     let saved: boolean;
     try {
       saved = (await this.onSaveAdmissions?.(structuredClone(this.draftAdmissions))) ?? false;
@@ -3776,15 +4304,14 @@ export class DelegatePanel implements Component, Focusable {
     } else
       this.message = {
         kind: "error",
-        text: `Could not save provider extensions.${this.globalFailureTail(sessionApplied)}`,
+        text: `Could not save provider extensions.${this.globalFailureTail()}`,
       };
     return saved;
   }
 
   /**
-   * The correction mode is global, so Apply and Save both write a changed value before their own
-   * step. A failure stops that step: an unreadable file is reported instead of overwritten, and no
-   * later write can report success for it.
+   * The correction mode is a shared file, so only Save writes a changed value. A failure stops that
+   * save: an unreadable file is reported instead of overwritten.
    */
   private async saveLaunchCorrection(): Promise<LaunchCorrectionSaveResult> {
     let result: LaunchCorrectionSaveResult;
@@ -3804,14 +4331,14 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   /**
-   * The guard settings are user scope only, so Apply and Save both write a changed value before
-   * their own step. One step writes the whole companion, because both rows and the switch share it.
-   * A failure stops that step: an unreadable file is reported instead of overwritten.
+   * One step writes the guard fields this conversation changed, because the two rows and the switch
+   * share the companion. A field left out keeps the file's value; an unreadable file is reported
+   * instead of overwritten.
    */
   private async saveGuardMode(): Promise<GuardModeSaveResult> {
     let result: GuardModeSaveResult;
     try {
-      result = (await this.onSaveGuardMode?.(structuredClone(this.draftGuardMode))) ?? "failed";
+      result = (await this.onSaveGuardMode?.(this.stagedOverrides().guard ?? {})) ?? "failed";
     } catch {
       result = "failed";
     }
@@ -3823,8 +4350,8 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   /**
-   * The nudge level is global, so Apply and Save both write a changed value before their own
-   * step. A failure stops that step: an unreadable file is reported instead of overwritten.
+   * The nudge level file also holds per-model overrides and the context mode, and Save writes only
+   * the global level: the host merges it into a fresh read of the file. A failure stops that step.
    */
   private async saveAdvisorLevel(): Promise<AdvisorLevelSaveResult> {
     let result: AdvisorLevelSaveResult;
@@ -3841,120 +4368,96 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   /**
-   * Store the global steps this attempt needs, in order, and stop at the first failure. A step that
-   * already committed stays on disk and is named by the failure message; nothing is rolled back.
+   * Store the shared values this conversation changes, in order, and stop at the first failure. A step
+   * that already committed stays on disk and is named by the failure message; nothing is rolled back.
    */
-  private async saveGlobalSteps(sessionApplied: boolean): Promise<boolean> {
-    if (this.admissionsDirty() && !(await this.saveAdmissions(sessionApplied))) return false;
-    if (this.advisorReadDirty()) {
+  private async saveGlobalSteps(): Promise<boolean> {
+    const steps = this.promotionSteps();
+    if (steps.includes("admissions") && !(await this.saveAdmissions())) return false;
+    if (steps.includes("advisorRead")) {
       const result = await this.saveAdvisorRead();
       if (result !== "saved" && result !== "unchanged") {
         this.message = {
           kind: "error",
-          text: `${advisorReadFailureText(result)}${this.globalFailureTail(sessionApplied)}`,
+          text: `${advisorReadFailureText(result)}${this.globalFailureTail()}`,
         };
         return false;
       }
     }
-    if (this.advisorFilterDirty()) {
+    if (steps.includes("advisorFilter")) {
       const result = await this.saveAdvisorFilter();
       if (result !== "saved" && result !== "unchanged") {
         this.message = {
           kind: "error",
-          text: `${advisorFilterFailureText(result)}${this.globalFailureTail(sessionApplied)}`,
+          text: `${advisorFilterFailureText(result)}${this.globalFailureTail()}`,
         };
         return false;
       }
     }
-    if (this.roleEntriesDirty()) {
+    if (steps.includes("roleEntries")) {
       const result = await this.saveRoleEntries();
       if (result !== "saved" && result !== "unchanged") {
         this.message = {
           kind: "error",
-          text: `${roleEntriesFailureText(result)}${this.globalFailureTail(sessionApplied)}`,
+          text: `${roleEntriesFailureText(result)}${this.globalFailureTail()}`,
         };
         return false;
       }
     }
-    if (this.advisorLevelDirty()) {
+    if (steps.includes("advisorLevel")) {
       const result = await this.saveAdvisorLevel();
       if (result !== "saved" && result !== "unchanged") {
         this.message = {
           kind: "error",
-          text: `${advisorLevelFailureText(result)}${this.globalFailureTail(sessionApplied)}`,
+          text: `${advisorLevelFailureText(result)}${this.globalFailureTail()}`,
         };
         return false;
       }
     }
-    if (this.guardModeDirty()) {
+    if (steps.includes("guardMode")) {
       const result = await this.saveGuardMode();
       if (result !== "saved" && result !== "unchanged") {
         this.message = {
           kind: "error",
-          text: `${guardModeFailureText(result)}${this.globalFailureTail(sessionApplied)}`,
+          text: `${guardModeFailureText(result)}${this.globalFailureTail()}`,
         };
         return false;
       }
     }
-    if (!this.launchCorrectionDirty()) return true;
+    if (!steps.includes("launchCorrection")) return true;
     const result = await this.saveLaunchCorrection();
     if (result === "saved" || result === "unchanged") return true;
     this.message = {
       kind: "error",
-      text: `${correctionFailureText(result)}${this.globalFailureTail(sessionApplied)}`,
+      text: `${correctionFailureText(result)}${this.globalFailureTail()}`,
     };
     return false;
   }
 
-  /**
-   * What a failed global step leaves behind. After an Apply the branch already holds the draft, so the
-   * tail names what is on disk instead of reading as if nothing had changed.
-   */
-  private globalFailureTail(sessionApplied: boolean): string {
-    const saved = savedClause(this.savedGlobalsList());
-    if (!sessionApplied) return saved || " Nothing else was changed.";
-    return ` The session part was applied to this branch.${saved} No later global file was written.`;
+  /** What a failed step leaves behind: the steps that did commit are named instead of denied. */
+  private globalFailureTail(): string {
+    return savedClause(this.savedGlobalsList()) || " Nothing else was changed.";
   }
 
   private savedGlobalsList(): string[] {
     return [...this.savedGlobals.values()];
   }
 
-  /** The files the global steps of this Apply or Save would write, in the order they run. */
-  private dirtyGlobalFiles(): string[] {
-    const files: string[] = [];
-    if (this.admissionsDirty()) files.push(GLOBAL_STEP_FILES.admissions);
-    if (this.advisorReadDirty()) files.push(GLOBAL_STEP_FILES.advisorRead);
-    if (this.advisorFilterDirty()) files.push(GLOBAL_STEP_FILES.advisorFilter);
-    if (this.roleEntriesDirty()) files.push(GLOBAL_STEP_FILES.roleEntries);
-    if (this.advisorLevelDirty()) files.push(GLOBAL_STEP_FILES.advisorLevel);
-    if (this.guardModeDirty()) files.push(GLOBAL_STEP_FILES.guardMode);
-    if (this.launchCorrectionDirty()) files.push(GLOBAL_STEP_FILES.launchCorrection);
-    return files;
-  }
-
-  /** The files this editor already wrote, in the order their writes were confirmed. */
-  private savedGlobalFiles(): string[] {
-    return [...this.savedGlobals.keys()].map((step) => GLOBAL_STEP_FILES[step]);
-  }
-
-  /** What Apply states before it writes a single shared file, including the order it writes them. */
-  private applyConfirmText(): string {
-    return `Apply changes also writes ${joinNames(this.dirtyGlobalFiles())}, which every session and every branch reads. The session entries of this branch are appended first, and only then those files, so a failed append leaves them all untouched. Y confirms; Esc keeps editing.`;
+  /** The files a Save writes, in the order it writes them: the defaults first, then the sidecars. */
+  private saveFiles(): string[] {
+    return [...DEFAULTS_FILES, ...this.promotionSteps().map((step) => GLOBAL_STEP_FILES[step])];
   }
 
   /**
-   * What Save states before it writes: the merge prefers the session for every key, so a value this
-   * conversation set becomes the shared default the moment the document is written.
+   * What Save states before it writes: every row of this conversation becomes the shared answer, so
+   * the confirmation names the values it promotes and the files it writes.
    */
   private saveDefaultsConfirmText(): string {
     const promoted = this.promotedSessionKeys();
-    const files = this.dirtyGlobalFiles();
     const promotes = promoted.length
-      ? ` It promotes ${joinNames(promoted)} from this conversation into the global default.`
-      : " No value of this conversation differs from the global default, so nothing is promoted from it.";
-    const writes = files.length ? ` It also writes ${joinNames(files)}.` : "";
-    return `Save effective configuration as defaults replaces the global defaults with what this conversation runs.${promotes}${writes} Y confirms; Esc keeps editing.`;
+      ? ` Promotes ${joinNames(promoted)}.`
+      : " Nothing here differs from the shared defaults.";
+    return `Save replaces the shared defaults with what this conversation runs.${promotes} Writes ${joinNames(this.saveFiles())}. ${GLOBAL_CONFIRM_HINT}`;
   }
 
   /**
@@ -3963,10 +4466,12 @@ export class DelegatePanel implements Component, Focusable {
    */
   private promotedSessionKeys(): string[] {
     const effective = resolveDelegateState(this.global, this.draft, this.draftRoleEntries);
+    // The comparison isolates this conversation's values, so the shared side is the file's own lists
+    // and not the ones this draft resolves.
     const globalOnly = resolveDelegateState(
       this.global,
       { schemaVersion: CURRENT_SCHEMA_VERSION },
-      this.draftRoleEntries,
+      this.roleEntries,
     );
     const keys: string[] = [];
     if (effective.intensity !== globalOnly.intensity) keys.push(FIELD_LABELS.intensity);
@@ -3993,6 +4498,13 @@ export class DelegatePanel implements Component, Focusable {
       JSON.stringify(shuntShape(globalOnly.contextShunt))
     )
       keys.push(FIELD_LABELS.contextShunt);
+    const overrides = this.stagedOverrides();
+    if (overrides.advisorRead) keys.push("the Advisor reading flags");
+    if (overrides.advisorFilters) keys.push("the Advisor content-filter flags");
+    if (overrides.roleEntries) keys.push("the optional role entries");
+    if (overrides.guard) keys.push("the guard settings");
+    if (overrides.launchCorrection) keys.push(FIELD_LABELS.launchCorrection);
+    if (this.stagedAdvisorLevel() !== undefined) keys.push(FIELD_LABELS.advisorLevel);
     return keys;
   }
 

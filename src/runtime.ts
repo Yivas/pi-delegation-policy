@@ -42,6 +42,7 @@ import {
   sessionAdvisorContext,
   sessionAdvisorLevel,
   type AdvisorContextMode,
+  type AdvisorLevel,
   type AdvisorLevelFile,
   type ResolvedAdvisorLevel,
 } from "./advisor-level.ts";
@@ -56,7 +57,20 @@ import {
   readAdvisorFilters,
   type AdvisorFilters,
 } from "./advisor-filter-mode.ts";
-import { guardModeDiagnostic, readGuardMode, type LoadedGuardMode } from "./guard-mode.ts";
+import {
+  guardModeDiagnostic,
+  readGuardMode,
+  type GuardMode,
+  type LoadedGuardMode,
+} from "./guard-mode.ts";
+import {
+  mergeAdvisorFlags,
+  mergeGuardMode,
+  mergeLaunchCorrection,
+  mergeRoleEntries,
+  type SessionOverrides,
+  sessionOverrides,
+} from "./session-overrides.ts";
 import {
   type AdvisorSetting,
   MODEL_ROLES,
@@ -76,12 +90,25 @@ import {
   type ThinkingPolicy,
 } from "./types.ts";
 
+/** The user-scope sidecars as they are on disk: what a row inherits when the branch says nothing. */
+export type SidecarFiles = {
+  roleEntries: RoleEntries;
+  advisorRead: boolean[];
+  advisorFilters: boolean[];
+  guardMode: GuardMode;
+  launchCorrection: LaunchCorrectionMode;
+};
+
 export type RuntimeState = {
   effective: EffectiveDelegateState;
   global: GlobalDefaults;
   session: SessionDelegateState;
-  /** Optional-role entries as the sidecar resolved them; kept so a re-validation cannot drop them. */
+  /** Optional-role lists this branch runs: the file's, with the session's families in place. */
   roleEntries?: RoleEntries;
+  /** The branch snapshot that decides every session-scoped value; absent means none was written. */
+  sessionOverrides?: SessionOverrides;
+  /** The files those values inherit from, so the panel can show and re-state the global answer. */
+  sidecarFiles?: SidecarFiles;
   /** One flag per Advisor slot: whether that Advisor may open the files its brief names. */
   advisorRead?: AdvisorRead;
   /** One flag per Advisor slot: whether the user flagged that Advisor's model with a content filter. */
@@ -100,6 +127,10 @@ export type RuntimeState = {
   advisorReminder?: AdvisorReminderMode;
   /** How hard this session nudges towards a consultation, and which setting decided it. */
   advisorLevel?: ResolvedAdvisorLevel;
+  /** The level entry this branch holds; absent means it inherits the file's level. */
+  advisorLevelEntry?: AdvisorLevel;
+  /** The level this branch inherits: the file, the per-model override, or the default. */
+  advisorLevelInherited?: AdvisorLevel;
   /** The level companion as read, so a write preserves the level, models and context it holds. */
   advisorLevelFile?: AdvisorLevelFile;
   /** The level companion was unreadable or invalid, so the level above is suspended. */
@@ -361,13 +392,38 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
   const advisorFilterFile = await readAdvisorFilters(path);
   const guard = await readGuardMode(path);
   const restored = restoreSessionStateWithDiagnostics(branch);
+  // A branch value wins over the file it shadows, so every reader below sees the effective answer:
+  // the panel, the status line, the policy text and the guard all read these fields.
+  const overrides = sessionOverrides(branch);
+  const roleEntries = mergeRoleEntries(roleFiles.entries, overrides.roleEntries);
+  const resolved = resolveDelegateState(loaded.defaults, restored.session, roleEntries);
+  const advisorRead = mergeAdvisorFlags(
+    advisorReading.read,
+    overrides.advisorRead,
+    resolved.advisors,
+  );
+  const advisorFilters = mergeAdvisorFlags(
+    advisorFilterFile.filters,
+    overrides.advisorFilters,
+    resolved.advisors,
+  );
+  const guardMode = mergeGuardMode(guard.mode, overrides.guard);
+  const advisorLevelEntry = sessionAdvisorLevel(branch);
   const state: RuntimeState = {
-    effective: resolveDelegateState(loaded.defaults, restored.session, roleFiles.entries),
+    effective: resolved,
     global: loaded.defaults,
     session: restored.session,
-    roleEntries: roleFiles.entries,
-    advisorRead: advisorReading.read,
-    advisorFilters: advisorFilterFile.filters,
+    roleEntries,
+    sessionOverrides: overrides,
+    sidecarFiles: {
+      roleEntries: roleFiles.entries,
+      advisorRead: advisorReading.read,
+      advisorFilters: advisorFilterFile.filters,
+      guardMode: guard.mode,
+      launchCorrection: correction.mode,
+    },
+    advisorRead,
+    advisorFilters,
     diagnostics: [
       ...loaded.diagnostics,
       ...roleFiles.diagnostics,
@@ -385,11 +441,18 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
       ...(advisorLevelDiagnostic(level.invalid) ? [advisorLevelDiagnostic(level.invalid)!] : []),
     ],
     admissions: admissions.admissions,
-    launchCorrection: correction.mode,
+    launchCorrection: mergeLaunchCorrection(correction.mode, overrides.launchCorrection),
     advisorReminder: reminder.mode,
     advisorReminderInvalid: reminder.invalid === true,
+    advisorLevelEntry,
+    advisorLevelInherited: resolveAdvisorLevel({
+      file: level.file,
+      filePresent: level.present,
+      reminderMode: reminder.mode,
+      model: mainModel,
+    }).level,
     advisorLevel: resolveAdvisorLevel({
-      session: sessionAdvisorLevel(branch),
+      session: advisorLevelEntry,
       file: level.file,
       filePresent: level.present,
       // The old on/off reminder only survives here as its own `off`: on its own it never carried
@@ -402,7 +465,9 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
     // The mode is a behaviour of one conversation, so its branch entry wins over the shared file.
     advisorContextMode:
       sessionAdvisorContext(branch) ?? level.file.context ?? DEFAULT_ADVISOR_CONTEXT_MODE,
-    guardMode: guard,
+    // An unreadable companion still reports itself invalid, and the branch's own values stand over
+    // the defaults it resolves to.
+    guardMode: { mode: guardMode, invalid: guard.invalid },
     ...(mainModel === undefined ? {} : { mainModel }),
     modelStatuses: new Map(),
     runtimeErrors: [],

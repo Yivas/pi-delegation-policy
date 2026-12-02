@@ -1,5 +1,59 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Any model from any extension launches.** The launch check no longer refuses a model because an
+  extension serves its provider, and no longer rewrites `worker`, `delegate` or `reviewer` into a
+  packaged profile. Those refusals predicted that a child could not load the extension, which was
+  wrong: a child inherits the extensions the parent loads, so the provider, and any extension that
+  adds to the prompt, work there as they do in the main session. A model from your own models file
+  on an extension-wrapped provider, refused until now, launches too. The packaged profiles stay
+  available when named.
+- **This policy stays out of subagent children.** Inside a subagent process it adds no policy block,
+  configuration notice or reminder, so a child that inherits every extension runs its brief instead
+  of being told to delegate.
+- **Apply now changes only the current conversation, for every row.** Before, the optional role
+  entries, the Advisor nudge, the guard rows, launch correction and the Advisor reading and filter
+  flags had no session value, so **Apply** wrote the same shared file as **Save** and the change
+  reached every session. Apply now appends branch entries and nothing else: those values travel in a
+  new entry, `pi-delegation-policy:session-overrides`, and the nudge level in the existing
+  `pi-delegation-policy:advisor-level`. Rows set by this conversation end in `· session`, and **Use
+  global default** on each of them drops the value again.
+- **Save no longer swallows keys.** Its confirmation still takes `Y` only, so a leftover `Enter`
+  cannot save, but every other key now says nothing was written yet, and the question can be answered
+  on a terminal too small to show it whole. Before, `Enter` and `Space` did nothing and said nothing,
+  and a small terminal accepted no key while the footer still offered `Y`.
+- **Save keeps what it does not change.** It reads each shared file again just before writing and
+  changes only the keys it saves, so per-model nudge levels and values another session wrote while
+  the editor was open are kept. After a save the branch inherits the new defaults, so this
+  conversation runs what was saved.
+- An Apply with nothing to write says **No changes to apply.** instead of claiming the branch was
+  applied; a branch append that landed before a failed refresh is reported as written and is not
+  appended twice; and `Escape` twice leaves a write that never finishes.
+
+### Changed
+
+- **The `/delegate` panel is shorter and quicker to move through.** Its settings are grouped in six
+  sections (Delegation, Extras, Context, Thinking, Advisors, Guard) shown one at a time, with the
+  section names on one line and `Left`/`Right` to jump between them; `Up`/`Down` still walk every
+  row. The policy summary takes one line instead of four, and the four actions sit on one bar under
+  the list with shorter names: **Apply to this conversation**, **Save as defaults** (now also on
+  `S`), **Reset to off** and **Cancel**. A typical panel drops from about 45 lines to about 16.
+- Admitting a provider extension is stored where you choose it, after a confirmation that says it
+  applies to every session, and is no longer part of Apply.
+
+### Upgrade notes
+
+- If your Pi settings set `subagents.defaultExtensions`, children load only that list; a model whose
+  provider extension is not on it fails in the host. Remove the setting to let children inherit every
+  extension, or add the provider's extension to it.
+- Versions up to 0.38.0 wrote some of these values to the shared files on Apply. Open `/delegate`
+  once and check that the defaults are the ones you want for every session.
+- Going back to 0.38.0 or earlier ignores the new entry, so those values come from the shared files
+  again in sessions that set them.
+
 ## 0.38.0 - 2026-11-30
 
 ### Added

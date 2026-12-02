@@ -83,6 +83,14 @@ function parseEntry(value: unknown): RoleEntry | undefined {
   };
 }
 
+/**
+ * One family list as both the file and a branch override state it: a complete, unique list. Exported
+ * so the session snapshot validates its lists with the reader that owns the rule.
+ */
+export function parseRoleEntryList(value: unknown): RoleEntry[] | undefined {
+  return parseFamily(value);
+}
+
 function parseFamily(value: unknown): RoleEntry[] | undefined {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > OPTIONAL_ROLE_ENTRY_LIMIT) return undefined;

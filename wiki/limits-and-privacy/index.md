@@ -28,7 +28,7 @@ client; the executor performs model calls. A content-free local log is described
 ### Launch check
 
 While delegation is active, or while an Advisor is enabled, the extension checks a `subagent` call
-before anything launches. It corrects the four cases that are unambiguous instead of refusing them
+before anything launches. It corrects the three cases that are unambiguous instead of refusing them
 by default (the global row can still be set to `block`, which refuses every call it would otherwise
 correct):
 
@@ -39,16 +39,9 @@ correct):
   inside its range, or `medium` clamped to what the model supports when it has no policy;
 - a child whose model is exactly one configured Advisor's runs with that Advisor's profile, whatever
   profile it named or omitted;
-- a child whose model a provider extension serves has three outcomes, decided by two questions. A
-  provider this release ships a packaged profile for runs that profile, when the call named no agent
-  or a builtin whose declared tools fit one: `worker` and `delegate` get the writing profile,
-  `reviewer` the read-only one, which replaces the builtin's own prompt. A provider the host's own
-  builtin catalog also serves needs no profile and no profile correction: the child keeps the profile
-  it stated, launches plainly, loads the ambient extensions the host loads for any child, and the
-  extension's handlers run there. A provider that is neither is refused. A user or project agent is
-  never replaced: what it loads is its own declaration, which this policy cannot see. A builtin alias
-  is refused with the canonical name to state, except on a provider the catalog serves, where it
-  passes through as for a native provider.
+- nothing is corrected or refused for the model's provider. A child keeps the agent it stated, and a
+  model an extension serves resolves there because the child inherits your extensions; if it does
+  not, the host reports its own error for that launch.
 
 The correction is written into the call the host already validated, so it changes what executes; the
 stored transcript keeps what the model sent. The extension then appends a note to that call's tool
@@ -56,26 +49,18 @@ result saying what it applied, so the agent sees the difference. Corrections app
 shared top-level `model` once; a call whose children would resolve differently, or whose model fits
 more than one role or Advisor, is refused instead of guessed.
 
-Four provider states are refused instead, in both modes. Two are provable before anything runs: a
-model whose provider an extension registered in this session, that the host's own builtin catalog
-does not serve, and for which no packaged profile exists, which names the provider and the two ways
-out, and a builtin agent whose declared tools fit no packaged profile (`scout`, `oracle`,
-`evidence-auditor`, `researcher`, and the external CLI wrappers), which names the tools it needs and
-offers keeping that work on a provider the child loads before it offers the writing profile. That
-second one applies only where a packaged profile would be written, so on a reviewed provider; a
-builtin alias is refused the same way, with the canonical name to state. On a provider the host's own
-catalog serves, no packaged profile is written, so that list does not apply: those builtins launch
-with the tool surface their own definition declares, and `oracle` keeps its forked default context. A
-served provider also means the extension's request shaping and credentials are not the parent's: the
-child resolves the model from the host catalog and authenticates the way any child does, so a provider
-that depends on them fails in the child's first request with its own error instead of being refused
-here. The third refusal is the reviewed package itself: the parent resolves it at launch, including
-for the Advisor profile that serves an admitted provider, and refuses when it cannot confirm the
-managed install, an unlinked directory with one entry, and the package listed in your settings. The
-fourth is a packaged profile named with a model from another provider, since the package it loads is
-static frontmatter. The allowed launches a refusal lists are the ones that would run: a role whose
-provider needs a profile this release lacks, or whose thinking policy its model cannot honour, is not
-named there.
+Only a launch that names one of this package's own profiles is checked for its provider, because
+that profile loads a fixed package: the launch is refused when the model comes from another provider,
+or when the parent cannot confirm that package's managed install, an unlinked directory with one
+entry, and the package listed in your settings. Every other agent, builtin or yours, runs as stated.
+The allowed launches a refusal lists are the ones that would run: a role whose thinking policy its
+model cannot honour is not named there.
+
+A subagent child inherits your extensions, this one included, so the providers and prompt extensions
+you use work there too. This policy stays out of the child: inside a subagent process it adds no
+policy block, no configuration notice and no reminder. The host's `subagents.defaultExtensions`
+setting replaces that inheritance with a fixed list; with it set, a child gets only what the list
+names, so a model whose provider is not on it fails in the host.
 Everything else is refused as before: a child with no model, a model that is not the exact model of
 an enabled role, a thinking level or Advisor profile it cannot settle, or an Advisor profile with a
 model that is not that Advisor's. Parallel tasks and chain steps are checked one by one, and one

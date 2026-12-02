@@ -260,7 +260,7 @@ test("the provider-extension step admits, removes and discards only through the 
       },
       onApply: async () => {
         applied++;
-        return true;
+        return { kind: "applied" };
       },
       onSaveDefaults: async () => ({ kind: "unchanged" }),
       onDone: () => undefined,
@@ -302,6 +302,14 @@ test("the provider-extension step admits, removes and discards only through the 
   chooseAdvisorModel(target);
   target.handleInput("\u001b[B");
   target.handleInput("\r");
+  // An admission belongs to the provider and every session, so the edit states that before it is
+  // stored, and the draft still holds exactly what the file holds.
+  assert.match(target.render(120).join(" "), /in every session/);
+  assert.deepEqual(saved, [], "nothing is stored before the confirmation is accepted");
+  assert.deepEqual(target.getDraftAdmissions(), {});
+  target.handleInput("\r");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(saved, [{ "example-provider": { package: PACKAGE, version: VERSION } }]);
   assert.deepEqual(target.getDraftAdmissions(), {
     "example-provider": { package: PACKAGE, version: VERSION },
   });
@@ -312,15 +320,9 @@ test("the provider-extension step admits, removes and discards only through the 
   );
   assert.equal(target.isDirty(), true);
   target.handleInput("a");
-  // The admission is a shared file, so Apply states it before writing and Enter writes nothing.
-  assert.match(target.render(120).join(" "), /delegation-policy\.provider-extensions\.json/);
-  target.handleInput("\r");
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(saved, [], "Enter is not the confirmation key");
-  target.handleInput("y");
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(saved, [{ "example-provider": { package: PACKAGE, version: VERSION } }]);
   assert.equal(applied, 1);
+  assert.equal(saved.length, 1, "Apply never writes the admission file again");
 
   const withoutStep = new DelegatePanel({
     tui: { terminal: { rows: 24 }, requestRender: () => undefined } as never,
@@ -338,7 +340,7 @@ test("the provider-extension step admits, removes and discards only through the 
     hasRuntimeError: false,
     extensionCandidates: [{ package: PACKAGE, version: VERSION }],
     extensionProviders: [],
-    onApply: async () => true,
+    onApply: async () => ({ kind: "applied" }),
     onSaveDefaults: async () => ({ kind: "unchanged" }),
     onDone: () => undefined,
   });

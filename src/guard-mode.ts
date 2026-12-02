@@ -63,11 +63,10 @@ function isReviewerMode(value: unknown): value is GuardReviewerMode {
 }
 
 /**
- * Strict: `{schemaVersion: 2, consultBeforeFirstChange?: boolean, reviewer?: {model?, mode?} | null}`
- * and no other key. A reviewer that names a mode and no model is a state this writer never produces,
- * so it is rejected like any other value the reader cannot interpret.
+ * One reviewer, as the companion and a branch override both state it. Exported so the session
+ * snapshot applies the same rule the file does, including "a mode needs a model".
  */
-function parseReviewer(value: unknown): GuardReviewer | undefined {
+export function parseGuardReviewer(value: unknown): GuardReviewer | undefined {
   if (!isRecord(value)) return undefined;
   if (!Object.keys(value).every((key) => key === "model" || key === "mode")) return undefined;
   const model = value.model === undefined ? null : value.model;
@@ -78,6 +77,11 @@ function parseReviewer(value: unknown): GuardReviewer | undefined {
   return { model, mode };
 }
 
+/**
+ * Strict: `{schemaVersion: 2, consultBeforeFirstChange?: boolean, reviewer?: {model?, mode?} | null}`
+ * and no other key. A reviewer that names a mode and no model is a state this writer never produces,
+ * so it is rejected like any other value the reader cannot interpret.
+ */
 export function parseGuardMode(value: unknown): GuardMode | undefined {
   if (!isRecord(value)) return undefined;
   const version = value.schemaVersion;
@@ -100,7 +104,7 @@ export function parseGuardMode(value: unknown): GuardMode | undefined {
   // An explicit `null` is how a hand edit says "no reviewer", so it is the same as leaving the key
   // out instead of an unreadable file that would also drop the consult switch.
   if (version === 1 || value.reviewer === undefined || value.reviewer === null) return mode;
-  const reviewer = parseReviewer(value.reviewer);
+  const reviewer = parseGuardReviewer(value.reviewer);
   return reviewer ? { ...mode, reviewer } : undefined;
 }
 

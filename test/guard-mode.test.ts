@@ -19,9 +19,12 @@ import { statusText } from "../src/index.ts";
 import type { RuntimeState } from "../src/runtime.ts";
 import {
   DelegatePanel,
+  PANEL_ACTIONS,
+  type BranchWrite,
   type DelegatePanelOptions,
   type DelegatePanelResult,
 } from "../src/delegate-panel.ts";
+import { mergeGuardMode, type SessionOverrides } from "../src/session-overrides.ts";
 import { CURRENT_SCHEMA_VERSION, type GlobalDefaults, type ModelRef } from "../src/types.ts";
 
 const small: ModelRef = { provider: "example", model: "small" };
@@ -236,6 +239,7 @@ test("a guard file this writer cannot read is reported instead of replaced", asy
 const KEY_UP = "\x1b[A";
 const KEY_DOWN = "\x1b[B";
 const KEY_HOME = "\x1b[H";
+const KEY_END = "\x1b[F";
 const KEY_ENTER = "\r";
 const KEY_ESCAPE = "\x1b";
 const KEY_CTRL_C = "\x03";
@@ -256,6 +260,9 @@ function createPanelHarness(
     mainModel?: DelegatePanelOptions["mainModel"];
     effectiveLevel?: DelegatePanelOptions["effectiveLevel"];
     reviewerModelIssue?: DelegatePanelOptions["reviewerModelIssue"];
+    /** The branch snapshot, so a case can tell an inherited value from an override. */
+    overrides?: SessionOverrides;
+    onApply?: DelegatePanelOptions["onApply"];
     /** Terminal height, so a case can open a mode tall and then shrink the view under it. */
     rows?: number;
   } = {},
@@ -281,7 +288,8 @@ function createPanelHarness(
     // A reviewer acts only in `guard`, so the acting states are the ones under test by default.
     effectiveLevel: options.effectiveLevel ?? "guard",
     reviewerModelIssue: options.reviewerModelIssue,
-    onApply: async () => true,
+    overrides: options.overrides,
+    onApply: options.onApply ?? (async () => ({ kind: "applied" })),
     onSaveDefaults: async () => ({ kind: "unchanged" }),
     onDone: (result) => done.push(result),
   });
@@ -296,6 +304,29 @@ function focusField(panel: DelegatePanel, field: string): void {
   const target = fields.indexOf(field);
   if (target < 0) throw new Error(`the panel does not show ${field}: ${fields.join(", ")}`);
   sendKeys(panel, ...Array.from({ length: target }, () => KEY_DOWN));
+}
+
+/** Cancel is the last row, so a named action is a fixed number of steps up from it. */
+function focusAction(panel: DelegatePanel, action: "apply" | "save-defaults" | "reset"): void {
+  sendKeys(panel, KEY_END);
+  const steps = PANEL_ACTIONS.length - PANEL_ACTIONS.indexOf(action) - 1;
+  for (let step = 0; step < steps; step += 1) sendKeys(panel, KEY_UP);
+}
+
+/** Save is the one shared write: it opens a confirmation and only `y` writes anything. */
+function saveDefaults(panel: DelegatePanel): void {
+  focusAction(panel, "save-defaults");
+  sendKeys(panel, KEY_ENTER, "y");
+}
+
+/** Poll a condition a write settles asynchronously, so a slow disk never decides a case. */
+async function waitFor(check: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 3_000;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail(what);
 }
 
 /** The row as it renders once the focus is on it, which is what puts it in the viewport. */
@@ -329,13 +360,18 @@ async function waitForFile(path: string): Promise<string> {
 }
 
 test("the panel row states the switch, its scope and an unreadable file", () => {
-  assert.match(focusRow({}), /^[> ] Guard consult first · global +off · default *$/m);
-  assert.match(focusRow({ guardMode: guardMode({}, true) }), /· global\s+on/);
+  assert.match(focusRow({}), /^[> ] Guard consult first +off *$/m);
+  assert.match(focusRow({ guardMode: guardMode({}, true) }), /^[> ] Guard consult first +on *$/m);
+  // A value the branch states is the one that runs, and the row says so: the file still holds off.
+  assert.match(
+    focusRow({ overrides: { schemaVersion: 1, guard: { consultBeforeFirstChange: true } } }),
+    /^[> ] Guard consult first +on · session *$/m,
+  );
   // An unreadable file leaves the level behaving as it does with everything off, and the row says
   // that is not a choice the user made.
   assert.match(
     focusRow({ guardModeInvalid: true }),
-    /^[> ] Guard consult first · global +Invalid · off *$/m,
+    /^[> ] Guard consult first +Invalid · off *$/m,
   );
 });
 
@@ -357,38 +393,73 @@ test("the row explains what the switch does before it is turned on", () => {
   );
 });
 
-test("choosing on writes the switch through its own callback", async () => {
-  const saved: GuardMode[] = [];
-  const { panel } = createPanelHarness({
-    onSaveGuardMode: async (mode) => {
-      saved.push(mode);
+test("choosing on stages the switch, and Apply writes the branch override", async () => {
+  const writes: BranchWrite[] = [];
+  const saved: unknown[] = [];
+  const { panel, done } = createPanelHarness({
+    onSaveGuardMode: async (patch) => {
+      saved.push(patch);
       return "saved";
+    },
+    onApply: async (write) => {
+      writes.push(write);
+      return { kind: "applied" };
     },
   });
   focusField(panel, FIELD);
-  // The first choice is the default, so the hold is one step below it.
-  sendKeys(panel, KEY_ENTER, KEY_UP, KEY_ENTER);
-  assert.match(panel.render(100).join("\n"), /^[> ] Guard consult first · global +on *$/m);
-  assert.equal(saved.length, 0, "staging a value writes nothing");
-  sendKeys(panel, "a", "y");
+  // The picker opens on the value the file holds, so the hold is two steps below it.
+  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  // The staged value is this conversation's, and the row says so before Apply.
+  assert.match(panel.render(100).join("\n"), /^[> ] Guard consult first +on · session *$/m);
+  assert.equal(saved.length, 0, "staging a value writes no file");
+  assert.equal(writes.length, 0, "staging a value appends nothing");
+  // Apply is the branch, so it needs no confirmation and no shared writer.
+  sendKeys(panel, "a");
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(saved, [guardMode({}, true)]);
+  assert.deepEqual(writes, [
+    { overrides: { schemaVersion: 1, guard: { consultBeforeFirstChange: true } } },
+  ]);
+  assert.deepEqual(done, ["applied"]);
+  assert.equal(saved.length, 0, "Apply never writes the guard companion");
 });
 
-test("a panel without a writer refuses the switch instead of staging it", () => {
-  const { panel } = createPanelHarness({});
+test("a panel without a guard writer stages the switch and refuses to save it", async () => {
+  const writes: BranchWrite[] = [];
+  const { panel } = createPanelHarness({
+    onApply: async (write) => {
+      writes.push(write);
+      return { kind: "applied" };
+    },
+  });
   focusField(panel, FIELD);
-  sendKeys(panel, KEY_ENTER, KEY_UP, KEY_ENTER);
-  assert.match(panel.render(100).join("\n"), /No writer for delegation-policy\.guard\.json/);
-  assert.match(
-    panel.render(100).join("\n"),
-    /^[> ] Guard consult first · global +off · default *$/m,
+  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  sendKeys(panel, "a");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(writes.length, 1, "the branch override needs no file writer");
+  // Save does need one, and the panel reports the failure instead of claiming it wrote.
+  saveDefaults(panel);
+  await waitFor(
+    () => panel.render(100).join("\n").includes("Could not save the guard settings"),
+    "the panel reports the missing guard writer",
   );
 });
 
 test("the reviewer rows state the model, the mode and what stops them", () => {
   assert.match(reviewerRow({}, "guardReviewerModel"), /not set · rules only/);
-  assert.match(reviewerRow({}, "guardReviewerMode"), /^[> ] Guard reviewer mode · global +off *$/m);
+  assert.match(reviewerRow({}, "guardReviewerMode"), /^[> ] Guard reviewer mode +off *$/m);
+  // A reviewer the branch states runs instead of the file's, and both rows say so.
+  const override = {
+    schemaVersion: 1 as const,
+    guard: { reviewer: { model: "example/large", mode: "observe" as const } },
+  };
+  assert.match(
+    reviewerRow({ overrides: override }, "guardReviewerModel"),
+    /example\/large · observing · session/,
+  );
+  assert.match(
+    reviewerRow({ overrides: override }, "guardReviewerMode"),
+    /^[> ] Guard reviewer mode +observe · session *$/m,
+  );
   const observing = guardMode({ model: "example/large", mode: "observe" });
   assert.match(
     reviewerRow({ guardMode: observing }, "guardReviewerModel"),
@@ -458,9 +529,10 @@ test("choosing a reviewer model starts in observe and states what travels", () =
   focusField(panel, "guardReviewerModel");
   sendKeys(panel, KEY_ENTER);
   const picker = panel.render(100).join("\n");
+  // Inheriting the file is pinned above None, and the picker opens on None when nothing is set.
+  assert.match(picker, /Use global default/);
   assert.match(picker, /None/);
   assert.match(picker, /rules only, no reviewer calls/);
-  // None is pinned first, so the first model is one step down.
   sendKeys(panel, KEY_DOWN, KEY_ENTER);
   const notice = paragraph(panel);
   // The disclosure is read once, here, and it says what travels and what never does. The caveat
@@ -480,7 +552,7 @@ test("choosing a reviewer model starts in observe and states what travels", () =
   sendKeys(panel, KEY_ENTER);
   assert.match(
     panel.render(100).join("\n"),
-    /^[> ] Guard reviewer model · global +example\/large · observing *$/m,
+    /^[> ] Guard reviewer model +example\/large · observing · session *$/m,
   );
   // The reviewer lives in the guard companion, never in the session draft.
   assert.deepEqual(panel.getDraft(), { schemaVersion: CURRENT_SCHEMA_VERSION });
@@ -522,10 +594,11 @@ test("the mode refuses to switch on a reviewer that cannot run", () => {
     withoutModel.panel.render(100).join("\n"),
     /No reviewer model is set, so there is nothing to switch on/,
   );
-  sendKeys(withoutModel.panel, KEY_ENTER);
+  // The picker opens on inheriting the file, so observe is one step below it.
+  sendKeys(withoutModel.panel, KEY_DOWN, KEY_ENTER);
   const view = withoutModel.panel.render(100).join("\n");
   assert.match(view, /No reviewer model is set, so there is nothing to switch on/);
-  assert.match(view, /^[> ] Guard reviewer mode · global +off *$/m);
+  assert.match(view, /^[> ] Guard reviewer mode +off *$/m);
 
   const noCredential = createPanelHarness({
     guardMode: guardMode({ model: "example/large", mode: "observe" }),
@@ -533,7 +606,7 @@ test("the mode refuses to switch on a reviewer that cannot run", () => {
     onSaveGuardMode: async () => "unchanged",
   });
   focusField(noCredential.panel, "guardReviewerMode");
-  sendKeys(noCredential.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(noCredential.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   assert.match(noCredential.panel.render(100).join("\n"), /no configured credential here/);
   assert.match(noCredential.panel.render(100).join("\n"), /observe · not running/);
 
@@ -543,21 +616,21 @@ test("the mode refuses to switch on a reviewer that cannot run", () => {
     onSaveGuardMode: async () => "unchanged",
   });
   focusField(mainModel.panel, "guardReviewerMode");
-  sendKeys(mainModel.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(mainModel.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   assert.match(mainModel.panel.render(100).join("\n"), /cannot be the main model/);
 });
 
 test("switching to enforce states what a block does", async () => {
-  const saved: GuardMode[] = [];
+  const writes: BranchWrite[] = [];
   const { panel } = createPanelHarness({
     guardMode: guardMode({ model: "example/large", mode: "observe" }),
-    onSaveGuardMode: async (mode) => {
-      saved.push(mode);
-      return "saved";
+    onApply: async (write) => {
+      writes.push(write);
+      return { kind: "applied" };
     },
   });
   focusField(panel, "guardReviewerMode");
-  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   const confirm = paragraph(panel);
   assert.match(confirm, /a change the reviewer blocks is not run/);
   assert.match(confirm, /An Advisor answer covers that tool and that target for 3 calls/);
@@ -572,46 +645,54 @@ test("switching to enforce states what a block does", async () => {
     /Enter or Space confirms enforcing\. Esc or Ctrl\+C keeps the previous mode/,
   );
   sendKeys(panel, KEY_ENTER);
-  assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode · global +enforce *$/m);
-  sendKeys(panel, "a", "y");
+  assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode +enforce · session *$/m);
+  sendKeys(panel, "a");
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(saved, [guardMode({ model: "example/large", mode: "enforce" })]);
+  assert.deepEqual(writes, [
+    {
+      overrides: {
+        schemaVersion: 1,
+        guard: { reviewer: { model: "example/large", mode: "enforce" } },
+      },
+    },
+  ]);
 });
 
 test("the enforce confirmation can be declined and the previous mode comes back", async () => {
   for (const decline of [KEY_ESCAPE, KEY_CTRL_C]) {
-    const saved: GuardMode[] = [];
+    const writes: BranchWrite[] = [];
     const { panel } = createPanelHarness({
       guardMode: guardMode({ model: "example/large", mode: "observe" }),
-      onSaveGuardMode: async (mode) => {
-        saved.push(mode);
-        return "saved";
+      onApply: async (write) => {
+        writes.push(write);
+        return { kind: "applied" };
       },
     });
     focusField(panel, "guardReviewerMode");
     // Observe, then enforce, then decline: the row never claims a mode the user refused.
-    sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+    sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
     assert.match(paragraph(panel), /Enter or Space keeps example\/large in enforce/);
     sendKeys(panel, decline);
-    assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode · global +observe *$/m);
+    assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode +observe *$/m);
     assert.equal(panel.isDirty(), false, "a declined switch stages nothing");
-    sendKeys(panel, "a", "y");
+    sendKeys(panel, "a");
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(saved, [], "nothing is written for a declined confirmation");
+    assert.deepEqual(writes, [], "nothing is appended for a declined confirmation");
+    assert.match(panel.render(100).join("\n"), /No changes to apply/);
   }
 });
 
 test("a confirmation declined on a terminal too small puts the previous mode back", async () => {
-  const saved: GuardMode[] = [];
+  const writes: BranchWrite[] = [];
   const { panel, tui } = createPanelHarness({
     guardMode: guardMode({ model: "example/large", mode: "observe" }),
-    onSaveGuardMode: async (mode) => {
-      saved.push(mode);
-      return "saved";
+    onApply: async (write) => {
+      writes.push(write);
+      return { kind: "applied" };
     },
   });
   focusField(panel, "guardReviewerMode");
-  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   assert.match(paragraph(panel), /Enter or Space keeps example\/large in enforce/);
   // The confirmation is reached from the full view, so this is the one way into the compact path.
   tui.terminal.rows = 8;
@@ -621,11 +702,11 @@ test("a confirmation declined on a terminal too small puts the previous mode bac
   assert.match(panel.render(100).join("\n"), /Terminal too small/);
   sendKeys(panel, KEY_ESCAPE);
   tui.terminal.rows = 40;
-  assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode · global +observe *$/m);
+  assert.match(panel.render(100).join("\n"), /^[> ] Guard reviewer mode +observe *$/m);
   assert.equal(panel.isDirty(), false, "a declined switch stages nothing");
-  sendKeys(panel, "a", "y");
+  sendKeys(panel, "a");
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(saved, [], "nothing is written for a confirmation declined while compact");
+  assert.deepEqual(writes, [], "nothing is appended for a confirmation declined while compact");
 });
 
 test("a notice that does not fit marks the cut instead of losing its tail silently", () => {
@@ -635,7 +716,7 @@ test("a notice that does not fit marks the cut instead of losing its tail silent
     rows: 9,
   });
   focusField(panel, "guardReviewerMode");
-  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   const lines = panel.render(100);
   const hintAt = lines.findIndex((line) => /Enter or Space confirms enforcing/.test(line));
   assert.ok(hintAt > 0, "the keys stay on screen even when the paragraph does not fit");
@@ -647,14 +728,20 @@ test("a panel save round-trips the guard settings through the real writer", asyn
   await withAgentDirectory(async (directory) => {
     const configPath = getGlobalConfigPath(directory);
     const path = getGuardModePath(configPath);
+    // The editor hands over the fields this save changed; the host merges them into a fresh read,
+    // exactly as `/delegate` does.
     const { panel } = createPanelHarness({
-      // The editor writes the whole companion, exactly as `/delegate` does.
-      onSaveGuardMode: (mode) => writeGuardMode(mode, configPath),
+      onSaveGuardMode: async (patch) => {
+        const fresh = await readGuardMode(configPath);
+        if (fresh.invalid) return "unknown-state";
+        return writeGuardMode(mergeGuardMode(fresh.mode, patch), configPath);
+      },
     });
     focusField(panel, "guardReviewerModel");
     sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER, KEY_ENTER);
-    sendKeys(panel, "a", "y");
-    assert.deepEqual(JSON.parse(await waitForFile(path)), {
+    saveDefaults(panel);
+    await waitForFile(path);
+    assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
       schemaVersion: 2,
       reviewer: { model: "example/large", mode: "observe" },
     });
@@ -666,7 +753,11 @@ test("a panel save round-trips the guard settings through the real writer", asyn
     // Reopening the row reads that same file back, so the rows state what the guard will do.
     const reopened = createPanelHarness({
       guardMode: reloaded.mode,
-      onSaveGuardMode: (mode) => writeGuardMode(mode, configPath),
+      onSaveGuardMode: async (patch) => {
+        const fresh = await readGuardMode(configPath);
+        if (fresh.invalid) return "unknown-state";
+        return writeGuardMode(mergeGuardMode(fresh.mode, patch), configPath);
+      },
     });
     focusField(reopened.panel, "guardReviewerModel");
     assert.match(reopened.panel.render(100).join("\n"), /example\/large · observing/);

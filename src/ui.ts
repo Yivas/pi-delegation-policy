@@ -8,14 +8,31 @@ import {
   writeConfig,
 } from "./config.ts";
 import { ANTHROPIC_PROVIDER_PACKAGE } from "./advisor-provider-extension.ts";
-import { DelegatePanel, savedClause, type DelegatePanelResult } from "./delegate-panel.ts";
+import { CURRENT_SCHEMA_VERSION } from "./types.ts";
+import { DelegatePanel, type BranchWrite, type DelegatePanelResult } from "./delegate-panel.ts";
 import { getProviderAdmissionsPath, writeProviderAdmissions } from "./provider-admissions.ts";
 import { getLaunchCorrectionPath, writeLaunchCorrectionMode } from "./launch-correction-mode.ts";
-import { emptyAdvisorLevelFile, writeAdvisorLevelFile } from "./advisor-level.ts";
-import { writeGuardMode } from "./guard-mode.ts";
-import { writeRoleEntries } from "./role-entries.ts";
-import { trimAdvisorRead, writeAdvisorRead } from "./advisor-read-mode.ts";
-import { trimAdvisorFilter, writeAdvisorFilters } from "./advisor-filter-mode.ts";
+import {
+  ADVISOR_LEVEL_ENTRY_TYPE,
+  advisorLevelEntry,
+  readAdvisorLevelFile,
+  writeAdvisorLevelFile,
+} from "./advisor-level.ts";
+import { readGuardMode, writeGuardMode } from "./guard-mode.ts";
+import { readRoleEntries, writeRoleEntries } from "./role-entries.ts";
+import { readAdvisorRead, trimAdvisorRead, writeAdvisorRead } from "./advisor-read-mode.ts";
+import {
+  readAdvisorFilters,
+  trimAdvisorFilter,
+  writeAdvisorFilters,
+} from "./advisor-filter-mode.ts";
+import {
+  emptySessionOverrides,
+  mergeGuardMode,
+  mergeRoleEntries,
+  SESSION_OVERRIDES_ENTRY_TYPE,
+  sessionOverridesEntry,
+} from "./session-overrides.ts";
 import { listProviderExtensionCandidates } from "./provider-package.ts";
 import {
   hasRuntimeError,
@@ -23,6 +40,7 @@ import {
   isAdvisorEnabled,
   loadRuntime,
   modelCandidates,
+  type RuntimeState,
   validateModelReference,
 } from "./runtime.ts";
 
@@ -87,9 +105,6 @@ export async function openDelegateEditor(
     .filter(({ message }) => !reportedErrors.has(message))
     .map(({ message }) => message);
 
-  // The panel writes the branch and any shared file an Apply confirmed, so the notification that
-  // follows it names both instead of reporting only the branch.
-  let appliedFiles: readonly string[] = [];
   const result = await ctx.ui.custom<DelegatePanelResult>(
     (tui, theme, _keybindings, done) =>
       new DelegatePanel({
@@ -113,14 +128,18 @@ export async function openDelegateEditor(
         hasRuntimeError: hasRuntimeError(state),
         hasAdvisorError: hasAdvisorError(state),
         admissions: state.admissions ?? {},
-        roleEntries: state.roleEntries,
-        advisorRead: state.advisorRead,
-        advisorFilter: state.advisorFilters,
-        launchCorrection: state.launchCorrection,
-        advisorLevel: state.advisorLevelFile?.level,
+        // Every field is the file's own value: the branch snapshot is passed apart, so a row can show
+        // what this conversation runs and still state what it inherits.
+        roleEntries: state.sidecarFiles?.roleEntries,
+        advisorRead: state.sidecarFiles?.advisorRead,
+        advisorFilter: state.sidecarFiles?.advisorFilters,
+        launchCorrection: state.sidecarFiles?.launchCorrection,
+        advisorLevel: state.advisorLevelInherited,
+        advisorLevelEntry: state.advisorLevelEntry,
         advisorLevelInvalid: state.advisorLevelInvalid,
-        guardMode: state.guardMode?.mode,
+        guardMode: state.sidecarFiles?.guardMode ?? state.guardMode?.mode,
         guardModeInvalid: state.guardMode?.invalid,
+        overrides: state.sessionOverrides,
         mainModel: state.mainModel,
         effectiveLevel: state.advisorLevel?.level,
         reviewerModelIssue: (model) => reviewerModelIssue(ctx, model),
@@ -141,23 +160,32 @@ export async function openDelegateEditor(
           state.admissions = admissions;
           return true;
         },
-        onSaveAdvisorRead: async (flags) => {
-          const result = await writeAdvisorRead(flags, getGlobalConfigPath());
-          // The runtime carries what the file holds, never the longer list a re-read would shorten.
+        onSaveAdvisorRead: async (patch) => {
+          // Read the file again and apply only the slots this save answers, so a flag another session
+          // set meanwhile survives instead of being overwritten by a snapshot from this editor.
+          const fresh = await readAdvisorRead(getGlobalConfigPath());
+          const merged = fresh.read.slice();
+          for (const [index, flag] of patch.entries()) if (flag !== undefined) merged[index] = flag;
+          const result = await writeAdvisorRead(merged, getGlobalConfigPath());
           if (result === "saved" || result === "unchanged")
-            state.advisorRead = trimAdvisorRead(flags);
+            state.advisorRead = trimAdvisorRead(merged);
           return result;
         },
-        onSaveAdvisorFilter: async (flags) => {
-          const result = await writeAdvisorFilters(flags, getGlobalConfigPath());
-          // Same rule as the reading flags: the runtime carries what the file holds.
+        onSaveAdvisorFilter: async (patch) => {
+          const fresh = await readAdvisorFilters(getGlobalConfigPath());
+          const merged = fresh.filters.slice();
+          for (const [index, flag] of patch.entries()) if (flag !== undefined) merged[index] = flag;
+          const result = await writeAdvisorFilters(merged, getGlobalConfigPath());
           if (result === "saved" || result === "unchanged")
-            state.advisorFilters = trimAdvisorFilter(flags);
+            state.advisorFilters = trimAdvisorFilter(merged);
           return result;
         },
-        onSaveRoleEntries: async (entries) => {
-          const result = await writeRoleEntries(entries, getGlobalConfigPath());
-          if (result === "saved" || result === "unchanged") state.roleEntries = entries;
+        onSaveRoleEntries: async (patch) => {
+          // The families this save promotes replace the file's lists; the others stay as they are.
+          const fresh = await readRoleEntries(getGlobalConfigPath());
+          const merged = mergeRoleEntries(fresh.entries, patch);
+          const result = await writeRoleEntries(merged, getGlobalConfigPath());
+          if (result === "saved" || result === "unchanged") state.roleEntries = merged;
           return result;
         },
         onSaveLaunchCorrection: async (mode) => {
@@ -168,20 +196,24 @@ export async function openDelegateEditor(
           if (result === "saved" || result === "unchanged") state.launchCorrection = mode;
           return result;
         },
-        onSaveGuardMode: async (mode) => {
+        onSaveGuardMode: async (patch) => {
           // The writer derives the companion name from this path, as the level and the role entries
           // do, so the caller passes the config path and never the sidecar path.
+          const fresh = await readGuardMode(getGlobalConfigPath());
+          if (fresh.invalid) return "unknown-state";
+          const mode = mergeGuardMode(fresh.mode, patch);
           const result = await writeGuardMode(mode, getGlobalConfigPath());
-          // The file is the only scope these settings have, so the runtime follows the write.
           if (result === "saved" || result === "unchanged")
             state.guardMode = { mode, invalid: false };
           return result;
         },
         onSaveAdvisorLevel: async (level) => {
-          // The file also holds the per-model overrides and the brief mode, and a save here only
-          // states the global level.
+          // The file also holds the per-model overrides and the brief mode, so the level is written
+          // into a fresh read of it and those keys are never taken from a snapshot.
+          const fresh = await readAdvisorLevelFile(getGlobalConfigPath());
+          if (fresh.invalid) return "unknown-state";
           const result = await writeAdvisorLevelFile(
-            { ...(state.advisorLevelFile ?? emptyAdvisorLevelFile()), level },
+            { ...fresh.file, level },
             getGlobalConfigPath(),
           );
           if (result === "saved" || result === "unchanged") {
@@ -194,55 +226,63 @@ export async function openDelegateEditor(
           }
           return result;
         },
-        onApply: async (draft) => {
-          const result = appendGuardedSessionState(pi, structuredClone(draft));
-          const refreshed = await loadRuntime(ctx);
-          state.global = refreshed.global;
-          state.session = refreshed.session;
-          state.diagnostics = refreshed.diagnostics;
-          state.effective = refreshed.effective;
-          state.modelStatuses = refreshed.modelStatuses;
-          state.runtimeErrors = refreshed.runtimeErrors;
-          state.advisorErrors = refreshed.advisorErrors;
-          state.advisorWarnings = refreshed.advisorWarnings;
-          state.roleEntries = refreshed.roleEntries;
-          state.roleWarnings = refreshed.roleWarnings;
-          state.advisorRead = refreshed.advisorRead;
-          state.advisorFilters = refreshed.advisorFilters;
-          state.advisorEntries = refreshed.advisorEntries;
-          state.admissions = refreshed.admissions;
-          state.launchCorrection = refreshed.launchCorrection;
-          state.advisorReminder = refreshed.advisorReminder;
-          state.advisorReminderInvalid = refreshed.advisorReminderInvalid;
-          state.advisorLevel = refreshed.advisorLevel;
-          state.advisorLevelFile = refreshed.advisorLevelFile;
-          state.advisorLevelInvalid = refreshed.advisorLevelInvalid;
-          state.guardMode = refreshed.guardMode;
-          state.advisorContextMode = refreshed.advisorContextMode;
-          state.mainModel = refreshed.mainModel;
-          return result === "success";
+        onApply: async (write) => {
+          const committed = appendBranch(pi, write);
+          if (write.session && !committed.session) {
+            return {
+              kind: "failed",
+              message: "Could not apply session settings. Try again.",
+              committed,
+            };
+          }
+          if (!sameBranchGroups(committed, write)) {
+            return {
+              kind: "failed",
+              message:
+                "The session entries were appended; the other branch entries could not be. Apply again.",
+              committed,
+            };
+          }
+          try {
+            adoptRuntime(state, await loadRuntime(ctx));
+            return { kind: "applied" };
+          } catch {
+            // The appends already committed, so this is not a failed write: the editor simply could
+            // not re-read the branch, and saying so keeps the retry from appending a second time.
+            return {
+              kind: "failed",
+              message:
+                "The branch was written, but the editor could not re-read it. Reopen /delegate to see it.",
+              committed,
+            };
+          }
         },
         onSaveDefaults: async (draft) => {
-          const defaults = defaultsFromEffectiveState(resolveDelegateState(state.global, draft));
+          // Merge this conversation's keys over a fresh read of the document, so a value another
+          // session wrote while this editor was open is kept instead of reverted.
+          const fresh = await readConfig(getGlobalConfigPath());
+          const defaults = defaultsFromEffectiveState(resolveDelegateState(fresh.defaults, draft));
           const result = await writeConfig(getGlobalConfigPath(), defaults);
-          if (result === "saved") {
-            state.global = defaults;
-            state.diagnostics = [];
-            return { kind: "saved", defaults };
+          if (result === "partial") {
+            // The pair could not be completed or confirmed: show what the files actually hold.
+            const loaded = await readConfig(getGlobalConfigPath());
+            state.global = loaded.defaults;
+            state.diagnostics = loaded.diagnostics;
+            return {
+              kind: "partial",
+              defaults: loaded.defaults,
+              diagnostics: loaded.diagnostics.map(({ message }) => message),
+            };
           }
-          if (result === "unchanged") return { kind: "unchanged" };
-          // The pair could not be completed or confirmed: show what the files actually hold.
-          const loaded = await readConfig(getGlobalConfigPath());
-          state.global = loaded.defaults;
-          state.diagnostics = loaded.diagnostics;
-          return {
-            kind: "partial",
-            defaults: loaded.defaults,
-            diagnostics: loaded.diagnostics.map(({ message }) => message),
-          };
-        },
-        onApplied: (savedFiles) => {
-          appliedFiles = savedFiles;
+          // `unchanged` means the writer could not read the previous pair and wrote nothing, so the
+          // branch keeps its own values.
+          if (result !== "saved") return { kind: "unchanged" };
+          state.global = defaults;
+          state.diagnostics = [];
+          // The files hold what this conversation ran, so the branch returns to inheriting them. The
+          // values are equal either way, so a failed append cannot change what the next run reads.
+          appendInherit(pi);
+          return { kind: "saved", defaults };
         },
         onDone: done,
       }),
@@ -250,12 +290,93 @@ export async function openDelegateEditor(
 
   if (result === "applied") {
     try {
-      ctx.ui.notify(
-        `Applied delegation settings to this session branch.${savedClause(appliedFiles)}`,
-        "info",
-      );
+      ctx.ui.notify("Applied delegation settings to this session branch.", "info");
     } catch {
       // The session entry is authoritative; notification failure must not invite a retry.
     }
   }
+}
+
+/** The groups an Apply asked for, so the caller can state which of them reached the branch. */
+function sameBranchGroups(committed: BranchWrite, write: BranchWrite): boolean {
+  return (
+    (write.session === undefined || committed.session !== undefined) &&
+    (write.advisorLevel === undefined || committed.advisorLevel !== undefined) &&
+    (write.overrides === undefined || committed.overrides !== undefined)
+  );
+}
+
+/**
+ * Append the branch groups one Apply staged, stopping at the first failure. The returned write names
+ * what the branch holds now, so the panel keeps exactly those groups instead of retrying them.
+ */
+function appendBranch(pi: ExtensionAPI, write: BranchWrite): BranchWrite {
+  const committed: BranchWrite = {};
+  if (write.session) {
+    if (appendGuardedSessionState(pi, structuredClone(write.session)) !== "success")
+      return committed;
+    committed.session = write.session;
+  }
+  if (write.advisorLevel !== undefined) {
+    try {
+      pi.appendEntry(ADVISOR_LEVEL_ENTRY_TYPE, advisorLevelEntry(write.advisorLevel));
+      committed.advisorLevel = write.advisorLevel;
+    } catch {
+      return committed;
+    }
+  }
+  if (write.overrides) {
+    try {
+      pi.appendEntry(SESSION_OVERRIDES_ENTRY_TYPE, sessionOverridesEntry(write.overrides));
+      committed.overrides = write.overrides;
+    } catch {
+      return committed;
+    }
+  }
+  return committed;
+}
+
+/**
+ * The branch entries that say "inherit the shared files again". A Save promotes this conversation's
+ * values, so these two entries keep the newest state the same values under the new defaults.
+ */
+function appendInherit(pi: ExtensionAPI): void {
+  try {
+    appendGuardedSessionState(pi, { schemaVersion: CURRENT_SCHEMA_VERSION });
+    pi.appendEntry(ADVISOR_LEVEL_ENTRY_TYPE, advisorLevelEntry(null));
+    pi.appendEntry(SESSION_OVERRIDES_ENTRY_TYPE, sessionOverridesEntry(emptySessionOverrides()));
+  } catch {
+    // The promoted values equal what the branch already ran, so nothing reads differently here.
+  }
+}
+
+/** Copy a fresh load over the state the editor holds, after a write this session made. */
+function adoptRuntime(state: RuntimeState, refreshed: RuntimeState): void {
+  state.global = refreshed.global;
+  state.session = refreshed.session;
+  state.diagnostics = refreshed.diagnostics;
+  state.effective = refreshed.effective;
+  state.modelStatuses = refreshed.modelStatuses;
+  state.runtimeErrors = refreshed.runtimeErrors;
+  state.advisorErrors = refreshed.advisorErrors;
+  state.advisorWarnings = refreshed.advisorWarnings;
+  state.roleEntries = refreshed.roleEntries;
+  state.roleWarnings = refreshed.roleWarnings;
+  state.sessionOverrides = refreshed.sessionOverrides;
+  state.sidecarFiles = refreshed.sidecarFiles;
+  state.advisorRead = refreshed.advisorRead;
+  state.advisorFilters = refreshed.advisorFilters;
+  state.advisorEntries = refreshed.advisorEntries;
+  state.admissions = refreshed.admissions;
+  state.launchCorrection = refreshed.launchCorrection;
+  state.advisorReminder = refreshed.advisorReminder;
+  state.advisorReminderInvalid = refreshed.advisorReminderInvalid;
+  state.advisorLevel = refreshed.advisorLevel;
+  state.advisorLevelEntry = refreshed.advisorLevelEntry;
+  state.advisorLevelInherited = refreshed.advisorLevelInherited;
+  state.advisorLevelFile = refreshed.advisorLevelFile;
+  state.advisorLevelInvalid = refreshed.advisorLevelInvalid;
+  state.guardMode = refreshed.guardMode;
+  state.advisorContextMode = refreshed.advisorContextMode;
+  state.mainModel = refreshed.mainModel;
 }

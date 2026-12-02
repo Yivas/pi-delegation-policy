@@ -39,7 +39,7 @@ setting. Leave a **thinking** row unset to let the main agent choose a level for
 configure one fixed level or an inclusive range. The panel lists only the levels
 that role's model supports, and a configured level is validated locally when the policy is loaded.
 
-Changes stay in a draft until **Apply changes**; closing a modified draft asks whether to keep editing
+Changes stay in a draft until **Apply to this conversation** (`A`); closing a modified draft asks whether to keep editing
 or discard. For `pi-subagents`, a delegated launch carries the selected base and level as
 `model: "provider/model:LEVEL"`, where `LEVEL` is the fixed level, a level inside the range, or the
 level chosen for that run.
@@ -107,8 +107,8 @@ the reader contract, and what one request sends.
 - A branch saves a schema 2 off guard, extension entry, schema-8 companion, then schema-7 commit. A
   failure leaves the guard authoritative, so both features stay off for that branch.
 
-Loading never rewrites a file: schemas 2 through 9 are normalized in memory only. **Save effective
-configuration as defaults** updates the global files and not the branch.
+Loading never rewrites a file: schemas 2 through 9 are normalized in memory only. **Save as
+defaults** (`S`) updates the global files, and the branch then inherits them.
 [Persistence](/configuration/#persistence-and-compatibility) lists every file and the downgrade
 steps for older packages.
 

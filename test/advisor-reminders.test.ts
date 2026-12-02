@@ -1729,7 +1729,7 @@ function createPanelHarness(
     candidates: models as never,
     diagnostics: [],
     hasRuntimeError: false,
-    onApply: async () => true,
+    onApply: async () => ({ kind: "applied" }),
     onSaveDefaults: options.onSaveDefaults ?? (async () => ({ kind: "saved", defaults })),
     advisorLevel: options.advisorLevel,
     advisorLevelInvalid: options.advisorLevelInvalid,
@@ -1752,7 +1752,7 @@ function focusNudgeRow(panel: InteractiveComponent): void {
   sendKeys(panel, ...Array.from({ length: target }, () => KEY_DOWN));
 }
 
-test("the panel shows the nudge level, stores it on Apply and leaves it alone on Cancel", async () => {
+test("the panel stores the nudge level for this branch on Apply and leaves the file alone", async () => {
   await withAgentDirectory(async (directory) => {
     // The level reader takes the config path and derives its companion from it, like the writer.
     const configPath = getGlobalConfigPath(directory);
@@ -1800,14 +1800,15 @@ test("the panel shows the nudge level, stores it on Apply and leaves it alone on
             try {
               focusNudgeRow(component);
               const settings = component.render(100).join("\n");
-              assert.match(settings, /^> Advisor nudge · global\s+standard · default\s*$/m);
+              assert.match(settings, /^> Advisor nudge\s+standard\s*$/m);
               assert.match(
                 settings,
                 /How hard the policy pushes the main agent to consult Advisors/,
               );
               sendKeys(component, KEY_ENTER);
               const picker = component.render(140).join("\n");
-              assert.match(picker, /Delegation policy \/ Advisor nudge \(global\)/);
+              assert.match(picker, /Delegation policy \/ Advisor nudge/);
+              assert.match(picker, /^> Use global default \(standard\)/m);
               assert.match(
                 picker,
                 /strict: warns after a few changes with no consultation, then holds every change/,
@@ -1816,13 +1817,13 @@ test("the panel shows the nudge level, stores it on Apply and leaves it alone on
                 picker,
                 /off: only the written rules, with no note\. It holds nothing unless a prompt starts with \?\?/,
               );
-              sendKeys(component, KEY_DOWN, KEY_ENTER);
-              // The staged level is shown at once; the source is still the absent file.
+              // The picker opens on the inherited value; strict is two steps below it.
+              sendKeys(component, KEY_DOWN, KEY_DOWN, KEY_ENTER);
               assert.match(
                 component.render(100).join("\n"),
-                /^> Advisor nudge · global\s+strict · default\s*$/m,
+                /^> Advisor nudge\s+strict · session\s*$/m,
               );
-              sendKeys(component, "a", "y");
+              sendKeys(component, "a");
             } catch (error) {
               reject(error as Error);
             }
@@ -1833,12 +1834,19 @@ test("the panel shows the nudge level, stores it on Apply and leaves it alone on
       appendEntry: (customType: string, data?: unknown) =>
         applied.push({ type: "custom", customType, data }),
     } as never);
-    assert.equal((await readAdvisorLevelFile(configPath)).file.level, "strict");
+    // Apply wrote the branch, never the shared file.
+    assert.notEqual((await readAdvisorLevelFile(configPath)).file.level, "strict");
+    assert.ok(
+      applied.some((entry) => entry.customType === "pi-delegation-policy:advisor-level"),
+      "the level is a branch entry",
+    );
+    const appended = applied.length;
 
-    // Reopening shows the stored mode; cancelling a staged change writes nothing.
+    // Reopening this branch shows the session level; cancelling a staged change writes nothing.
     let reopened = "";
     const cancelContext = {
       ...applyContext,
+      sessionManager: { getBranch: () => applied },
       ui: {
         ...applyContext.ui,
         custom: <T>(
@@ -1868,34 +1876,34 @@ test("the panel shows the nudge level, stores it on Apply and leaves it alone on
       },
     } as unknown as ExtensionContext;
     await openDelegateEditor(cancelContext, { appendEntry: () => undefined } as never);
-    assert.match(reopened, /^> Advisor nudge · global\s+strict\s*$/m);
-    assert.equal((await readAdvisorLevelFile(configPath)).file.level, "strict");
+    assert.match(reopened, /^> Advisor nudge\s+strict · session\s*$/m);
+    assert.notEqual((await readAdvisorLevelFile(configPath)).file.level, "strict");
+    assert.equal(applied.length, appended, "Cancel appends nothing");
   });
 });
 
-test("a failed nudge write stops Apply and names what was saved", async () => {
+test("a failed nudge write stops Save and names what was saved", async () => {
   const { panel, done } = createPanelHarness({ onSaveAdvisorLevel: async () => "failed" });
   focusNudgeRow(panel);
-  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER, "a", "y");
+  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  sendKeys(panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER, "y");
   await new Promise((resolve) => setImmediate(resolve));
   const view = panel.render(140).join("\n");
   assert.match(view, /Could not save the Advisor nudge level\. Nothing else was changed\./);
   assert.deepEqual(done, [], "the editor stays open instead of reporting success");
-  assert.match(view, /^> Advisor nudge · global\s+strict · default\s*$/m);
+  assert.match(view, /Advisor nudge\s+strict · session\s*$/m);
 
   // An unreadable companion keeps the level it falls back to and says the file is invalid, never
   // presenting the fallback as a level the user chose.
   const invalid = createPanelHarness({ advisorLevel: "off", advisorLevelInvalid: true });
   focusNudgeRow(invalid.panel);
-  assert.match(
-    invalid.panel.render(120).join("\n"),
-    /^> Advisor nudge · global\s+Invalid · standard\s*$/m,
-  );
+  assert.match(invalid.panel.render(120).join("\n"), /^> Advisor nudge\s+Invalid · standard\s*$/m);
 
   // An unreadable file is reported by name instead of being overwritten.
   const blocked = createPanelHarness({ onSaveAdvisorLevel: async () => "unknown-state" });
   focusNudgeRow(blocked.panel);
-  sendKeys(blocked.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER, "a", "y");
+  sendKeys(blocked.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  sendKeys(blocked.panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER, "y");
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(
     blocked.panel.render(160).join("\n"),
@@ -1909,7 +1917,7 @@ test("a nudge level saved before a failing defaults step is named, not denied", 
     onSaveDefaults: async () => ({ kind: "unchanged" }),
   });
   focusNudgeRow(panel);
-  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   // The level is staged but not written yet; saving the defaults writes it first.
   sendKeys(panel, KEY_END, KEY_UP, KEY_UP, KEY_ENTER, "y");
   await new Promise((resolve) => setImmediate(resolve));

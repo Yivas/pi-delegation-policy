@@ -15,7 +15,7 @@ import {
   resolveDelegateState,
   writeConfig,
 } from "../src/config.ts";
-import { DelegatePanel } from "../src/delegate-panel.ts";
+import { DelegatePanel, type BranchWrite } from "../src/delegate-panel.ts";
 import piDelegationPolicy from "../src/index.ts";
 import { openDelegateEditor } from "../src/ui.ts";
 import { CURRENT_SCHEMA_VERSION, type GlobalDefaults, type ModelRef } from "../src/types.ts";
@@ -1214,7 +1214,7 @@ test("Context advanced stages reader enabled, role, answer cap, and reset with k
     candidates: [model(small), model(medium), model(large)] as never,
     diagnostics: [],
     hasRuntimeError: false,
-    onApply: async () => true,
+    onApply: async () => ({ kind: "applied" }),
     onSaveDefaults: async () => ({ kind: "saved", defaults }),
     onDone: () => undefined,
   });
@@ -1226,6 +1226,9 @@ test("Context advanced stages reader enabled, role, answer cap, and reset with k
     assert.ok(lines.every((line) => visibleWidth(line) <= width));
   }
   terminal.rows = 30;
+  // The context rows are their own section, two → from the first one.
+  panel.handleInput("\x1b[C");
+  panel.handleInput("\x1b[C");
   const wideSettings = panel.render(100);
   assert.ok(
     wideSettings.some((line) => /^\s*(> )?Context protection\s+enforce$/.test(line.trimEnd())),
@@ -1290,7 +1293,7 @@ test("Use global default for Context protection preserves advanced session field
     },
   };
   const terminal = { rows: 30 };
-  let applied: typeof session | undefined;
+  let applied: BranchWrite | undefined;
   const panel = new DelegatePanel({
     tui: { terminal, requestRender: () => undefined } as never,
     theme: {
@@ -1306,9 +1309,9 @@ test("Use global default for Context protection preserves advanced session field
     candidates: [model(small), model(medium), model(large)] as never,
     diagnostics: [],
     hasRuntimeError: false,
-    onApply: async (draft) => {
-      applied = draft;
-      return true;
+    onApply: async (write) => {
+      applied = write;
+      return { kind: "applied" };
     },
     onSaveDefaults: async () => ({ kind: "saved", defaults }),
     onDone: () => undefined,
@@ -1331,7 +1334,9 @@ test("Use global default for Context protection preserves advanced session field
   for (let index = 0; index < 3; index += 1) panel.handleInput("\x1b[A");
   panel.handleInput("\r");
   await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.deepEqual(applied, panel.getDraft());
+  // The document state travels as the branch entry; the advanced fields kept as a session value ride
+  // along in the same draft, and no shared file is part of an Apply.
+  assert.deepEqual(applied?.session, panel.getDraft());
 });
 
 test("the non-interactive editor message lists ContextShunt commands", async () => {

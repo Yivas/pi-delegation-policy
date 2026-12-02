@@ -4,7 +4,6 @@ import {
   type Api,
   type Model,
 } from "@earendil-works/pi-ai";
-import { getBuiltinModels, type BuiltinProvider } from "@earendil-works/pi-ai/providers/all";
 import { ADVISOR_AGENT_NAME, ADVISOR_READ_AGENT_NAME } from "./advisor-executor.ts";
 import {
   ANTHROPIC_ADVISOR_AGENT,
@@ -50,127 +49,6 @@ const ADVISOR_AGENTS: ReadonlySet<string> = new Set([
   ANTHROPIC_ADVISOR_READ_AGENT,
   PROVIDER_EXTENSION_ADVISOR_AGENT,
   PROVIDER_EXTENSION_ADVISOR_READ_AGENT,
-]);
-/**
- * The agents `pi-subagents` ships, copied from its own `BUILTIN_AGENT_NAMES`
- * (`src/agents/builtin-names.js` of the installed build; `agents/*.md` there is the same list). A
- * profile this feature chose to replace is one of these or none at all: any other name is a user or
- * project agent, whose own configuration this policy must never overwrite or refuse. A builtin added
- * by a later build is therefore treated as somebody's agent until this list is updated, which fails
- * towards leaving an agent alone instead of towards replacing it.
- */
-const BUILTIN_AGENTS: ReadonlySet<string> = new Set([
-  "advisor",
-  "claude-code",
-  "claude-code-writer",
-  "codex-exec",
-  "codex-exec-writer",
-  "cursor-agent",
-  "cursor-agent-writer",
-  "delegate",
-  "evidence-auditor",
-  "oracle",
-  "researcher",
-  "reviewer",
-  "scout",
-  "worker",
-]);
-/**
- * What a builtin agent becomes when a reviewed provider extension serves its model. A builtin keeps
- * the tool surface its definition declares or the launch is refused: nothing is widened to the
- * writing profile and nothing it declares is dropped. The sets below are the ones each definition
- * declares in `pi-subagents` 0.89.1 `agents/*.md`.
- *
- * - `worker` declares its tools at `agents/worker.md:10` and `acceptanceRole: writer` at `:5`;
- *   `delegate` declares the same set at `:6` and no `acceptanceRole`, which the host reads as the
- *   light attested level. Both carry exactly the execution profile's tools, so both run it, and a
- *   `delegate` child then accepts at the profile's `writer` level instead of the light one: a
- *   stricter review, never a wider tool set, and it is documented.
- * - `reviewer` declares `read, grep, find, ls, watchdog_diff, contact_supervisor` at
- *   `agents/reviewer.md:4` and `acceptanceRole: read-only` at `:5`, exactly the reader profile, so
- *   it keeps that surface and its read-only acceptance. The profile replaces its prompt (its own
- *   review methodology is `agents/reviewer.md`, and the child runs the reader prompt instead); the
- *   role still supplies the model and thinking. `watchdog_diff` is registered by the host when a
- *   child declares it (`pi-subagents` `src/runs/shared/subagent-prompt-runtime.js:680-686`) and
- *   reports unavailable without a Git baseline (`src/watchdog/diff-tool.js:6`), so declaring it
- *   costs nothing.
- * - `scout` declares `bash` and `write` at `agents/scout.md:4`, `oracle` declares `bash` at `:5` and
- *   a forked default context at `:11`, `evidence-auditor` declares the web tools at `:4`, and
- *   `researcher` declares `write` and the web tools at `:4`. No packaged profile provides those, so
- *   each is refused rather than widened to the writing profile or quietly stripped of what it
- *   declared.
- * - The six external CLI wrappers (`claude-code`, `claude-code-writer`, `codex-exec`,
- *   `codex-exec-writer`, `cursor-agent`, `cursor-agent-writer`) declare a `runner` and no Pi tool
- *   list at all, so a Pi child would replace their runner rather than their tools.
- * - An Advisor is not in this table: a consultation keeps its own profile.
- */
-type BuiltinMapping =
-  | { kind: "execution" }
-  | { kind: "reader" }
-  | { kind: "refuse"; reason: string; readOnly?: boolean };
-/**
- * The aliases the host resolves to a builtin: `agents/worker.md:4` (`developer`, `coder`,
- * `implementer`, `develop`) and `agents/oracle.md:3` (`advisor`). They are refused rather than
- * resolved, because a user or project agent may declare the same alias and this policy cannot see
- * which one the host would pick: the message names the canonical agent instead.
- */
-const BUILTIN_ALIASES: ReadonlyMap<string, string> = new Map([
-  ["developer", "worker"],
-  ["coder", "worker"],
-  ["implementer", "worker"],
-  ["develop", "worker"],
-  ["advisor", "oracle"],
-]);
-const BUILTIN_PROFILE: ReadonlyMap<string, BuiltinMapping> = new Map<string, BuiltinMapping>([
-  ["worker", { kind: "execution" }],
-  ["delegate", { kind: "execution" }],
-  ["reviewer", { kind: "reader" }],
-  [
-    "scout",
-    {
-      kind: "refuse",
-      reason: "it declares bash and write, and no read-only packaged profile provides either",
-    },
-  ],
-  [
-    "oracle",
-    {
-      kind: "refuse",
-      readOnly: true,
-      reason:
-        "it declares bash and a forked default context, and no read-only packaged profile provides bash",
-    },
-  ],
-  [
-    "evidence-auditor",
-    {
-      kind: "refuse",
-      readOnly: true,
-      reason:
-        "it declares the web tools (web_search, fetch_content, get_search_content, source_check), which no packaged profile provides",
-    },
-  ],
-  [
-    "researcher",
-    {
-      kind: "refuse",
-      reason: "it declares write and the web tools, which no packaged profile provides",
-    },
-  ],
-  ...[
-    "claude-code",
-    "claude-code-writer",
-    "codex-exec",
-    "codex-exec-writer",
-    "cursor-agent",
-    "cursor-agent-writer",
-  ].map((agent): [string, BuiltinMapping] => [
-    agent,
-    {
-      kind: "refuse",
-      reason: "it runs an external CLI runner rather than a Pi child with tools",
-    },
-  ]),
 ]);
 /**
  * Keys that carry children. With `action` the host runs a control or management operation, where
@@ -234,8 +112,7 @@ export type LaunchRefusalCode =
   | "shared-model-conflict"
   | "provider-profile";
 /** Closed kinds of correction the guard applies instead of refusing an unambiguous call. */
-export type LaunchCorrectionCode =
-  "level-added" | "advisor-profile" | "provider-profile" | "role-alias";
+export type LaunchCorrectionCode = "level-added" | "advisor-profile" | "role-alias";
 /** One applied correction: what the call stated, what the host now runs, and where. */
 export type LaunchCorrection = {
   code: LaunchCorrectionCode;
@@ -335,17 +212,12 @@ function isOptionalEntry(role: Role): role is OptionalRoleEntryKey {
 }
 
 /**
- * Whether a role's own launch survives this guard: the provider needs no packaged profile this
- * release lacks, and the role's thinking policy still fits the model it resolved to. A refusal that
- * listed a launch it refuses is what invites the retry it answers, so the list is checked, not
- * restated.
+ * Whether a role's own launch survives this guard: its thinking policy still fits the model it
+ * resolved to. A role launch names no agent, so its provider is never a reason to refuse it. A
+ * refusal that listed a launch it refuses is what invites the retry it answers, so the list is
+ * checked, not restated.
  */
 function roleLaunchable(state: RuntimeState, role: Role): boolean {
-  // A role launch names no agent, so the writing profile is the one it would run. The correction mode
-  // is read here because `block` refuses the profile a role launch would need instead of writing it.
-  const correct = (state.launchCorrection ?? DEFAULT_LAUNCH_CORRECTION_MODE) === "correct";
-  const plan = providerProfilePlan(state, reference(roleSetting(state, role)), "", correct);
-  if (plan.kind === "refused") return false;
   const status = state.modelStatuses.get(role);
   // A model this session never resolved is reported as a configuration error of its own, and there
   // is no resolved model to measure the policy against, so the line stays. The rule itself is the
@@ -357,8 +229,8 @@ function roleLaunchable(state: RuntimeState, role: Role): boolean {
 /**
  * The exact launches this policy accepts, so a refusal tells the model how to retry. A role appears
  * only while it could launch: the same guard refuses an optional entry whose model resolved to a
- * non-available status, and any role whose provider needs a packaged profile this release lacks or
- * whose thinking policy its model cannot honour, so listing one would contradict the refusal.
+ * non-available status, and any role whose thinking policy its model cannot honour, so listing one
+ * would contradict the refusal.
  */
 function allowedLines(state: RuntimeState, delegation: boolean): string {
   const lines = [
@@ -745,21 +617,10 @@ function correctAgent(
   };
 }
 
-type ProviderProfilePlan =
-  { kind: "refused"; refusal: Refusal } | { kind: "resolved"; agent?: string };
+type ProviderProfilePlan = { kind: "refused"; refusal: Refusal } | { kind: "resolved" };
 
 function refused(message: string): ProviderProfilePlan {
   return { kind: "refused", refusal: { code: "provider-profile", message } };
-}
-
-/**
- * Whether the host's own catalog serves this provider and model id, which a child resolves without
- * any extension loading it. The generated catalog types take literal ids, so the read is narrowed to
- * the runtime signature: the ids here come from the session. A provider or model the catalog does
- * not carry answers with an empty list, never an error, so no key reaches the lookup unchecked.
- */
-function builtinServes(provider: string, modelId: string): boolean {
-  return getBuiltinModels(provider as BuiltinProvider).some((model) => model.id === modelId);
 }
 
 /**
@@ -785,18 +646,15 @@ function siblingFailure(
 }
 
 /**
- * The profile a child runs when a provider extension serves its model. Three cases, and nothing else:
- * a call that already names a packaged profile must match the provider that profile serves and pass
- * the sibling check at launch; a call naming a user or project agent is never touched, because what
- * that agent loads is its own declaration; a call naming no agent or a builtin one gets the packaged
- * profile its definition fits, or is refused. Advice is never converted, and a provider the host
- * serves natively needs nothing here.
+ * The provider check of one child. Only a launch that names one of this package's profiles is
+ * checked, because that profile loads a fixed package: it must match the model's provider and its
+ * install must be where the child loads it. Every other launch runs as stated, on the extensions the
+ * child inherits, and is never rewritten or refused for its provider.
  */
 function providerProfilePlan(
   state: RuntimeState,
   base: string,
   agent: string,
-  correct: boolean,
 ): ProviderProfilePlan {
   // An Advisor child is a consultation, never execution, but the two profiles that serve an admitted
   // provider still load the sibling package, so their install is checked here too: a consultation
@@ -837,7 +695,6 @@ function providerProfilePlan(
   const separator = base.indexOf("/");
   if (separator <= 0) return { kind: "resolved" };
   const provider = base.slice(0, separator);
-  const modelId = base.slice(separator + 1);
   const reviewed = reviewedPackageFor(provider);
 
   // The package a named profile loads is static frontmatter, so it loads whatever the model is: the
@@ -852,51 +709,10 @@ function providerProfilePlan(
     const why = siblingFailure(state, named.reviewed);
     return why ? refused(why) : { kind: "resolved" };
   }
-  // Any other name is somebody's own agent: this policy may not replace its configuration or refuse
-  // it for a provider that agent declares loading itself. An alias of a builtin is the one name that
-  // is neither, so it is refused below once the provider needs a profile.
-  const alias = BUILTIN_ALIASES.get(agent);
-  if (agent !== "" && !BUILTIN_AGENTS.has(agent) && alias === undefined)
-    return { kind: "resolved" };
-
-  if (!reviewed) {
-    // An extension may register a provider the host already serves: the child resolves the pair from
-    // the host's own catalog and runs the profile it stated, with the ambient extensions the host
-    // loads there, so nothing is missing and nothing is refused. Only a model no catalog carries
-    // needs the packaged profile this release does not have.
-    if (builtinServes(provider, modelId)) return { kind: "resolved" };
-    return (state.extensionProviders ?? []).includes(provider)
-      ? refused(
-          `provider "${provider}" is supplied by an extension in this session, and this release ships no packaged profile for it, so a child cannot resolve "${base}"; use a model from a provider the child loads, or launch an agent of your own that loads "${provider}"`,
-        )
-      : { kind: "resolved" };
-  }
-
-  if (alias !== undefined)
-    return refused(
-      `agent "${agent}" is an alias the host resolves to the builtin "${alias}", and this policy decides a profile by the canonical name; state agent "${alias}" so the packaged profile can be chosen, or launch an agent of your own that loads "${provider}"`,
-    );
-
-  const mapping: BuiltinMapping | undefined =
-    agent === "" ? { kind: "execution" } : BUILTIN_PROFILE.get(agent);
-  if (!mapping)
-    return refused(
-      `this release ships no packaged profile for agent "${agent}", so a child cannot run "${base}"; use a model from a provider the child loads, or launch an agent of your own that loads "${provider}"`,
-    );
-  if (mapping.kind === "refuse")
-    return refused(
-      `agent "${agent}" cannot run "${base}": ${mapping.reason}. Nothing was launched. Keep that work on a model the child loads${mapping.readOnly ? ", which stays read-only" : ""}, or state agent "${reviewed.executionAgent}" if a writing child through the extension is what you intend`,
-    );
-
-  const target = mapping.kind === "execution" ? reviewed.executionAgent : reviewed.readerAgent;
-  const why = siblingFailure(state, reviewed);
-  if (why !== undefined) return refused(why);
-  if (agent === target) return { kind: "resolved" };
-  return correct
-    ? { kind: "resolved", agent: target }
-    : refused(
-        `state agent "${target}", the packaged profile that loads the provider serving "${base}"`,
-      );
+  // Every other launch runs as stated. A child inherits the operator's extensions, so a provider one
+  // of them registers resolves there as it does here, and the host reports its own error when it
+  // does not. Predicting that failure here refused launches that worked.
+  return { kind: "resolved" };
 }
 
 /** What the guard must write for one child, and what it changed. */
@@ -943,15 +759,13 @@ const CORRECTION_REASONS: Record<LaunchCorrectionCode, string> = {
   "role-alias": "role name replaced by its exact model",
   "level-added": "the role's thinking level was missing",
   "advisor-profile": "the model belongs to that Advisor",
-  "provider-profile": "the model's provider is loaded by that packaged profile",
 };
 
-/** The field each correction writes: two of them change the profile, the rest the model. */
+/** The field each correction writes: one changes the profile, the rest the model. */
 const CORRECTION_FIELDS: Record<LaunchCorrectionCode, string> = {
   "role-alias": "model",
   "level-added": "model",
   "advisor-profile": "agent",
-  "provider-profile": "agent",
 };
 
 /**
@@ -1088,16 +902,11 @@ export function inspectSubagentLaunch(
         ? checkAdvisorChild(state, corrected, base, level)
         : checkOrdinaryChild(state, base, level);
     if (why) return refuse(why.code, `${label}${why.message}`, children);
-    // After the model and role checks, so a model no role uses still reports `wrong-model`. This is
-    // the one piece that reads the provider: a model served by an extension needs the packaged
-    // profile that loads it, and the guard is what chooses it, in every launch shape alike.
-    const providerPlan = providerProfilePlan(state, base, corrected, correct);
+    // After the model and role checks, so a model no role uses still reports `wrong-model`. Only a
+    // named packaged profile is checked against the model's provider; nothing is rewritten here.
+    const providerPlan = providerProfilePlan(state, base, corrected);
     if (providerPlan.kind === "refused")
       return refuse(providerPlan.refusal.code, `${label}${providerPlan.refusal.message}`, children);
-    if (providerPlan.agent !== undefined) {
-      plan.plan.agent = providerPlan.agent;
-      plan.plan.corrections.push({ code: "provider-profile", applied: providerPlan.agent });
-    }
     const profile = plan.plan.agent ?? corrected;
     // An Advisor receives the brief the extension writes, never the conversation: a child that asks
     // the host to branch this session would send it to the Advisor's provider, which the policy and

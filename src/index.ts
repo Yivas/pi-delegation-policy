@@ -1791,6 +1791,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       presentedNotice = undefined;
     };
     const configNotice = (state: RuntimeState): ConfigNoticeMessage | undefined => {
+      if (isSubagentChildProcess()) return undefined;
       if (diffedTurn !== userTurn) {
         diffedTurn = userTurn;
         presentedNotice = undefined;
@@ -2021,6 +2022,10 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       completionRecorded = advisorLog.completion("channel-missing");
     };
     const renderPolicy = (ctx: ExtensionContext, state: RuntimeState): string | undefined => {
+      // A subagent child runs a brief, not a conversation with the user: it inherits the operator's
+      // extensions, this one included, so that their providers and prompts work there, and this
+      // policy stays out of it. No policy means the hooks also remove any block a copy carried.
+      if (isSubagentChildProcess()) return undefined;
       const foreground = consultInForeground(state);
       const policy = buildDelegationPolicy(state, { foregroundConsult: foreground });
       advisorLog.policy(policy, {

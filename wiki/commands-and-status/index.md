@@ -85,17 +85,21 @@ value at that scope. `global` is not a mode value, so the two forms cannot be co
 records its own mode keeps it, and a file write the branch overrides says so when it is reported.
 
 There is no separate off shortcut: run `/delegate off` or choose `off` in the editor. Quick commands
-write the session branch directly. **Reset draft to off** only changes the draft until Apply.
+write the session branch directly. **Reset to off** only changes the draft until Apply.
 
 ## 2. Edit the panel
 
-The panel starts with an **Effective policy preview** that summarizes the effective intensity, the
-active preference behavior, the enabled and disabled ordinary roles, exact role bases, and each
-covered role's thinking policy or `:per-run` state. Each setting then occupies one row with its
-effective value, and a single hint block under the list explains the focused row and reports its
-built-in, global, and session sources.
+The settings are grouped in six sections, shown one at a time so the panel stays short: **Delegation**
+(intensity, preference and the three ordinary roles), **Extras** (Visual Design, Vision and Writing),
+**Context**, **Thinking**, **Advisors** and **Guard**. The line under the title names every section and
+brackets the current one. Under it, one line summarizes the effective intensity, the preference
+behavior and which ordinary roles are enabled. Each setting occupies one row with its effective value,
+the four actions sit on one bar under the list, and a single hint block explains the focused row or
+action and reports its built-in, global, and session sources.
 
-Move with `Up` and `Down`; press `Enter` or `Space` to edit. Every model field — Small, Medium,
+Move with `Up` and `Down`, which cross from one section into the next; `Left` and `Right` jump to the
+previous or next section, and move along the action bar when the focus is on it. Press `Enter` or
+`Space` to edit. Every model field — Small, Medium,
 Large, Visual Design, Advisor — starts with two pinned keyboard-selectable rows: **Use global
 default**, described as an exact reference, `disabled`, or `not configured`, and **Disable for this
 session**. A configured Advisor's selector adds a third pinned row, **Content filter: none** or
@@ -116,11 +120,9 @@ actions. Fixed and range are distinguishable from their text, not only from colo
 
 The Advisor rows are **Advisor mode** (inheritance, `off`, `on`, `with-delegation`), **Advisor
 launch** (`role` or `tool`), **Advisor nudge** (`standard`, `strict`, `guard` or `off`) and **Advisor 1**.
-**Advisor nudge** is global, is saved to `delegation-policy.advisor-level.json`, and reads for example
-`Advisor nudge · global  standard`, `Advisor nudge · global  standard · default` when the file sets no
-level, or `Invalid · standard` when it cannot be read, because the level then falls back to `standard`
-and stays active. The label is what says the row is global; the value states the level and, with
-`· default`, that no level is stored. **Advisor 2** appears once Advisor 1 exists and
+**Advisor nudge** reads for example `Advisor nudge  standard`, `Advisor nudge  strict · session` when
+this conversation set it, or `Invalid · standard` when its file cannot be read, because the level then
+falls back to `standard` and stays active. **Advisor 2** appears once Advisor 1 exists and
 **Advisor 3** once Advisor 2 exists. Choosing an `anthropic` model in one of them asks for its
 profile, **Standard** or **Anthropic auth**, and the row shows `· Anthropic auth` when the opt-in
 is set. A model whose provider an extension supplies asks for its provider extension instead, and
@@ -135,14 +137,16 @@ a mode can act.
 
 The panel keeps one explicit draft:
 
-- **Apply changes** or `A` writes the draft to the current branch, and then any shared file the draft
-  changed. A draft that stages one of those files opens a confirmation first: it names every file it
-  would write and takes `Y`, the branch entries are appended before those files so a failed append
-  leaves them untouched, and `Escape` keeps editing. `Enter` never confirms.
-- **Save effective configuration as defaults** updates only the global files and does not apply the
-  session draft. It states what it would promote from this conversation and which shared files it
-  would write, and writes nothing until `Y`; `Escape` keeps editing.
-- **Reset draft to off** makes an off draft with ordinary roles inherited until Apply.
+- **Apply to this conversation** or `A` changes this conversation only: it appends entries to the current branch
+  and never writes a shared file, whatever row changed. A row this conversation sets ends in
+  `· session`. An Apply with nothing to write says **No changes to apply.**
+- **Save as defaults** or `S` is the only action that writes the shared files. It
+  states what it would promote from this conversation and which files it would write, and writes
+  nothing until `Y`; any other key answers that nothing was written yet, and `Escape` keeps editing.
+  After it saves, this branch inherits the new defaults.
+- Admitting a provider extension is stored for every session where you choose it, after its own
+  confirmation, and is never part of Apply.
+- **Reset to off** makes an off draft with ordinary roles inherited until Apply.
 - `Escape` returns from a field editor. Closing a modified draft asks whether to **Keep editing** or
   **Discard changes**.
 
@@ -161,7 +165,7 @@ Terminal too small.
 Resize to continue editing.
 ```
 
-At or above that size, both pinned actions and at least one model row remain visible. The panel never
+At or above that size, the action bar and at least one row remain visible. The panel never
 falls back silently to an unbounded or alternate editor.
 
 ## 4. Apply changes

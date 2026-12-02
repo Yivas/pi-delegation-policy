@@ -111,29 +111,19 @@ digests are not signatures or a sandbox.
 
 ## Execution children that load a provider extension
 
-When the model of an ordinary or optional role is served by an extension, the launch check decides
-between three outcomes, and only the first one loads a package. A provider this release ships a
-packaged profile for runs one of two profiles: the writing one for `worker`, `delegate` and a call
-that names no agent, and the read-only one for `reviewer`. Every other builtin whose declared tools no
-profile matches is refused with the tools it needs, so a read-only review never becomes a child with
-`bash`, `edit` and `write`, and no launch gains a tool it did not declare. A user or project agent is
-never replaced and never refused: what it loads is its own declaration, which this policy cannot
-read. In that first outcome the child runs the package as trusted host code with the tools the
-profile lists and the child's permissions, so it can read files, use the network and reach its own
-accounts. It is not a sandbox. Its `antigravity_acp_permission` tool stays outside the allowlist, and
-an empty `extensions:` keeps ambient extensions out of the child, so the package's own handlers are
-the only extension code there besides the host's runtimes.
+A child launches with the agent it stated, whatever the model's provider, and inherits the
+extensions the host gives children: by default every extension the parent loads, so a provider an
+extension registers resolves there and its handlers run there. Those extensions are trusted host
+code in the child as they are in the parent, with the child's tools and permissions; this is not a
+sandbox. A host setting that restricts what children load (`subagents.defaultExtensions`) can leave
+a provider out, and that launch then fails in the host with its own error; this policy no longer
+predicts or refuses it. This extension itself is inert inside a subagent process: it adds no policy
+block, notice or reminder there.
 
-A provider the host's own builtin catalog also serves is the second outcome: no packaged profile is
-written, the child launches plainly with the profile it stated, and it loads the ambient extensions
-the host loads for any child, so the extension's handlers run there and the empty `extensions:` above
-does not apply to it. Such a child also authenticates and is shaped the way any child on that provider
-is, not by the registering extension, so a provider that depends on its own credential path fails in
-the child's first request with its own error rather than being refused here. The third outcome is a
-provider that is neither served by the catalog nor covered by a packaged profile, which is refused
-before anything launches, and the refusal says so. What this policy cannot see in any of the three is
-whether the child's own load matches: the catalog read is the copy this extension resolves, and the
-parent never inspects the provider code.
+The packaged profiles are used only when a launch names one. Each keeps `extensions:` empty and loads
+its one package through `subagentOnlyExtensions`, so the package's own handlers are the only
+extension code in that child besides the host's runtimes, and its `antigravity_acp_permission` tool
+stays outside the allowlist.
 
 The parent checks the installed sibling, not the code: the managed user install, the package name, an
 unlinked directory with exactly one extension entry inside it, and that your own settings list the

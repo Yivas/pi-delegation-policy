@@ -739,22 +739,26 @@ const extensionCall = () => ({
   task: "t",
   model: `${REVIEWED_PROVIDER}/reviewed-model:high`,
 });
+/** The same model through the packaged profile that loads its package: the case still checked. */
+const profileCall = () => ({
+  agent: EXECUTION_AGENT,
+  task: "t",
+  model: `${REVIEWED_PROVIDER}/reviewed-model:high`,
+});
 
-test("a model a provider extension serves runs the packaged execution profile", () => {
+test("a model a provider extension serves launches as stated, on the extensions the child inherits", () => {
   const active = providerState();
-  // A builtin agent cannot load the provider, so the guard chooses the profile that does and says so.
+  // The child inherits the operator's extensions, so the guard neither rewrites nor refuses it.
   const worker = extensionCall();
   const check = inspectSubagentLaunch(worker, active);
   assert.equal(check.refusal, undefined);
-  assert.equal(worker.agent, EXECUTION_AGENT);
-  assert.deepEqual(check.corrections, [{ code: "provider-profile", applied: EXECUTION_AGENT }]);
-  assert.match(check.note ?? "", /agent → "pi-delegation-policy\.execution-antigravity-acp"/);
-  assert.match(check.note ?? "", /the model's provider is loaded by that packaged profile/);
+  assert.equal(worker.agent, "worker");
+  assert.deepEqual(check.corrections, []);
 
-  // A call that names no agent gets the profile too: nobody else chose one.
+  // A call that names no agent keeps naming none.
   const absent = { task: "t", model: `${REVIEWED_PROVIDER}/reviewed-model:high` };
   assert.equal(inspectSubagentLaunch(absent, providerState()).refusal, undefined);
-  assert.equal((absent as { agent?: string }).agent, EXECUTION_AGENT);
+  assert.equal((absent as { agent?: string }).agent, undefined);
 
   // Naming the profile already is the idempotent case: nothing is written and nothing is noted.
   const correct = {
@@ -769,8 +773,8 @@ test("a model a provider extension serves runs the packaged execution profile", 
   assert.equal(idempotent.note, undefined);
   assert.deepEqual(correct, before);
 
-  // Every launch shape writes the profile where the host reads it: a single child, tasks, a chain
-  // step, a group inside a chain, and a parallel workflow whose model is the call's own.
+  // Every launch shape keeps the agent it stated: tasks, a chain step, a group inside a chain, and a
+  // parallel workflow whose model is the call's own.
   for (const [call, agents] of [
     [
       {
@@ -810,68 +814,43 @@ test("a model a provider extension serves runs the packaged execution profile", 
     const input = structuredClone(call) as Record<string, unknown>;
     const shapeCheck = inspectSubagentLaunch(input, providerState());
     assert.equal(shapeCheck.refusal, undefined, JSON.stringify(call));
-    assert.equal(agents(input), EXECUTION_AGENT, JSON.stringify(call));
-    assert.deepEqual(
-      shapeCheck.corrections.map((correction) => correction.code),
-      ["provider-profile"],
-      JSON.stringify(call),
-    );
+    assert.equal(agents(input), "worker", JSON.stringify(call));
+    assert.deepEqual(shapeCheck.corrections, [], JSON.stringify(call));
   }
 });
 
-// One table, one decision per builtin. A builtin keeps the tool surface its own definition declares,
-// so nothing read-only is widened into bash, edit and write, and nothing loses a tool it declared.
-// `advisor` is not here: it is a consultation and keeps its own profile before this table is read.
-test("every builtin that can execute fits a packaged profile or is refused, never widened", () => {
-  const mapping: Record<string, string | "refused"> = {
-    worker: EXECUTION_AGENT,
-    delegate: EXECUTION_AGENT,
-    reviewer: READER_AGENT,
-    scout: "refused",
-    oracle: "refused",
-    "evidence-auditor": "refused",
-    researcher: "refused",
-    "claude-code": "refused",
-    "claude-code-writer": "refused",
-    "codex-exec": "refused",
-    "codex-exec-writer": "refused",
-    "cursor-agent": "refused",
-    "cursor-agent-writer": "refused",
-  };
-  const reasons: Record<string, RegExp> = {
-    scout: /declares bash and write/,
-    oracle: /declares bash and a forked default context/,
-    "evidence-auditor": /declares the web tools/,
-    researcher: /declares write and the web tools/,
-    "claude-code": /runs an external CLI runner/,
-  };
-  for (const [agent, target] of Object.entries(mapping)) {
+// Every builtin, alias and agent of the operator's runs as stated with any provider: what a child
+// loads is the host's business, and the extensions it inherits are the ones the parent has.
+test("no builtin, alias or own agent is rewritten or refused for its provider", () => {
+  for (const agent of [
+    "worker",
+    "delegate",
+    "reviewer",
+    "scout",
+    "oracle",
+    "evidence-auditor",
+    "researcher",
+    "claude-code",
+    "developer",
+    "coder",
+    USER_AGENT,
+  ]) {
     const input = { agent, task: "t", model: `${REVIEWED_PROVIDER}/reviewed-model:high` };
     const before = structuredClone(input);
     const check = inspectSubagentLaunch(input, providerState());
-    if (target === "refused") {
-      assert.equal(check.refusal?.code, "provider-profile", agent);
-      assert.deepEqual(input, before, `${agent} is refused without being rewritten`);
-      assert.deepEqual(check.corrections, [], agent);
-      assert.match(check.refusal?.message ?? "", /cannot run/, agent);
-      assert.match(check.refusal?.message ?? "", reasons[agent] ?? /external CLI runner/, agent);
-      continue;
-    }
     assert.equal(check.refusal, undefined, agent);
-    assert.equal(input.agent, target, agent);
-    assert.deepEqual(check.corrections, [{ code: "provider-profile", applied: target }], agent);
+    assert.deepEqual(check.corrections, [], agent);
+    assert.deepEqual(input, before, agent);
   }
-  // The reader profile keeps a read-only worker: no writing profile is ever applied to it.
-  const reviewer = {
-    agent: "reviewer",
-    task: "t",
-    model: `${REVIEWED_PROVIDER}/reviewed-model:high`,
-  };
-  const reviewCheck = inspectSubagentLaunch(reviewer, providerState());
-  assert.equal(reviewer.agent, READER_AGENT);
-  assert.notEqual(READER_AGENT, EXECUTION_AGENT);
-  assert.match(reviewCheck.note ?? "", new RegExp(`agent → "${READER_AGENT}"`));
-  // Naming that profile already is the idempotent case.
+  // A provider this package has no profile for at all is treated the same way.
+  const unlisted = { provider: "unlisted-provider", model: "own-model" };
+  const active = state({ small: unlisted });
+  active.modelStatuses.set("small", { kind: "available", model: model(unlisted) as never });
+  active.extensionProviders = ["unlisted-provider"];
+  const own = { agent: "worker", task: "t", model: "unlisted-provider/own-model:high" };
+  assert.equal(inspectSubagentLaunch(own, active).refusal, undefined);
+  assert.equal(own.agent, "worker");
+  // Naming a packaged profile is the one case still checked, and the right one passes as it is.
   const conformant = {
     agent: READER_AGENT,
     task: "t",
@@ -1116,88 +1095,6 @@ test("the Anthropic Advisor profiles are checked against the installed package a
   }
 });
 
-// The host resolves aliases to a builtin itself, but a user agent may declare the same alias and this
-// policy cannot see which one the host would pick: an alias is refused with the canonical name.
-test("a builtin alias is refused with the canonical name to state", () => {
-  for (const [alias, canonical] of [
-    ["developer", "worker"],
-    ["coder", "worker"],
-    ["implementer", "worker"],
-    ["develop", "worker"],
-    ["advisor", "oracle"],
-  ] as const) {
-    const input = { agent: alias, task: "t", model: `${REVIEWED_PROVIDER}/reviewed-model:high` };
-    const before = structuredClone(input);
-    const refused = inspectSubagentLaunch(input, providerState());
-    assert.equal(refused.refusal?.code, "provider-profile", alias);
-    assert.match(refused.refusal?.message ?? "", /is an alias the host resolves to/, alias);
-    assert.ok(refused.refusal?.message.includes(`state agent "${canonical}"`), alias);
-    assert.deepEqual(input, before, alias);
-  }
-  // A native provider needs no profile, so the alias is left exactly as sent.
-  const native = { agent: "developer", task: "t", model: "other/large-model:high" };
-  const nativeCheck = inspectSubagentLaunch(native, providerState());
-  assert.equal(nativeCheck.refusal, undefined);
-  assert.deepEqual(nativeCheck.corrections, []);
-  assert.equal(native.agent, "developer");
-});
-
-// A read-only builtin that cannot fit either profile is told to stay read-only on a provider the
-// child loads before it is told how to become a writing child.
-test("a read-only builtin is offered the read-only way out first", () => {
-  for (const agent of ["oracle", "evidence-auditor"]) {
-    const refused = inspectSubagentLaunch(
-      { agent, task: "t", model: `${REVIEWED_PROVIDER}/reviewed-model:high` },
-      providerState(),
-    );
-    const message = refused.refusal?.message ?? "";
-    assert.match(
-      message,
-      /Keep that work on a model the child loads, which stays read-only/,
-      agent,
-    );
-    assert.ok(
-      message.indexOf("stays read-only") < message.indexOf(EXECUTION_AGENT),
-      `${agent} names the read-only way out before the writing profile`,
-    );
-  }
-});
-
-test("an agent of your own is never replaced and never refused for its provider", () => {
-  // The operator's agent declares its own extensions, so what it loads is its own decision: a
-  // provider this release has no profile for is that agent's business, not this policy's.
-  const unlisted = { provider: "unlisted-provider", model: "own-model" };
-  const active = state({ small: unlisted });
-  active.modelStatuses.set("small", { kind: "available", model: model(unlisted) as never });
-  active.extensionProviders = ["unlisted-provider"];
-  for (const agent of [USER_AGENT, "code-explorer"]) {
-    const input = { agent, task: "t", model: "unlisted-provider/own-model:high" };
-    const before = structuredClone(input);
-    const check = inspectSubagentLaunch(input, active);
-    assert.equal(check.refusal, undefined, agent);
-    assert.deepEqual(check.corrections, [], agent);
-    assert.deepEqual(input, before, agent);
-  }
-  // The same model through a builtin agent is refused, naming the provider and the hole.
-  const builtin = { agent: "worker", task: "t", model: "unlisted-provider/own-model:high" };
-  const refused = inspectSubagentLaunch(builtin, active);
-  assert.equal(refused.refusal?.code, "provider-profile");
-  assert.match(
-    refused.refusal?.message ?? "",
-    /provider "unlisted-provider" is supplied by an extension/,
-  );
-  assert.match(refused.refusal?.message ?? "", /ships no packaged profile for it/);
-  assert.match(
-    refused.refusal?.message ?? "",
-    /an agent of your own that loads "unlisted-provider"/,
-  );
-  assert.deepEqual(builtin, {
-    agent: "worker",
-    task: "t",
-    model: "unlisted-provider/own-model:high",
-  });
-});
-
 // An extension may register a provider the host already serves with its own catalog. The child then
 // resolves `provider/model` without any packaged profile, so nothing is missing and nothing is
 // refused: the extension only shapes the request, which is the child's business, not this policy's.
@@ -1235,24 +1132,19 @@ test("a provider an extension registers and the host also serves needs no packag
     "a served builtin provider is resolved, never rewritten into a packaged profile",
   );
 
-  // A model that provider serves but the catalog does not list still needs the packaged profile this
-  // release lacks: the provider being builtin does not make every model id resolvable.
+  // A model the catalog does not list, such as one from the operator's own models file, launches as
+  // stated too: the child reads the same files and inherits the same extensions.
   const uncatalogued = { provider: SERVED_PROVIDER, model: "not-in-the-catalog" };
   const gap = servedProviderState({ uiDesign: uncatalogued });
   gap.modelStatuses.set("uiDesign", { kind: "available", model: model(uncatalogued) as never });
-  const missing = {
+  const custom = {
     agent: "worker",
     task: "t",
     model: `${SERVED_PROVIDER}/not-in-the-catalog:high`,
   };
-  const gapCheck = inspectSubagentLaunch(missing, gap);
-  assert.equal(gapCheck.refusal?.code, "provider-profile");
-  assert.match(
-    gapCheck.refusal?.message ?? "",
-    /ships no packaged profile for it/,
-    "a model no catalog carries keeps the old refusal",
-  );
-  assert.deepEqual(missing, {
+  const gapCheck = inspectSubagentLaunch(custom, gap);
+  assert.equal(gapCheck.refusal, undefined);
+  assert.deepEqual(custom, {
     agent: "worker",
     task: "t",
     model: `${SERVED_PROVIDER}/not-in-the-catalog:high`,
@@ -1261,17 +1153,9 @@ test("a provider an extension registers and the host also serves needs no packag
 
 // A refusal tells the model how to retry, so it must never advertise the launch it just refused.
 test("a refusal never lists a role launch the same guard refuses", () => {
-  const unreachable = { provider: "unlisted-provider", model: "own-model" };
-  const noProfile = state({ uiDesign: unreachable });
-  noProfile.modelStatuses.set("uiDesign", {
-    kind: "available",
-    model: model(unreachable) as never,
-  });
-  noProfile.extensionProviders = ["unlisted-provider"];
   const unhonoured = state({ thinking: { large: { level: "xhigh" } } });
 
   for (const [active, roleLine, modelText, label] of [
-    [noProfile, /Visual Design: model/, /unlisted-provider/, "no packaged profile"],
     [unhonoured, /Large: model/, /xhigh/, "thinking policy"],
   ] as const) {
     const refusal = inspectSubagentLaunch(
@@ -1319,10 +1203,12 @@ test("a refusal never lists a role launch the same guard refuses", () => {
 test("the sibling check runs at launch, so a package gone after validation is refused", async () => {
   // Validation resolved this package once. Removing it afterwards is exactly the window between
   // that answer and the child's own load, and the launch check has to close it.
-  assert.equal(inspectSubagentLaunch(extensionCall(), providerState()).refusal, undefined);
+  assert.equal(inspectSubagentLaunch(profileCall(), providerState()).refusal, undefined);
   await rm(PROVIDER_MANAGED, { recursive: true, force: true });
   try {
-    const input = extensionCall();
+    // A builtin agent names no package, so the same removal does not refuse it.
+    assert.equal(inspectSubagentLaunch(extensionCall(), providerState()).refusal, undefined);
+    const input = profileCall();
     const before = structuredClone(input);
     const refused = inspectSubagentLaunch(input, providerState());
     assert.equal(refused.refusal?.code, "provider-profile");
@@ -1337,7 +1223,7 @@ test("the sibling check runs at launch, so a package gone after validation is re
   // A profile whose sibling cannot be located at all, because the parent never recorded the pair,
   // fails closed instead of passing.
   const unresolved = inspectSubagentLaunch(
-    extensionCall(),
+    profileCall(),
     providerState({ cwd: undefined, packageRoot: undefined }),
   );
   assert.equal(unresolved.refusal?.code, "provider-profile");
@@ -1345,25 +1231,16 @@ test("the sibling check runs at launch, so a package gone after validation is re
   assert.match(unresolved.refusal?.message ?? "", /reload the session/);
 });
 
-test("block mode refuses the profile it would otherwise apply, and an Advisor keeps its own", () => {
+test("block mode has no provider profile to refuse, and an Advisor keeps its own", () => {
   const blocking = providerState();
   blocking.launchCorrection = "block";
   const input = extensionCall();
   const before = structuredClone(input);
-  const refused = inspectSubagentLaunch(input, blocking);
-  assert.equal(refused.refusal?.code, "provider-profile");
-  assert.ok(refused.refusal?.message.includes(EXECUTION_AGENT));
-  assert.match(
-    refused.refusal?.message ?? "",
-    /the packaged profile that loads the provider serving/,
-  );
-  // A role launch names no profile, so in this mode its model cannot launch either and the list of
-  // allowed launches must not offer it.
-  assert.doesNotMatch(refused.refusal?.message ?? "", /- Small: model/);
+  const passed = inspectSubagentLaunch(input, blocking);
+  assert.equal(passed.refusal, undefined);
   assert.deepEqual(input, before);
-  assert.deepEqual(refused.corrections, []);
-  assert.equal(refused.note, undefined);
-  // The exact profile is not a correction in block mode either: it is already what would run.
+  assert.deepEqual(passed.corrections, []);
+  // Naming the packaged profile is not a correction in block mode either.
   const conformant = inspectionOfBlockingProfile(blocking);
   assert.equal(conformant.refusal, undefined);
 

@@ -18,7 +18,7 @@ It adds one policy to the request in two places — the marked system block, and
 
 It is not a subagent runner. It does not start, route, supervise, or collect delegated work. Only explicit tools reach the authorized host executor: `context_shunt_delegate`, and `consult_advisor` when Advisor launch is `tool`.
 
-While delegation is active or an Advisor is enabled, a launch check runs before any child starts. By default it corrects four unambiguous cases, writes the exact values into the call, and refuses what it cannot settle. One of them is a model a provider extension serves: a provider this release ships a packaged profile for runs that profile, written for `worker`, `delegate` and a call with no agent and read-only for `reviewer`, while a provider the host's own builtin catalog also serves needs none, so its child launches plainly with the profile it stated and loads the ambient extensions the host loads for any child; a provider that is neither, a builtin whose declared tools fit none of the reviewed provider's profiles, or a packaged profile named with another provider's model is refused instead of widened. See [launch check](https://yivas.github.io/pi-delegation-policy/limits-and-privacy/#launch-check) and [execution profiles](https://yivas.github.io/pi-delegation-policy/configuration/#execution-profiles).
+While delegation is active or an Advisor is enabled, a launch check runs before any child starts. By default it corrects three unambiguous cases, writes the exact values into the call, and refuses what it cannot settle. It never rewrites or refuses a launch for the model's provider: a child inherits your extensions, so a model any of them serves works there, and the extensions that shape prompts work there too. Inside a subagent child this policy adds no policy block, notice or reminder. See [launch check](https://yivas.github.io/pi-delegation-policy/limits-and-privacy/#launch-check) and [execution profiles](https://yivas.github.io/pi-delegation-policy/configuration/#execution-profiles).
 
 The block also asks for a brief on every child: the bounded outcome and its owner, the context already decided, the scope, the permissions and the exclusions, how it is verified, what it returns, and when it should stop and ask.
 
@@ -31,7 +31,7 @@ pi install npm:pi-delegation-policy@0.38.0
 
 1. Open `/delegate`, or press `Alt+G`.
 2. Give each role an explicit decision: an exact authenticated `provider/model`, or **Disable for this session**. At least one ordinary role stays enabled.
-3. Choose an intensity and **Apply changes**, then confirm `/delegate status`.
+3. Choose an intensity and **Apply to this conversation** (`A`), then confirm `/delegate status`.
 
 Global defaults live in `~/.pi/agent/delegation-policy.json`, and any branch can override them. Installing or upgrading changes no configuration: a session with no saved intensity starts at `off`.
 
@@ -98,7 +98,7 @@ ContextShunt is a separate opt-in layer, off by default. `observe` records what 
 /delegate context allow TOKEN LINES BYTES     Approve the next blocked read once
 ```
 
-Panel changes stay in a draft until **Apply changes**. The commands above write when they run. Status tokens carry their source, for example `advisor-mode=with-delegation (global)` and `A:OFF`. `D:OFF`, `D:NORM`, `D:AGG`, and `D:ORCH` describe delegation, while `launches=` counts launches by role, so a configured role that never ran stays visible at zero. [Commands and status](https://yivas.github.io/pi-delegation-policy/commands-and-status/) covers the panel keys and the status fields.
+Panel changes stay in a draft until **Apply to this conversation** (`A`), which changes this conversation only. **Save as defaults** (`S`) is the one panel action that writes the shared files. The commands above write when they run. Status tokens carry their source, for example `advisor-mode=with-delegation (global)` and `A:OFF`. `D:OFF`, `D:NORM`, `D:AGG`, and `D:ORCH` describe delegation, while `launches=` counts launches by role, so a configured role that never ran stays visible at zero. [Commands and status](https://yivas.github.io/pi-delegation-policy/commands-and-status/) covers the panel keys and the status fields.
 
 ## Where state lives
 

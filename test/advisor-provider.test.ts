@@ -213,7 +213,7 @@ test("the profile step after an Anthropic model keeps the selected choice visibl
       ] as never,
       diagnostics: [],
       hasRuntimeError: false,
-      onApply: async () => true,
+      onApply: async () => ({ kind: "applied" }),
       onSaveDefaults: async () => ({ kind: "unchanged" }),
       onDone: () => undefined,
     });

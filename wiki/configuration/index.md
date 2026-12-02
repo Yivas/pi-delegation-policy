@@ -58,16 +58,28 @@ branch override. A session `null` wins over a global model, and a session model 
 `null`. A session thinking `null` keeps no policy for that role in the branch even when global
 defaults set one. Sources are reported as `default`, `global`, or `session`.
 
-**Save effective configuration as defaults** copies the effective configuration to the global files,
-including ordinary `null` values, the effective thinking policies, and the configured ContextShunt
-mode even while delegation suspends it. It does not apply the current session draft or change the
-branch, and it names the values it would promote from this conversation before it writes anything: a
-confirmation lists them and every shared file the draft changed, takes `Y` only, and `Escape` keeps
-editing. **Apply changes** asks the same question for the files it would write, and it writes the
-branch entries first: a failed append leaves those files untouched, and a failed file write names
-the branch as already applied and says no later file was written. A role with no effective policy is written without one, never as `null`. `/delegate reset`
+**Apply to this conversation** (`A`) changes this conversation only. It appends entries to the current branch and
+never writes a shared file, whatever row changed. The values that also have a file of their own (the
+optional role entries, the guard rows, launch correction, and the Advisor reading and content-filter
+flags) travel in one branch entry, `pi-delegation-policy:session-overrides`, which every Apply writes
+whole; the nudge level travels in `pi-delegation-policy:advisor-level`. A row whose value comes from
+this conversation ends in `· session`, and **Use global default** drops that value again.
+
+**Save as defaults** (`S`) is the only action that writes the shared files. It
+copies the effective configuration, including ordinary `null` values, the effective thinking
+policies, and the configured ContextShunt mode even while delegation suspends it. Before it writes it
+names the values it promotes and the files it writes, and it takes `Y` only: any other key answers
+“Nothing written yet. Y saves, Esc keeps editing.”, and the question stays answerable on a small
+terminal. It reads each file again just before writing and changes only the keys it saves, so a
+per-model nudge level, or a value another session wrote meanwhile, is kept. After a successful save
+the branch drops its own copies and inherits the new defaults. A role with no effective policy is
+written without one, never as `null`.
+
+Admitting a provider extension is the one choice that is never per conversation: it decides which
+installed code may run, so it is stored for every session where you make it, after its own
+confirmation, and is not part of Apply. `/delegate reset`
 writes `off` for both intensity and Advisor mode and returns the other fields to global inheritance;
-**Reset draft to off** is only a draft until Apply.
+**Reset to off** is only a draft until Apply.
 
 ## Configuration change notice
 
@@ -240,9 +252,10 @@ the global state only. They are refused while the branch owns a family's first s
 belongs to the branch and must not become the shared default. `/delegate … remove` closes the gap, so
 the entry behind the removed one moves up into its slot. Slot 1 of Visual Design is edited in the panel,
 which also offers a row per entry —`Visual Design 2`, `Visual Design 3`, `Vision`, `Vision 2`, `Vision 3`, `Writing`, `Writing 2`,
-`Writing 3`—each of them global. Each family's first row is always offered, so a family can be started from the
-panel, and the rest follow the one before them. Those rows write the sidecar themselves; entry thinking
-stays in the file. `vision 1 …` and `visual-design 1 …` are rejected because a slot number is only `2` or
+`Writing 3`. Each family's first row is always offered, so a family can be started from the
+panel, and the rest follow the one before them. In the panel those rows behave like every other row:
+**Apply** sets the family's whole list for this conversation only, **Use global default** drops it,
+and only **Save** writes the sidecar. Entry thinking stays in the file. `vision 1 …` and `visual-design 1 …` are rejected because a slot number is only `2` or
 `3`.
 
 ### Validation
@@ -572,9 +585,10 @@ own opt-in above and never appears here.
 
 An admission is global and per provider: every Advisor with that provider, in every session, uses
 the package profile `pi-delegation-policy.advisor-provider-extension`, or its reading variant
-`pi-delegation-policy.advisor-provider-extension-read` when that slot may read. **Apply** and
-**Save** both store a changed admission; **Cancel** discards it and **Standard** removes it. The
-file is `~/.pi/agent/delegation-policy.provider-extensions.json`:
+`pi-delegation-policy.advisor-provider-extension-read` when that slot may read. Choosing a package
+opens a confirmation that says it applies to every session; `Enter` or `Space` stores the admission
+at once and `Escape` keeps the one the provider had. It is never part of **Apply**, and **Standard**
+removes it. The file is `~/.pi/agent/delegation-policy.provider-extensions.json`:
 
 ```json
 {
@@ -623,9 +637,11 @@ that gap is not seen ([SECURITY.md](https://github.com/Yivas/pi-delegation-polic
 
 ## Execution profiles {#execution-profiles}
 
-An ordinary or optional role whose model an extension serves needs a child that loads that
-extension, so the launch check chooses the packaged profile itself. The table is code: provider,
-package, the one tool the review details, and the profile.
+A subagent child inherits your extensions, so a role whose model an extension serves needs nothing
+from this policy: the launch runs with the agent it stated and the child loads that extension like
+any other. The packaged profiles below are still shipped for a setup that restricts what children
+load (`subagents.defaultExtensions`): name one explicitly and it loads its package on its own. The
+table is code: provider, package, the one tool the review details, and the profile.
 
 | provider          | package                       | tool                         | writing profile                                  | read-only profile                             |
 | ----------------- | ----------------------------- | ---------------------------- | ------------------------------------------------ | --------------------------------------------- |
@@ -642,56 +658,10 @@ and never run a command, with any tool, the provider's native ones included, whi
 and the tool that returns the answer stay allowed. It is an instruction the model follows, not a
 block ([limits and privacy](/limits-and-privacy/#execution-child)).
 
-What a builtin agent becomes is one table in code, and a builtin keeps the tool surface its own
-definition declares or the launch is refused. Nothing is widened into the writing profile and nothing
-drops a tool it declared. The table is read only for a provider this release ships a packaged profile
-for: a provider the host's own builtin catalog also serves needs none, so its child launches with the
-profile it stated and the table is not consulted:
-
-| builtin                                                                                                       | declared tools                                                             | becomes                                        |
-| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------- |
-| `worker`                                                                                                      | `read, grep, find, ls, bash, edit, write, contact_supervisor`              | writing profile                                |
-| `delegate`                                                                                                    | the same set                                                               | writing profile                                |
-| `reviewer` (read-only)                                                                                        | `read, grep, find, ls, watchdog_diff, contact_supervisor`                  | read-only profile                              |
-| `scout`                                                                                                       | `read, grep, find, ls, bash, write, contact_supervisor`                    | refused: needs `bash` and `write`              |
-| `oracle` (read-only, forked default context)                                                                  | `read, grep, find, ls, bash`                                               | refused: needs `bash`                          |
-| `evidence-auditor` (read-only)                                                                                | `read, web_search, fetch_content, get_search_content, source_check`        | refused: needs the web tools                   |
-| `researcher`                                                                                                  | `read, write, web_search, fetch_content, get_search_content, source_check` | refused: needs `write` and the web tools       |
-| `claude-code`, `claude-code-writer`, `codex-exec`, `codex-exec-writer`, `cursor-agent`, `cursor-agent-writer` | none, they declare an external CLI runner                                  | refused: a Pi child would replace their runner |
-| `advisor`                                                                                                     | its own Advisor profile                                                    | never execution                                |
-
-A call that names no agent gets the writing profile. A call that names one of the two packaged
-profiles is checked too, because the package a profile loads is static frontmatter: naming it with a
-model from another provider, or after its package stopped loading, is refused rather than followed.
-
-The table covers the canonical agent names `pi-subagents` defines. Its aliases (`developer`, `coder`,
-`implementer`, `develop` for `worker`, and `advisor` for `oracle`) are refused with the canonical
-name to state, because the host resolves an alias through whatever agent declares it, and a user or
-project agent may declare the same one; this policy cannot see which one would win, so it never
-rewrites an alias. With a native provider the alias is passed through untouched, as before.
-
-Two properties of the mapping are worth stating exactly. A `delegate` child runs the writing profile,
-which declares `acceptanceRole: writer`, while `delegate` itself declares none and the host reads
-that as the light attested level: the child therefore accepts at the stricter `writer` level, which
-adds review rather than tools. A `reviewer` child runs the read-only profile, and a packaged profile
-replaces the system prompt, so that child uses the read-only profile's prompt instead of the review
-methodology in `pi-subagents`' own `reviewer` definition; its model and thinking still come from the
-role, and its tool set and `acceptanceRole: read-only` are exactly what `reviewer` declares.
-
-Four refusals protect the same boundary. A model whose provider an extension registered in this
-session, that the host's own builtin catalog does not serve and for which no packaged profile
-exists, is refused with the provider id and the two ways out; a served one needs no profile, because
-the child resolves it from that catalog. A reviewed provider whose package the parent cannot resolve
-is refused with the cause. A builtin whose declared tools fit no packaged profile is refused with the
-tools it needs, and the message puts keeping that work on a provider the child loads first, the
-writing profile second, so an intended write is a stated choice instead of a silent widening. A
-builtin alias is refused with the canonical name to state. A user or project agent is never replaced
-and never refused here: what it loads is its own declaration, and this policy cannot see it.
-
-One consequence to know: a launch that named `worker`, `delegate` or `reviewer` now runs a packaged
-profile, so a `subagents.agentOverrides` entry keyed on that agent name no longer applies to it. Copy
-the override under the profile name to keep the tools and skills you gave that agent. For `reviewer`,
-copy it to the read-only profile, never to the writing one.
+A launch that names one of these profiles is the only one checked for its provider, because the
+package a profile loads is static frontmatter: naming it with a model from another provider, or after
+its package stopped loading, is refused rather than followed. No builtin, alias or agent of yours is
+ever rewritten into one of them or refused for its provider.
 
 This is trusted code, not a sandbox. The package identity is checked in this session, and that is the
 only check: the child loads the installed package before it can inspect anything. It can read files,
@@ -707,8 +677,8 @@ before.
 
 ## Launch correction mode {#launch-correction-mode}
 
-While delegation is active, or while an Advisor is enabled, the launch check corrects four
-unambiguous cases instead of refusing them, and tells the agent what it applied. The four cases, and
+While delegation is active, or while an Advisor is enabled, the launch check corrects three
+unambiguous cases instead of refusing them, and tells the agent what it applied. The three cases, and
 the refusals that remain, are listed under [launch check](/limits-and-privacy/#launch-check). Accepted
 role names are `small`, `medium`, `large`, `visual-design`, `ui-design`, `uidesign`, `advisor`,
 `advisor-1`, `advisor-2` and `advisor-3`, case-insensitive. The added level is the role's fixed level,
@@ -717,10 +687,9 @@ role has no policy.
 
 A test mode refuses those cases instead, which keeps the pre-correction behaviour for measurement.
 Set it in `/delegate`, on the **Launch correction** row. `correct` is the default, and `block` is the
-measurement mode. The row is global for every session, not a session setting, and the panel says so
-before you change it. **Apply changes** appends the branch entries first and then stores this value, so
-a failure there stops the step and reports what is already on disk; **Save effective configuration as
-defaults** stores it before its own step; **Cancel** discards the change and leaves the file as it was.
+measurement mode. **Apply** sets it for this conversation only, in the branch's session overrides,
+and the row then ends in `· session`; **Use global default** drops it. **Save as defaults** stores it in the shared file for every session, and **Cancel** discards
+the change.
 
 The panel writes `~/.pi/agent/delegation-policy.launch-correction.json`, whose format is:
 
@@ -761,11 +730,9 @@ change waits until an Advisor consultation answers, and the guard count applies 
 changes nothing in `strict`, `standard` or `off`, it acts in no subagent child, and it holds nothing
 when the session has no valid Advisor and no launcher, because a hold with no way out is worse than
 none. It opens no consultation by itself and passes no rule, so a hard rule stays refused whatever
-the switch says. The row reads `Guard consult first · global  on`, `Guard consult first · global
- off · default`, or `Invalid · off` when the file cannot be read, and `/delegate status` reports it as
-`guard-consult=on (global)`. It has no session copy: **Apply changes** and **Save effective
-configuration as defaults** both write it, and a file this version cannot read is reported instead of
-replaced.
+the switch says. The row reads `Guard consult first  on`, `Guard consult first  on · session` when
+this conversation set it, or `Invalid · off` when the file cannot be read. **Apply** sets it, and the
+two reviewer rows, for this conversation only; **Save as defaults** writes the file, and a file this version cannot read is reported instead of replaced.
 
 **Guard reviewer model** and **Guard reviewer mode** are the optional second opinion for `guard`, in
 user scope only and in that same `delegation-policy.guard.json`. The model row reuses the role model
@@ -934,11 +901,9 @@ revokes no instruction, and it cannot promise to arrive before the first edit. I
 provider like the rest of the request, so it is not a promise about cost or retention, and a note is
 not evidence that a consultation happened.
 
-The row is global for every session, not a session setting, and **Apply changes** appends the branch
-entries first and then stores a changed value, while **Save effective configuration as defaults**
-stores it before its own step and **Cancel** leaves the file as it was. It reads
-`Advisor nudge · global  standard`, or `Advisor nudge · global  standard · default` when the file sets
-no level, or `Invalid · standard` when the file cannot be read, because the level then falls back to
+**Apply** sets the level for this conversation only, as the same branch entry
+`/delegate advisor level` writes, and the row then ends in `· session`; **Save as defaults** writes the file for every session, and **Cancel** leaves it as it was. It
+reads `Advisor nudge  standard`, or `Invalid · standard` when the file cannot be read, because the level then falls back to
 `standard` and stays active, and that fallback is not a value you chose. The file is `~/.pi/agent/delegation-policy.advisor-level.json`, schema 1:
 
 ```json
@@ -1275,7 +1240,11 @@ What it costs and what it does not:
   per Advisor slot, trailing offs dropped. Missing state means no Advisor is flagged; invalid state is
   a diagnostic that flags none and leaves the block active. Older versions ignore it.
 - Session Apply: schema 2 off guard, extension entry, schema-8 companion, then schema-7 delegation
-  commit. The legacy companion remains adjacent to that commit. A failure leaves both axes off.
+  commit. The legacy companion remains adjacent to that commit. A failure leaves both axes off. The
+  values that also have a shared file follow in `pi-delegation-policy:session-overrides`, schema 1,
+  a whole snapshot per Apply where the newest valid entry wins, and the nudge level in
+  `pi-delegation-policy:advisor-level`. Versions up to 0.38.0 ignore the overrides entry, so after
+  a downgrade those values come from the shared files again.
 
 Schema 9 accepts ordered `advisors: [{provider, model}]` with 1–3 entries and inherited
 `advisorLaunch: role|tool`. An omitted list inherits; a list replaces every entry; session
