@@ -89,6 +89,11 @@ import {
 } from "../src/types.ts";
 
 const execFileAsync = promisify(execFile);
+// These cases describe a main session. Run from inside a subagent child, the inherited markers would
+// switch the policy off, so the file clears them for its own process; a case that needs them sets
+// them itself.
+delete process.env.PI_SUBAGENT_CHILD;
+delete process.env.PI_SUBAGENT_RUNNER_PID;
 
 const small: ModelRef = { provider: "example", model: "small" };
 const medium: ModelRef = { provider: "example", model: "medium" };
@@ -4401,7 +4406,7 @@ test("public package contents exclude private planning, tests, archives, and old
   await assert.rejects(readFile(join(process.cwd(), "examples", "project.json"), "utf8"));
 
   const packageJson = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8"));
-  assert.equal(packageJson.version, "0.38.0");
+  assert.equal(packageJson.version, "0.39.0");
   assert.equal(packageJson.private, false);
   assert.equal(packageJson.pi.extensions[0], "./src/index.ts");
   assert.deepEqual(packageJson.pi.subagents.agents, ["./agents"]);

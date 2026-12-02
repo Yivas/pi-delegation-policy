@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.39.0 - 2026-12-02
 
 ### Fixed
 
@@ -12,8 +12,9 @@
   on an extension-wrapped provider, refused until now, launches too. The packaged profiles stay
   available when named.
 - **This policy stays out of subagent children.** Inside a subagent process it adds no policy block,
-  configuration notice or reminder, so a child that inherits every extension runs its brief instead
-  of being told to delegate.
+  configuration notice or reminder, and it holds, refuses or compacts none of the child's tool calls,
+  so a child that inherits every extension runs its brief instead of being told to delegate or
+  stopped by a rule it was never shown.
 - **Apply now changes only the current conversation, for every row.** Before, the optional role
   entries, the Advisor nudge, the guard rows, launch correction and the Advisor reading and filter
   flags had no session value, so **Apply** wrote the same shared file as **Save** and the change
@@ -49,6 +50,8 @@
 - If your Pi settings set `subagents.defaultExtensions`, children load only that list; a model whose
   provider extension is not on it fails in the host. Remove the setting to let children inherit every
   extension, or add the provider's extension to it.
+- A guard row, the nudge level or launch correction set with Apply now lasts for that conversation
+  only. Use **Save as defaults** for a value every session should start with.
 - Versions up to 0.38.0 wrote some of these values to the shared files on Apply. Open `/delegate`
   once and check that the defaults are the ones you want for every session.
 - Going back to 0.38.0 or earlier ignores the new entry, so those values come from the shared files

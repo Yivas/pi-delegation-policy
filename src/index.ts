@@ -3133,6 +3133,9 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       if (event.message.role === "assistant") guardReviewer.noteTurn();
     });
     pi.on("tool_call", async (event, ctx) => {
+      // A subagent child received no policy, so nothing here may hold, refuse or rewrite its calls:
+      // a rule it was never told about would only look like a broken tool.
+      if (isSubagentChildProcess()) return undefined;
       const check =
         event.toolName === "subagent"
           ? inspectSubagentLaunch(event.input, latestRuntime)
@@ -3314,6 +3317,8 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       return shunt.onToolCall(event, settings, isBuiltinTool(pi, event.toolName));
     });
     pi.on("tool_result", async (event, ctx) => {
+      // A child keeps every result as the host reports it, for the same reason.
+      if (isSubagentChildProcess()) return undefined;
       const level = latestRuntime ? taskAdvisorLevel(latestRuntime) : undefined;
       // `standard` counts results, not provenance: its note states what the host reported, so it
       // needs no Advisor and no tool inventory beyond the count.

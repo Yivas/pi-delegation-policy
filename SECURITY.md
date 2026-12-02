@@ -118,7 +118,8 @@ code in the child as they are in the parent, with the child's tools and permissi
 sandbox. A host setting that restricts what children load (`subagents.defaultExtensions`) can leave
 a provider out, and that launch then fails in the host with its own error; this policy no longer
 predicts or refuses it. This extension itself is inert inside a subagent process: it adds no policy
-block, notice or reminder there.
+block, notice or reminder there, and it holds, refuses, rewrites or compacts none of the child's tool
+calls, so the guard rules and ContextShunt do not act in a child.
 
 The packaged profiles are used only when a launch names one. Each keeps `extensions:` empty and loads
 its one package through `subagentOnlyExtensions`, so the package's own handlers are the only
@@ -345,7 +346,7 @@ expected behavior, the observed behavior, and a minimal sanitized configuration.
 
 ## Supported versions
 
-Only the latest published version is supported. Version `0.38.0` supports Pi `0.87.1` or later
+Only the latest published version is supported. Version `0.39.0` supports Pi `0.87.1` or later
 (`>=0.87.1`). Version `0.14.1` supports Pi `0.84.3` or later.
 
 [persistence]: https://yivas.github.io/pi-delegation-policy/configuration/#persistence-and-compatibility

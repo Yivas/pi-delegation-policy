@@ -58,7 +58,8 @@ model cannot honour is not named there.
 
 A subagent child inherits your extensions, this one included, so the providers and prompt extensions
 you use work there too. This policy stays out of the child: inside a subagent process it adds no
-policy block, no configuration notice and no reminder. The host's `subagents.defaultExtensions`
+policy block, no configuration notice and no reminder, and it holds, refuses or compacts none of the
+child's tool calls. The host's `subagents.defaultExtensions`
 setting replaces that inheritance with a fixed list; with it set, a child gets only what the list
 names, so a model whose provider is not on it fails in the host.
 Everything else is refused as before: a child with no model, a model that is not the exact model of

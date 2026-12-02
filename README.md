@@ -8,7 +8,7 @@
   <a href="https://www.npmjs.com/package/pi-delegation-policy"><img src="https://img.shields.io/npm/l/pi-delegation-policy" alt="License on npm"></a>
 </p>
 
-[Documentation](https://yivas.github.io/pi-delegation-policy/) · Version **0.38.0**
+[Documentation](https://yivas.github.io/pi-delegation-policy/) · Version **0.39.0**
 
 Requires Pi `0.87.1` or later (`>=0.87.1`). Version `0.14.1` supports Pi `0.84.3` or later.
 
@@ -18,14 +18,14 @@ It adds one policy to the request in two places — the marked system block, and
 
 It is not a subagent runner. It does not start, route, supervise, or collect delegated work. Only explicit tools reach the authorized host executor: `context_shunt_delegate`, and `consult_advisor` when Advisor launch is `tool`.
 
-While delegation is active or an Advisor is enabled, a launch check runs before any child starts. By default it corrects three unambiguous cases, writes the exact values into the call, and refuses what it cannot settle. It never rewrites or refuses a launch for the model's provider: a child inherits your extensions, so a model any of them serves works there, and the extensions that shape prompts work there too. Inside a subagent child this policy adds no policy block, notice or reminder. See [launch check](https://yivas.github.io/pi-delegation-policy/limits-and-privacy/#launch-check) and [execution profiles](https://yivas.github.io/pi-delegation-policy/configuration/#execution-profiles).
+While delegation is active or an Advisor is enabled, a launch check runs before any child starts. By default it corrects three unambiguous cases, writes the exact values into the call, and refuses what it cannot settle. It never rewrites or refuses a launch for the model's provider: a child inherits your extensions, so a model any of them serves works there, and the extensions that shape prompts work there too. Inside a subagent child this policy adds nothing and checks none of the child's calls. See [launch check](https://yivas.github.io/pi-delegation-policy/limits-and-privacy/#launch-check) and [execution profiles](https://yivas.github.io/pi-delegation-policy/configuration/#execution-profiles).
 
 The block also asks for a brief on every child: the bounded outcome and its owner, the context already decided, the scope, the permissions and the exclusions, how it is verified, what it returns, and when it should stop and ask.
 
 ## Install
 
 ```bash
-pi install npm:pi-delegation-policy@0.38.0
+pi install npm:pi-delegation-policy@0.39.0
 # restart Pi, or run /reload
 ```
 
