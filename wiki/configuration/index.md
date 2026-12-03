@@ -439,11 +439,18 @@ may be live or while a record still holds a run id it cannot settle.
 Continuity uses three lock directories of its own beside the journal, all under the same agent
 directory: `delegation-policy.advisor-threads.json.lock/<parent>` per session,
 `delegation-policy.advisor-threads.json.commit.lock` for each write, and
-`delegation-policy.advisor-threads.json.reclaim.lock` for the short reclamation section. A
-reclamation gate left behind by a crashed process is never reclaimed automatically, so recovery can
-stay blocked until it is cleared by hand; `/delegate advisor threads recover` reports that case and
-changes nothing. Clear it only with every Pi process that uses this configuration stopped and
-confirmed finished: remove `delegation-policy.advisor-threads.json.reclaim.lock`, and a
+`delegation-policy.advisor-threads.json.reclaim.lock` for the short reclamation section. What a
+contender takes is the owner record inside one of them, created exclusively, so a directory left
+without one — by a crash between those two steps or by a removal that failed halfway — is unclaimed
+and the next contender takes it instead of waiting on it forever. Releasing a claim renames the whole
+directory to a tomb and deletes only that; if Windows refuses the rename, it removes only its own
+owner record and tries a non-recursive directory removal, which leaves the directory claimable. A later
+claim cleans inert tombs best-effort, so a failed deletion cannot block the journal. A reclamation
+gate whose recorded owner is gone, or whose record cannot be read, is never
+reclaimed automatically, so recovery can stay blocked until it is cleared by hand; `/delegate
+advisor threads recover` reports that case and changes nothing. Clear it only with every Pi process
+that uses this configuration stopped and confirmed finished: remove
+`delegation-policy.advisor-threads.json.reclaim.lock`, and a
 `delegation-policy.advisor-threads.json.lock/<parent>` whose recorded owner is gone. Never remove a
 lock while a process that uses it may still be running. The locks assume one host and a local
 filesystem, and owner liveness is the only OS signal they use.

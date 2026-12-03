@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **An empty Advisor lock directory no longer blocks every consultation.** A crash between creating a
+  lock directory and writing its owner record, or a recursive removal that failed halfway, left a
+  directory nobody owned, and every later consultation waited on it until it was cleared by hand. The
+  owner record is now what a contender claims, created exclusively, so such a directory is simply
+  unclaimed and the next contender takes it. Releasing a claim renames the directory to a tomb and
+  deletes only that, so a failed deletion leaves inert debris instead of a live lock without an owner.
+  If Windows refuses the rename, release removes only its own owner record and leaves the directory
+  claimable; a later claim cleans inert tombs best-effort. A reclamation gate whose owner is gone, or whose record cannot be read, still needs an operator with
+  every process stopped.
+
 ## 0.39.1 - 2026-12-02
 
 ### Fixed

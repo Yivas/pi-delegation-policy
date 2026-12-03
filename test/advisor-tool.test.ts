@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import fs, { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import fs, {
+  link as hardLink,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -3329,7 +3338,7 @@ test("a revocation while another slot is pending discards an already answered sl
   }
 });
 
-test("concurrent recoverers cannot delete a lock another one just acquired", async () => {
+test("concurrent recoverers never touch a lock a live recoverer is working on", async () => {
   const directory = await mkdtemp(join(tmpdir(), "advisor-reclaim-"));
   const path = join(directory, "threads.json");
   const parentKey = "e".repeat(64);
@@ -3341,9 +3350,9 @@ test("concurrent recoverers cannot delete a lock another one just acquired", asy
     `${JSON.stringify({ owner: "dead-owner", pid: 999_999, startedAt: 1 })}\n`,
   );
   const onlyDeadIsFinished = (owner: { owner: string }) => owner.owner === "dead-owner";
-  // The winner pauses between claiming the reclamation gate and publishing its owner, which is the
-  // window a delayed recoverer must respect. `publishOwner` is the constructor seam the journal
-  // already exposes for that publication; production is unchanged.
+  // The winner publishes its gate owner record and pauses before it enters the section, which is the
+  // window a concurrent recoverer must respect. The seam writes exclusively, as production does, so a
+  // pause can never be mistaken for the right to replace a record.
   let releasePublish!: () => void;
   let gateClaimed!: () => void;
   const claimed = new Promise<void>((resolve) => {
@@ -3355,36 +3364,39 @@ test("concurrent recoverers cannot delete a lock another one just acquired", asy
   const first = new AdvisorThreadJournal(path, {
     ownerFinished: onlyDeadIsFinished,
     publishOwner: async (ownerPath, text) => {
+      await writeFile(ownerPath, text, { flag: "wx", encoding: "utf8", mode: 0o600 });
       if (ownerPath.includes(".reclaim.lock")) {
         gateClaimed();
         await paused;
       }
-      await writeFile(ownerPath, text, "utf8");
     },
   });
   const second = new AdvisorThreadJournal(path, { ownerFinished: onlyDeadIsFinished });
   let winner: Promise<string> | undefined;
+  let waiter: Promise<string> | undefined;
   try {
     // A stale read taken before the gate proves nothing: the removal is decided by the fresh read
-    // inside it, and the loser of the gate never touches anything.
+    // inside it, and only the holder of that claim acts on it.
     const staleRead = await first.lockState(parentKey);
     assert.equal(staleRead.kind, "held");
 
-    // The winner holds the gate with its owner unpublished. A second recoverer must fail closed
-    // instead of deleting or replacing that gate, and the stale victim must still be there.
+    // The winner holds the gate. A second recoverer waits for that live claim instead of removing
+    // the gate or the victim behind it, and the stale victim must still be there.
     winner = first.releaseStaleLock(parentKey);
     await claimed;
-    assert.equal(await second.releaseStaleLock(parentKey), "gate-stale");
+    waiter = second.releaseStaleLock(parentKey);
+    await new Promise((tick) => setTimeout(tick, 30));
     assert.equal((await second.lockState(parentKey)).kind, "held");
     assert.deepEqual(
-      (await readdir(directory)).filter((entry) => entry.includes(".stale-")),
+      (await readdir(`${path}.lock`)).filter((entry) => entry.includes(".stale-")),
       [],
     );
 
-    // Once the owner is published the winner reclaims the victim: the gate and the lock are free
-    // and no tomb is left behind.
+    // Once the winner leaves the section the victim is gone: both recoverers report it released, and
+    // the second finds the lock free instead of removing it twice.
     releasePublish();
     assert.equal(await winner, "released");
+    assert.equal(await waiter, "released");
     assert.equal(await first.gateState(), "free");
     assert.equal((await first.lockState(parentKey)).kind, "free");
     assert.deepEqual(
@@ -3414,21 +3426,24 @@ test("concurrent recoverers cannot delete a lock another one just acquired", asy
     // Never leave the paused publication or a pending reclamation behind, even on a failed check.
     releasePublish();
     await winner?.catch(() => undefined);
+    await waiter?.catch(() => undefined);
     await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 });
 
-test("an orphan or stale reclamation gate is never reclaimed automatically", async () => {
-  for (const kind of ["ownerless", "stale"] as const) {
+test("a stale or unreadable reclamation gate is never reclaimed automatically", async () => {
+  for (const kind of ["malformed", "stale"] as const) {
     const directory = await mkdtemp(join(tmpdir(), `advisor-gate-${kind}-`));
     const path = join(directory, "threads.json");
     const gate = `${path}.reclaim.lock`;
     await mkdir(gate, { recursive: true });
-    if (kind === "stale")
-      await writeFile(
-        join(gate, "owner.json"),
-        `${JSON.stringify({ owner: "dead-gate", pid: 999_999, startedAt: 1 })}\n`,
-      );
+    // A gate with a record nobody can parse and one whose owner is provably gone are the two cases
+    // nothing may reclaim: an empty gate is simply unclaimed and a contender takes it.
+    const gateOwner =
+      kind === "stale"
+        ? `${JSON.stringify({ owner: "dead-gate", pid: 999_999, startedAt: 1 })}\n`
+        : "{owner:";
+    await writeFile(join(gate, "owner.json"), gateOwner);
     // A stale commit lock forces the reclaim path, which is the only path that takes the gate.
     await mkdir(`${path}.commit.lock`, { recursive: true });
     await writeFile(
@@ -3456,12 +3471,7 @@ test("an orphan or stale reclamation gate is never reclaimed automatically", asy
         (await readdir(directory)).filter((entry) => entry.includes(".stale-")),
         [],
       );
-      assert.equal(
-        kind === "stale" ? await readFile(join(gate, "owner.json"), "utf8") : "",
-        kind === "stale"
-          ? `${JSON.stringify({ owner: "dead-gate", pid: 999_999, startedAt: 1 })}\n`
-          : "",
-      );
+      assert.equal(await readFile(join(gate, "owner.json"), "utf8"), gateOwner);
     } finally {
       await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     }
@@ -3484,149 +3494,459 @@ test("an unpublished owner aborts the lock instead of entering the critical sect
     });
     assert.deepEqual(result, { ok: false, code: "journal-write-failed" });
     assert.equal(entered, 0);
-    // The unpublished claim was released, so a working instance can take the lock afterwards.
+    // The claim was never published, so the directory holds nothing and is simply claimable: a
+    // working instance takes it without any removal.
+    assert.deepEqual(await journal.lockState("a".repeat(64)), { kind: "free" });
     const working = new AdvisorThreadJournal(path);
     const after = await working.exclusive("a".repeat(64), async () => "ran");
     assert.deepEqual(after, { ok: true, value: "ran" });
+    // That claim vacated the directory, and neither publication left a temporary record behind.
+    assert.deepEqual(await working.lockState("a".repeat(64)), { kind: "free" });
+    assert.deepEqual(await readdir(`${path}.lock`), []);
   } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 });
 
-test("a failed publication never releases a later claim of the same journal", async () => {
+test("a delayed publication never replaces the successor's owner and never enters", async () => {
   const directory = await mkdtemp(join(tmpdir(), "advisor-publish-overlap-"));
   const path = join(directory, "threads.json");
   const parentKey = "a".repeat(64);
-  const lockDir = join(`${path}.lock`, parentKey);
-  const originalRm = fs.rm;
-  let removalHeld = false;
-  let releaseRemoval!: () => void;
-  let removed!: () => void;
-  const claimRemoved = new Promise<void>((resolve) => {
-    removed = resolve;
+  const ownerPath = join(`${path}.lock`, parentKey, "owner.json");
+  // Production publication creates the record exclusively; the seam models that, so a paused
+  // publication is a claim nobody made rather than a right to replace the one already on disk. The
+  // old failure path that could have released a later claim of the same instance is gone: a failed
+  // publication removes nothing, and a release is bound to the token it published.
+  let delayNext = true;
+  let publicationPaused!: () => void;
+  let releasePublication!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    publicationPaused = resolve;
   });
-  const removalGate = new Promise<void>((resolve) => {
-    releaseRemoval = resolve;
+  const resume = new Promise<void>((resolve) => {
+    releasePublication = resolve;
   });
-  let enteredSecond!: () => void;
-  let releaseSecond!: () => void;
-  const secondEntered = new Promise<void>((resolve) => {
-    enteredSecond = resolve;
-  });
-  const secondGate = new Promise<void>((resolve) => {
-    releaseSecond = resolve;
-  });
-  let failPublication = true;
   const journal = new AdvisorThreadJournal(path, {
-    publishOwner: async (ownerPath, text) => {
-      if (failPublication) {
-        failPublication = false;
-        throw new Error("synthetic owner publication failure");
+    publishOwner: async (target, text) => {
+      if (delayNext && target === ownerPath) {
+        delayNext = false;
+        publicationPaused();
+        await resume;
       }
-      await writeFile(ownerPath, text, "utf8");
+      await writeFile(target, text, { flag: "wx", encoding: "utf8", mode: 0o600 });
     },
   });
   let first: ReturnType<typeof journal.exclusive> | undefined;
   let second: ReturnType<typeof journal.exclusive> | undefined;
+  let releaseHold: () => void = () => undefined;
+  let enteredFirst = 0;
   try {
-    fs.rm = (async (...args: Parameters<typeof fs.rm>) => {
-      const hold = !removalHeld && String(args[0]) === lockDir;
-      if (hold) removalHeld = true;
-      await originalRm(...args);
-      if (hold) {
-        removed();
-        await removalGate;
-      }
-    }) as typeof fs.rm;
-    syncBuiltinESMExports();
-    first = journal.exclusive(parentKey, async () => "first callback must not run");
-    await claimRemoved;
-    // The first claim is gone, but its failure path has not returned yet. The same instance
-    // publishes a second claim and keeps owning its critical section throughout the assertions.
+    first = journal.exclusive(parentKey, async () => {
+      enteredFirst += 1;
+      return "first";
+    });
+    await paused;
+    // The same instance acquires again while its first publication is still delayed: the exclusive
+    // record is the claim, so this acquisition takes the ownerless directory with its own token.
+    let successorEntered!: () => void;
+    const insideSuccessor = new Promise<void>((resolve) => {
+      successorEntered = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      releaseHold = resolve;
+    });
     second = journal.exclusive(parentKey, async () => {
-      enteredSecond();
-      await secondGate;
+      successorEntered();
+      await held;
       return "second";
     });
-    await secondEntered;
-    releaseRemoval();
-    assert.deepEqual(await first, { ok: false, code: "journal-write-failed" });
-    const lockWhileSecondHeld = await journal.lockState(parentKey);
-    const third = await new AdvisorThreadJournal(path).exclusive(parentKey, async () => "ENTERED");
-    assert.deepEqual(
-      third,
-      { ok: false, code: "journal-busy" },
-      `lock was ${lockWhileSecondHeld.kind}`,
-    );
-    assert.equal(lockWhileSecondHeld.kind, "held");
-    releaseSecond();
+    await insideSuccessor;
+    const successorOwner = await readFile(ownerPath, "utf8");
+    releasePublication();
+    // The delayed publication fails on the existing record: it replaces nothing and runs nothing.
+    assert.deepEqual(await first, { ok: false, code: "journal-busy" });
+    assert.equal(enteredFirst, 0);
+    assert.equal(await readFile(ownerPath, "utf8"), successorOwner);
+    assert.equal((await journal.lockState(parentKey)).kind, "held");
+    releaseHold();
     assert.deepEqual(await second, { ok: true, value: "second" });
     assert.deepEqual(await journal.lockState(parentKey), { kind: "free" });
   } finally {
-    releaseRemoval();
-    releaseSecond();
+    releasePublication();
+    releaseHold();
     await Promise.allSettled([first, second]);
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("lock directories left without an owner record are claimable", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-gate-window-"));
+  const path = join(directory, "threads.json");
+  const parentKey = "c".repeat(64);
+  // What a crash between the two steps of a claim, or a removal that failed halfway, leaves behind:
+  // the three lock directories exist and no record claims any of them.
+  await mkdir(join(`${path}.lock`, parentKey), { recursive: true });
+  await mkdir(`${path}.commit.lock`, { recursive: true });
+  await mkdir(`${path}.reclaim.lock`, { recursive: true });
+  const journal = new AdvisorThreadJournal(path);
+  try {
+    assert.deepEqual(await journal.lockState(parentKey), { kind: "free" });
+    assert.equal(await journal.gateState(), "free");
+    const written = await journal.exclusive(parentKey, async (session) => {
+      await session.mutate((latest) =>
+        upsertAdvisorThread(latest, journalRecord(0, "task-cccc-0002"), 2),
+      );
+      return "ran";
+    });
+    assert.deepEqual(written, { ok: true, value: "ran" });
+    // The write landed through the empty commit lock, and the claim vacated its own directory.
+    assert.deepEqual(
+      (await readAdvisorThreads(path)).file.parents[parentKey]?.threads.map(
+        (record) => record.slot,
+      ),
+      [0],
+    );
+    assert.deepEqual(await journal.lockState(parentKey), { kind: "free" });
+    // A second instance takes the same group lock: nothing was left owned behind the first claim.
+    assert.deepEqual(
+      await new AdvisorThreadJournal(path).exclusive(parentKey, async () => "again"),
+      { ok: true, value: "again" },
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("owner publication falls back to exclusive create when a hard link is refused", async () => {
+  for (const code of ["EINVAL", "EACCES", "EBUSY"]) {
+    const directory = await mkdtemp(join(tmpdir(), `advisor-link-${code}-`));
+    const path = join(directory, "threads.json");
+    const parentKey = "a".repeat(64);
+    const journal = new AdvisorThreadJournal(path, {
+      linkOwner: async () => {
+        throw Object.assign(new Error(`synthetic ${code}`), { code });
+      },
+    });
+    try {
+      assert.deepEqual(
+        await journal.exclusive(parentKey, async (session) => {
+          await session.mutate((latest) =>
+            upsertAdvisorThread(latest, journalRecord(0, "task-aaaa-0001"), 2),
+          );
+          return "ran";
+        }),
+        { ok: true, value: "ran" },
+      );
+      assert.deepEqual(await journal.lockState(parentKey), { kind: "free" });
+      assert.deepEqual(await readdir(`${path}.lock`), [], "no temporary owner record is left");
+    } finally {
+      await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    }
+  }
+});
+
+test("a lock directory vacated during publication is retried once", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-link-retry-"));
+  const path = join(directory, "threads.json");
+  const parentKey = "b".repeat(64);
+  let calls = 0;
+  const journal = new AdvisorThreadJournal(path, {
+    linkOwner: async (existingPath, newPath) => {
+      calls += 1;
+      if (calls === 1) throw Object.assign(new Error("directory vacated"), { code: "ENOENT" });
+      await hardLink(existingPath, newPath);
+    },
+  });
+  try {
+    assert.deepEqual(await journal.exclusive(parentKey, async () => "ran"), {
+      ok: true,
+      value: "ran",
+    });
+    assert.equal(calls, 2, "the single ENOENT retry claimed the recreated directory");
+    assert.deepEqual(await journal.lockState(parentKey), { kind: "free" });
+    assert.deepEqual(await readdir(`${path}.lock`), []);
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("an empty reclamation gate is claimed while a dead commit owner is reclaimed", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-empty-gate-"));
+  const path = join(directory, "threads.json");
+  const parentKey = "d".repeat(64);
+  const commitLock = `${path}.commit.lock`;
+  await mkdir(commitLock, { recursive: true });
+  await writeFile(
+    join(commitLock, "owner.json"),
+    `${JSON.stringify({ owner: "dead-commit", pid: 999_999, startedAt: 1 })}\n`,
+  );
+  await mkdir(`${path}.reclaim.lock`, { recursive: true });
+  const journal = new AdvisorThreadJournal(path, {
+    ownerFinished: (owner) => owner.owner === "dead-commit",
+  });
+  try {
+    assert.deepEqual(
+      await journal.exclusive(parentKey, async (session) => {
+        await session.mutate((latest) =>
+          upsertAdvisorThread(latest, journalRecord(0, "task-dddd-0001"), 2),
+        );
+        return "ran";
+      }),
+      { ok: true, value: "ran" },
+    );
+    assert.equal(await journal.gateState(), "free");
+    assert.deepEqual(
+      (await readAdvisorThreads(path)).file.parents[parentKey]?.threads.map((r) => r.slot),
+      [0],
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("the exclusive-create fallback never replaces an existing owner", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-link-existing-"));
+  const path = join(directory, "threads.json");
+  const parentKey = "c".repeat(64);
+  const lockDir = join(`${path}.lock`, parentKey);
+  const ownerPath = join(lockDir, "owner.json");
+  const existing = `${JSON.stringify({ owner: "existing-owner", pid: process.pid, startedAt: 1 })}\n`;
+  await mkdir(lockDir, { recursive: true });
+  await writeFile(ownerPath, existing);
+  const journal = new AdvisorThreadJournal(path, {
+    linkOwner: async () => {
+      throw Object.assign(new Error("unsupported link"), { code: "EINVAL" });
+    },
+  });
+  try {
+    assert.deepEqual(await journal.exclusive(parentKey, async () => "unreachable"), {
+      ok: false,
+      code: "journal-busy",
+    });
+    assert.equal(await readFile(ownerPath, "utf8"), existing);
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("a lock vacates through its owner record when Windows refuses every rename", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-release-fallback-"));
+  const path = join(directory, "threads.json");
+  const parentKey = "e".repeat(64);
+  let renameCalls = 0;
+  const journal = new AdvisorThreadJournal(path, {
+    renameFile: async () => {
+      renameCalls += 1;
+      throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+    },
+  });
+  try {
+    assert.deepEqual(
+      await journal.exclusive(parentKey, async (session) => {
+        await session.mutate((latest) =>
+          upsertAdvisorThread(latest, journalRecord(0, "task-eeee-0001"), 2),
+        );
+        return "ran";
+      }),
+      { ok: true, value: "ran" },
+    );
+    assert.equal(renameCalls, 40, "both the group and commit locks ran the bounded retry");
+    assert.deepEqual(await journal.lockState(parentKey), { kind: "free" });
+    assert.deepEqual(await readdir(`${path}.lock`), []);
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("a malformed owner record fails closed instead of being claimed", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-malformed-"));
+  const path = join(directory, "threads.json");
+  const parentKey = "f".repeat(64);
+  const groupLock = join(`${path}.lock`, parentKey);
+  const commitLock = `${path}.commit.lock`;
+  for (const lockDir of [groupLock, commitLock]) {
+    await mkdir(lockDir, { recursive: true });
+    await writeFile(join(lockDir, "owner.json"), "{owner:");
+  }
+  // A clock that reaches the deadline without a real wait, so the closed failure is observable fast.
+  let tick = 0;
+  const journal = new AdvisorThreadJournal(path, { now: () => (tick += 500) });
+  try {
+    // A record nobody can parse may belong to an actor whose write this reader could not see.
+    assert.deepEqual(await journal.lockState(parentKey), { kind: "held" });
+    assert.deepEqual(await journal.exclusive(parentKey, async () => "unreachable"), {
+      ok: false,
+      code: "journal-busy",
+    });
+    await rm(groupLock, { recursive: true, force: true });
+    assert.deepEqual(
+      await journal.exclusive(parentKey, async (session) => {
+        await session.mutate((latest) =>
+          upsertAdvisorThread(latest, journalRecord(0, "task-ffff-0001"), 2),
+        );
+        return "unreachable";
+      }),
+      { ok: false, code: "journal-write-failed" },
+    );
+    // Nothing was written, and no failed attempt removed a lock path.
+    assert.deepEqual((await readAdvisorThreads(path)).file.parents, {});
+    assert.equal(await readFile(join(commitLock, "owner.json"), "utf8"), "{owner:");
+    assert.equal(await journal.gateState(), "free");
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("releasing a claim renames the lock directory before removing anything", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-release-"));
+  const path = join(directory, "threads.json");
+  const parentKey = "5".repeat(64);
+  const lockDir = join(`${path}.lock`, parentKey);
+  const originalRm = fs.rm;
+  const removed: string[] = [];
+  const tombs: string[] = [];
+  let lockPresentDuringRemoval: boolean | undefined;
+  let refuseTombRemoval = true;
+  try {
+    fs.rm = (async (...args: Parameters<typeof fs.rm>) => {
+      const target = String(args[0]);
+      removed.push(target);
+      if (target.startsWith(`${lockDir}.released-`)) {
+        tombs.push(target);
+        lockPresentDuringRemoval = (await readdir(`${path}.lock`)).includes(parentKey);
+        // A removal Windows refuses leaves the tomb behind: the live path stayed vacated anyway.
+        if (refuseTombRemoval) throw new Error("synthetic tomb removal failure");
+      }
+      return originalRm(...args);
+    }) as typeof fs.rm;
+    syncBuiltinESMExports();
+    const journal = new AdvisorThreadJournal(path);
+    const written = await journal.exclusive(parentKey, async (session) => {
+      await session.mutate((latest) =>
+        upsertAdvisorThread(latest, journalRecord(0, "task-5555-0001"), 2),
+      );
+      return "ran";
+    });
+    assert.deepEqual(written, { ok: true, value: "ran" });
+    assert.equal(tombs.length, 1, "the claim was vacated through a tomb");
+    assert.equal(lockPresentDuringRemoval, false, "the live path is vacated before any removal");
+    assert.ok(!removed.includes(lockDir), "the live group lock path is never removed recursively");
+    assert.ok(
+      !removed.includes(`${path}.commit.lock`),
+      "the live commit lock path is never removed recursively",
+    );
+    assert.deepEqual(await journal.lockState(parentKey), { kind: "free" });
+    const debris = (await readdir(`${path}.lock`)).filter((entry) => entry.includes(".released-"));
+    assert.equal(debris.length, 1, "the refused removal left inert debris only");
+    assert.deepEqual(await readdir(join(`${path}.lock`, debris[0]!)), ["owner.json"]);
+    // Inert debris blocks nothing: the next acquisition writes normally.
+    refuseTombRemoval = false;
+    assert.deepEqual(
+      await new AdvisorThreadJournal(path).exclusive(parentKey, async () => "again"),
+      { ok: true, value: "again" },
+    );
+    assert.deepEqual(
+      (await readAdvisorThreads(path)).file.parents[parentKey]?.threads.map(
+        (record) => record.slot,
+      ),
+      [0],
+    );
+    assert.deepEqual(
+      (await readdir(`${path}.lock`)).filter((entry) => entry.includes(".released-")),
+      [],
+      "the next claim cleaned the previous inert tomb",
+    );
+  } finally {
     fs.rm = originalRm;
     syncBuiltinESMExports();
     await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 });
 
-test("a contender never touches a gate another instance is still publishing", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "advisor-gate-window-"));
+test("each acquisition claims with its own token, even on the same instance", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-claim-token-"));
   const path = join(directory, "threads.json");
-  const commitLock = `${path}.commit.lock`;
-  // A stale commit lock forces the reclaim path, which is where the gate is taken.
-  await mkdir(commitLock, { recursive: true });
-  await writeFile(
-    join(commitLock, "owner.json"),
-    `${JSON.stringify({ owner: "dead-commit", pid: 999_999, startedAt: 1 })}\n`,
-  );
-  let releasePublish!: () => void;
-  let gateClaimed!: () => void;
-  const claimed = new Promise<void>((resolve) => {
-    gateClaimed = resolve;
-  });
-  const paused = new Promise<void>((resolve) => {
-    releasePublish = resolve;
-  });
-  const first = new AdvisorThreadJournal(path, {
-    ownerFinished: (owner) => owner.owner === "dead-commit",
-    publishOwner: async (ownerPath, text) => {
-      if (ownerPath.includes(".reclaim.lock")) {
-        gateClaimed();
-        await paused;
+  const journal = new AdvisorThreadJournal(path);
+  const parentA = "1".repeat(64);
+  const parentB = "2".repeat(64);
+  const claimedToken = async (parentKey: string) =>
+    (
+      JSON.parse(await readFile(join(`${path}.lock`, parentKey, "owner.json"), "utf8")) as {
+        owner: string;
       }
-      await writeFile(ownerPath, text, "utf8");
-    },
-  });
-  const second = new AdvisorThreadJournal(path);
+    ).owner;
   try {
-    const firstRun = first.exclusive("a".repeat(64), async (session) => {
-      await session.mutate((latest) =>
-        upsertAdvisorThread(latest, journalRecord(0, "task-aaaa-0002"), 2),
-      );
-      return "first";
+    const tokens = await journal.exclusive(parentA, async () => {
+      const outer = await claimedToken(parentA);
+      const inner = await journal.exclusive(parentB, async () => claimedToken(parentB));
+      assert.ok(inner.ok);
+      return [outer, inner.ok ? inner.value : ""];
     });
-    await claimed;
-    // The gate exists but its owner is not published yet: the contender must not touch it.
-    const blocked = await second.exclusive("b".repeat(64), async (session) => {
-      await session.mutate((latest) =>
-        upsertAdvisorThread(latest, journalRecord(0, "task-bbbb-0002"), 2),
-      );
-      return "second";
-    });
-    assert.deepEqual(blocked, { ok: false, code: "journal-gate-stale" });
-    assert.equal(await second.gateState(), "ownerless");
-    assert.deepEqual((await readAdvisorThreads(path)).file.parents["b".repeat(64)], undefined);
-    releasePublish();
-    assert.deepEqual(await firstRun, { ok: true, value: "first" });
-    assert.equal(await first.gateState(), "free");
-    // The commit lock was reclaimed through the tomb, so a later writer succeeds.
-    const after = await second.exclusive("b".repeat(64), async () => "second");
-    assert.deepEqual(after, { ok: true, value: "second" });
+    assert.ok(tokens.ok);
+    if (tokens.ok) {
+      const [outer, inner] = tokens.value;
+      assert.match(outer!, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      assert.notEqual(outer, inner);
+    }
+    // Neither claim survives: both directories were vacated by their own acquisition.
+    assert.deepEqual(await journal.lockState(parentA), { kind: "free" });
+    assert.deepEqual(await journal.lockState(parentB), { kind: "free" });
   } finally {
-    releasePublish();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("two concurrent reclaimers remove a dead lock once and lose no journal update", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "advisor-reclaim-once-"));
+  const path = join(directory, "threads.json");
+  const parentKey = "7".repeat(64);
+  const otherKey = "8".repeat(64);
+  const lockDir = join(`${path}.lock`, parentKey);
+  await mkdir(lockDir, { recursive: true });
+  await writeFile(
+    join(lockDir, "owner.json"),
+    `${JSON.stringify({ owner: "dead-owner", pid: 999_999, startedAt: 1 })}\n`,
+  );
+  const originalRm = fs.rm;
+  const staleRemovals: string[] = [];
+  try {
+    fs.rm = (async (...args: Parameters<typeof fs.rm>) => {
+      if (String(args[0]).includes(".stale-")) staleRemovals.push(String(args[0]));
+      return originalRm(...args);
+    }) as typeof fs.rm;
+    syncBuiltinESMExports();
+    const options = { ownerFinished: (owner: { owner: string }) => owner.owner === "dead-owner" };
+    const first = new AdvisorThreadJournal(path, options);
+    const second = new AdvisorThreadJournal(path, options);
+    assert.deepEqual(
+      await Promise.all([first.releaseStaleLock(parentKey), second.releaseStaleLock(parentKey)]),
+      ["released", "released"],
+    );
+    assert.equal(staleRemovals.length, 1, "the dead owner's lock is removed exactly once");
+    // Both recoverers then write their own parent partition: neither update is lost.
+    const write = (journal: AdvisorThreadJournal, key: string, taskToken: string) =>
+      journal.exclusive(key, async (session) => {
+        await session.mutate((latest) =>
+          upsertAdvisorThread(latest, journalRecord(0, taskToken), 2),
+        );
+      });
+    assert.deepEqual(
+      await Promise.all([
+        write(first, parentKey, "task-7777-0001"),
+        write(second, otherKey, "task-8888-0001"),
+      ]),
+      [
+        { ok: true, value: undefined },
+        { ok: true, value: undefined },
+      ],
+    );
+    assert.deepEqual(Object.keys((await readAdvisorThreads(path)).file.parents).sort(), [
+      parentKey,
+      otherKey,
+    ]);
+  } finally {
+    fs.rm = originalRm;
+    syncBuiltinESMExports();
     await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 });

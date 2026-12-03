@@ -2,13 +2,17 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
 import {
   type FileHandle,
+  link,
   lstat,
   mkdir,
   open,
   readFile,
   realpath,
+  readdir,
   rename,
   rm,
+  rmdir,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -117,7 +121,10 @@ export type AdvisorJournalFailure =
   | "journal-busy"
   | "journal-unreadable"
   | "journal-write-failed"
-  /** The reclamation gate is stale, ownerless or unreadable and is never reclaimed automatically. */
+  /**
+   * The reclamation gate holds a provably dead owner or an owner record this reader cannot parse. It
+   * is never reclaimed automatically.
+   */
   | "journal-gate-stale";
 
 export class AdvisorJournalError extends Error {
@@ -492,15 +499,32 @@ export type AdvisorJournalSession = Readonly<{
 /** One write holds the commit lock for a few milliseconds; a waiter gives up after this bound. */
 const COMMIT_LOCK_WAIT_MS = 2_000;
 const COMMIT_LOCK_RETRY_MS = 5;
+/** A release that Windows refuses briefly (an antivirus handle, a slow reader) is retried. */
+const LOCK_RELEASE_ATTEMPTS = 20;
+
+/**
+ * One acquisition's outcome. `claimed` carries the token this acquisition published and nothing else
+ * may act as its owner: a different token on disk means another contender, never a predecessor.
+ */
+type LockClaim = { kind: "claimed"; token: string } | { kind: "taken" };
+
+/**
+ * What a lock directory holds. Only `missing` is claimable: a record this reader cannot parse is
+ * refused everywhere, because it cannot be told apart from one a crashed process left behind.
+ */
+type LockOwnerState =
+  { kind: "missing" } | { kind: "owned"; owner: AdvisorLockOwner } | { kind: "malformed" };
 
 export type AdvisorJournalExclusiveResult<Value> =
   { ok: true; value: Value } | { ok: false; code: AdvisorJournalFailure };
 
 /**
- * The journal and its cross-instance lock. The lock is one atomically created directory per parent,
- * held for the whole consultation group: a second process cannot resume the same thread while the
- * first still owns it. Nothing steals a lock by age, and a reused PID is indistinguishable from a
- * live owner, so recovery stays a deliberate operator action.
+ * The journal and its cross-instance lock. The lock is one directory per parent, held for the whole
+ * consultation group: a second process cannot resume the same thread while the first still owns it.
+ * Creating the owner record inside that directory exclusively is the claim, so a directory left
+ * without one, by a crash between the two steps or by a removal that failed halfway, is unclaimed
+ * and the next contender takes it. Nothing steals a live lock by age, and a reused PID is
+ * indistinguishable from a live owner, so recovery stays a deliberate operator action.
  */
 export class AdvisorThreadJournal {
   private readonly path: string;
@@ -510,6 +534,8 @@ export class AdvisorThreadJournal {
   private readonly pid: number;
   private readonly isOwnerFinished: (owner: AdvisorLockOwner) => boolean;
   private readonly writeOwner: (path: string, text: string) => Promise<void>;
+  private readonly linkOwner: (existingPath: string, newPath: string) => Promise<void>;
+  private readonly renameFile: (oldPath: string, newPath: string) => Promise<void>;
 
   constructor(
     path = getAdvisorThreadsPath(),
@@ -519,8 +545,15 @@ export class AdvisorThreadJournal {
       pid?: number;
       /** Test seam for the OS liveness probe; the default is the ESRCH check below. */
       ownerFinished?: (owner: AdvisorLockOwner) => boolean;
-      /** Test seam for the owner publication that must succeed before a lock is used. */
+      /**
+       * Test seam for the owner publication that claims a lock. It must fail with `EEXIST` instead of
+       * replacing a record that already exists, as the default does.
+       */
       publishOwner?: (path: string, text: string) => Promise<void>;
+      /** Test seam for the atomic hard link that publishes a complete owner record. */
+      linkOwner?: (existingPath: string, newPath: string) => Promise<void>;
+      /** Test seam for the rename that vacates a lock or reclaims a dead one. */
+      renameFile?: (oldPath: string, newPath: string) => Promise<void>;
     } = {},
   ) {
     this.path = path;
@@ -530,8 +563,34 @@ export class AdvisorThreadJournal {
     this.pid = options.pid ?? process.pid;
     this.isOwnerFinished = options.ownerFinished ?? AdvisorThreadJournal.ownerFinished;
     this.writeOwner =
-      options.publishOwner ??
-      ((ownerPath, text) => writeFile(ownerPath, text, { encoding: "utf8", mode: 0o600 }));
+      options.publishOwner ?? ((ownerPath, text) => this.claimOwnerFile(ownerPath, text));
+    this.linkOwner = options.linkOwner ?? link;
+    this.renameFile = options.renameFile ?? rename;
+  }
+
+  /**
+   * Publish one owner record without ever replacing one. The record is complete in a unique
+   * temporary file inside the lock directory and hard-linked onto the owner path, which fails with
+   * `EEXIST` when somebody else claimed first; the temporary file is removed either way. A filesystem
+   * that refuses the link for any other reason uses an exclusive create of the record itself, so a
+   * scanner, network error or unsupported volume cannot turn a working journal into a permanent lock.
+   */
+  private async claimOwnerFile(ownerPath: string, text: string): Promise<void> {
+    const temporaryPath = `${ownerPath}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporaryPath, text, { flag: "wx", encoding: "utf8", mode: 0o600 });
+      try {
+        await this.linkOwner(temporaryPath, ownerPath);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        // EEXIST is another claim; ENOENT means the directory was vacated and the caller retries.
+        // Every other link refusal falls back to the same exclusive create, never to an overwrite.
+        if (code === "EEXIST" || code === "ENOENT") throw error;
+        await writeFile(ownerPath, text, { flag: "wx", encoding: "utf8", mode: 0o600 });
+      }
+    } finally {
+      await unlink(temporaryPath).catch(() => undefined);
+    }
   }
 
   /** The file this journal owns; the operator-facing status reads it without taking a lock. */
@@ -568,8 +627,11 @@ export class AdvisorThreadJournal {
   }
 
   /**
-   * The reclamation gate as an operator sees it. `stale` and `ownerless` both mean the gate will
-   * never be reclaimed automatically and must be removed by hand with every participant stopped.
+   * The reclamation gate as an operator sees it. `free` covers both an absent gate and one left
+   * without an owner record: neither holds anything, and the next contender claims the gate by
+   * creating that record. `stale` and `ownerless` are the gates nothing reclaims automatically — a
+   * provably dead owner, or a record this reader cannot parse — and they must be removed by hand with
+   * every participant stopped.
    */
   async gateState(): Promise<"free" | "held" | "stale" | "ownerless" | "unreadable"> {
     const lockDir = `${this.path}.reclaim.lock`;
@@ -578,11 +640,17 @@ export class AdvisorThreadJournal {
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "ENOENT" ? "free" : "unreadable";
     }
-    const owner = await readLockOwner(lockDir);
-    if (!owner) return "ownerless";
-    return this.isOwnerFinished(owner) ? "stale" : "held";
+    const state = await readLockOwnerState(lockDir);
+    if (state.kind === "missing") return "free";
+    if (state.kind === "malformed") return "ownerless";
+    return this.isOwnerFinished(state.owner) ? "stale" : "held";
   }
 
+  /**
+   * The per-parent lock as an operator sees it. A directory with no owner record is `free`: nobody
+   * claimed it, so a contender claims it instead of waiting. A record this reader cannot parse stays
+   * `held` without an owner, because nothing can prove that lock finished.
+   */
   async lockState(parentKey: string): Promise<AdvisorLockState> {
     const lockDir = join(this.lockRoot, parentKey);
     try {
@@ -592,9 +660,9 @@ export class AdvisorThreadJournal {
         ? { kind: "free" }
         : { kind: "unreadable" };
     }
-    const owner = await readLockOwner(lockDir);
-    // A lock directory without a readable owner is held by something this reader cannot trust.
-    return owner ? { kind: "held", owner } : { kind: "held" };
+    const state = await readLockOwnerState(lockDir);
+    if (state.kind === "missing") return { kind: "free" };
+    return state.kind === "owned" ? { kind: "held", owner: state.owner } : { kind: "held" };
   }
 
   /** True only when the recorded owner process is provably gone; a reused PID reads as alive. */
@@ -611,7 +679,8 @@ export class AdvisorThreadJournal {
   /**
    * Reclaim one parent lock whose owner is provably gone. Every cooperating recoverer takes the
    * global reclamation lock first and re-reads the owner inside it, so a lock another process has
-   * just acquired can never be deleted by a recovery that started earlier. Without that proof the
+   * just acquired can never be deleted by a recovery that started earlier. A lock left without an
+   * owner record is already claimable and is reported released; without proof of a dead owner the
    * answer is `unknown`, never a guess.
    */
   async releaseStaleLock(
@@ -621,14 +690,8 @@ export class AdvisorThreadJournal {
     try {
       return await this.withReclaimLock(async () => {
         const outcome = await this.reclaimVictim(lockDir);
-        if (outcome === "reclaimed") return "released";
+        if (outcome === "reclaimed" || outcome === "free") return "released";
         if (outcome === "live") return "busy";
-        // Nothing was removed: the lock is either already free or it changed under us.
-        try {
-          await lstat(lockDir);
-        } catch (error) {
-          return (error as NodeJS.ErrnoException).code === "ENOENT" ? "released" : "unknown";
-        }
         return "unknown";
       });
     } catch (error) {
@@ -643,26 +706,16 @@ export class AdvisorThreadJournal {
     run: (session: AdvisorJournalSession) => Promise<Value>,
   ): Promise<AdvisorJournalExclusiveResult<Value>> {
     const lockDir = join(this.lockRoot, parentKey);
+    let claim: LockClaim;
     try {
-      await mkdir(this.lockRoot, { recursive: true });
-      await mkdir(lockDir);
-    } catch (error) {
-      return {
-        ok: false,
-        code:
-          (error as NodeJS.ErrnoException).code === "EEXIST"
-            ? "journal-busy"
-            : "journal-write-failed",
-      };
-    }
-    try {
-      await this.publishOwner(lockDir);
+      claim = await this.claimLock(lockDir);
     } catch {
-      // Retire this unpublished claim once, outside the normal release scope. The same journal
-      // may acquire again while rm resolves; its next claim must not reach this call's finally.
-      await rm(lockDir, { recursive: true, force: true }).catch(() => undefined);
+      // The unpublished claim leaves an ownerless directory, which the next contender claims; no
+      // failure path removes a lock path.
       return { ok: false, code: "journal-write-failed" };
     }
+    if (claim.kind === "taken") return { ok: false, code: "journal-busy" };
+    const token = claim.token;
     try {
       const loaded = await readAdvisorThreads(this.path);
       if (loaded.unreadable) throw new AdvisorJournalError("journal-unreadable");
@@ -685,35 +738,98 @@ export class AdvisorThreadJournal {
       if (error instanceof AdvisorJournalError) return { ok: false, code: error.code };
       throw error;
     } finally {
-      // Release only the lock this instance wrote: an identity that changed underneath is left
-      // alone instead of being deleted by name.
-      await this.releaseOwned(lockDir);
+      // Release only the claim this acquisition published: a record that changed underneath is left
+      // alone instead of being vacated by name.
+      await this.releaseOwned(lockDir, token);
     }
   }
 
   /**
-   * Publish this instance's owner record. A lock whose owner was never written must not be used: the
-   * caller releases the directory it just created and fails closed.
+   * Create the lock directory, tolerating the one another contender already created. This is not the
+   * claim: a directory without an owner record belongs to nobody.
    */
-  private async publishOwner(lockDir: string): Promise<void> {
-    await this.writeOwner(
-      join(lockDir, LOCK_OWNER_FILE),
-      `${JSON.stringify({ owner: this.owner, pid: this.pid, startedAt: this.now() })}\n`,
+  private async ensureLockDirectory(lockDir: string): Promise<void> {
+    try {
+      await mkdir(dirname(lockDir), { recursive: true });
+      await mkdir(lockDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST")
+        throw new AdvisorJournalError("journal-write-failed");
+    }
+    // Tombs are already vacated and inert. Cleaning them on a later claim bounds debris after a
+    // failed removal without ever touching a live lock path.
+    const parent = dirname(lockDir);
+    const name = basename(lockDir);
+    const entries = await readdir(parent).catch(() => [] as string[]);
+    await Promise.all(
+      entries
+        .filter(
+          (entry) => entry.startsWith(`${name}.released-`) || entry.startsWith(`${name}.stale-`),
+        )
+        .map((entry) =>
+          rm(join(parent, entry), { recursive: true, force: true }).catch(() => undefined),
+        ),
     );
+  }
+
+  /** Take one lock directory: publishing the exclusive owner record is the claim. */
+  private async claimLock(lockDir: string): Promise<LockClaim> {
+    // One retry covers a predecessor vacating the directory between our mkdir and our publication:
+    // the path is absent again, so recreating it is the same unclaimed state, not a second attempt
+    // at somebody else's lock.
+    for (let attempt = 0; ; attempt += 1) {
+      await this.ensureLockDirectory(lockDir);
+      try {
+        return await this.publishOwner(lockDir);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT" && attempt === 0) continue;
+        throw new AdvisorJournalError("journal-write-failed");
+      }
+    }
+  }
+
+  /** Bound every retry, including the passes where another contender just vacated the path. */
+  private async retryLock(deadline: number, failure: AdvisorJournalFailure): Promise<void> {
+    if (this.now() >= deadline) throw new AdvisorJournalError(failure);
+    await new Promise<void>((resolveWait) => setTimeout(resolveWait, COMMIT_LOCK_RETRY_MS));
+  }
+
+  /**
+   * Claim the lock by publishing this acquisition's owner record. The exclusive publication is the
+   * claim: a successful return means no other record existed, so the fresh token is returned without
+   * a second read that could fail after the lock is already ours.
+   */
+  private async publishOwner(lockDir: string): Promise<LockClaim> {
+    const token = randomUUID();
+    try {
+      await this.writeOwner(
+        join(lockDir, LOCK_OWNER_FILE),
+        `${JSON.stringify({ owner: token, pid: this.pid, startedAt: this.now() })}\n`,
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return { kind: "taken" };
+      throw error;
+    }
+    // The exclusive publication is the claim: a successful return means no other record existed.
+    // Re-reading it would add a failure window after we already own the lock, so the token is
+    // returned directly and every release remains bound to it.
+    return { kind: "claimed", token };
   }
 
   /**
    * Remove one stale victim lock. Only the renamed tomb is deleted, never the original pathname, and
-   * only after the owner was re-read under the gate and is still the dead one. A live or changed
-   * owner is never touched.
+   * only after the owner was re-read under the gate and is still the dead one. A live or unreadable
+   * owner is never touched, and a directory without an owner record is not a victim at all: it is
+   * already claimable.
    */
-  private async reclaimVictim(lockDir: string): Promise<"reclaimed" | "live" | "changed"> {
-    const owner = await readLockOwner(lockDir);
-    if (!owner) return "changed";
-    if (!this.isOwnerFinished(owner)) return "live";
+  private async reclaimVictim(lockDir: string): Promise<"reclaimed" | "live" | "free" | "changed"> {
+    const state = await readLockOwnerState(lockDir);
+    if (state.kind === "missing") return "free";
+    if (state.kind === "malformed") return "changed";
+    if (!this.isOwnerFinished(state.owner)) return "live";
     const tomb = `${lockDir}.stale-${this.owner}-${this.now()}`;
     try {
-      await rename(lockDir, tomb);
+      await this.renameFile(lockDir, tomb);
     } catch {
       return "changed";
     }
@@ -721,53 +837,72 @@ export class AdvisorThreadJournal {
     return "reclaimed";
   }
 
-  /** Remove a lock directory only when its owner record still names this instance. */
-  private async releaseOwned(lockDir: string): Promise<void> {
-    const owner = await readLockOwner(lockDir);
-    if (!owner || owner.owner !== this.owner) return;
-    await rm(lockDir, { recursive: true, force: true }).catch(() => undefined);
+  /**
+   * Vacate a lock this acquisition still owns. The directory is renamed to a unique tomb before
+   * anything is removed and only the tomb is deleted, so a removal that fails halfway leaves inert
+   * debris beside the journal instead of a live lock directory without an owner record. Windows can
+   * refuse the rename briefly while a handle is open, so it is retried with the token re-read each
+   * time: a record that no longer names this acquisition is left alone.
+   */
+  private async releaseOwned(lockDir: string, token: string): Promise<void> {
+    const tomb = `${lockDir}.released-${token}`;
+    let vacated = false;
+    for (let attempt = 0; attempt < LOCK_RELEASE_ATTEMPTS && !vacated; attempt += 1) {
+      const state = await readLockOwnerState(lockDir);
+      if (state.kind !== "owned" || state.owner.owner !== token) return;
+      try {
+        await this.renameFile(lockDir, tomb);
+        vacated = true;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        // A path that is already gone belongs to whoever moved it; any other refusal is permanent.
+        if (code !== "EPERM" && code !== "EBUSY") return;
+        await new Promise<void>((resolveWait) => setTimeout(resolveWait, COMMIT_LOCK_RETRY_MS));
+      }
+    }
+    if (vacated) {
+      await rm(tomb, { recursive: true, force: true }).catch(() => undefined);
+      return;
+    }
+    // Windows can refuse the rename for longer than the retry window. The owner record is the
+    // claim, so removing that one file is a safe last resort: the directory becomes ownerless and
+    // claimable again. `rmdir` is non-recursive and leaves a successor's record untouched if another
+    // contender claimed the directory between the unlink and this call.
+    const state = await readLockOwnerState(lockDir);
+    if (state.kind !== "owned" || state.owner.owner !== token) return;
+    await unlink(join(lockDir, LOCK_OWNER_FILE)).catch(() => undefined);
+    await rmdir(lockDir).catch(() => undefined);
   }
 
   /**
-   * The single reclamation critical section. This gate is never reclaimed, renamed or unlinked by
-   * another actor: a contender that finds it stale, ownerless or unreadable leaves it exactly as it
-   * is and fails closed, because replacing it is what let a delayed contender move a gate another
-   * one had just acquired. `mkdir` is the atomic claim, and the owner record must be published
-   * before anything runs inside the section.
+   * The single reclamation critical section. The exclusive owner record is what serializes
+   * recoverers, so a gate somebody left without one is simply unclaimed and the next contender takes
+   * it: creating that record is the claim, never `mkdir`. This gate itself is never reclaimed,
+   * renamed or unlinked by another actor, because replacing it is what let a delayed contender move a
+   * gate another one had just acquired; a gate with a malformed record, or one whose owner is
+   * provably gone, is left exactly as it is and only an operator with every participant stopped
+   * removes it.
    */
   private async withReclaimLock<Value>(run: () => Promise<Value>): Promise<Value> {
     const lockDir = `${this.path}.reclaim.lock`;
     const deadline = this.now() + COMMIT_LOCK_WAIT_MS;
     for (;;) {
-      let claimed = false;
-      try {
-        await mkdir(dirname(lockDir), { recursive: true });
-        await mkdir(lockDir);
-        claimed = true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST")
-          throw new AdvisorJournalError("journal-write-failed");
-      }
-      if (claimed) {
-        try {
-          await this.publishOwner(lockDir);
-        } catch {
-          // Our own unpublished claim, and no cooperating actor replaces a gate.
-          await rm(lockDir, { recursive: true, force: true }).catch(() => undefined);
-          throw new AdvisorJournalError("journal-write-failed");
-        }
+      const claim = await this.claimLock(lockDir);
+      if (claim.kind === "claimed") {
         try {
           return await run();
         } finally {
-          await this.releaseOwned(lockDir);
+          await this.releaseOwned(lockDir, claim.token);
         }
       }
-      const owner = await readLockOwner(lockDir);
-      if (!owner || this.isOwnerFinished(owner)) {
-        // Stale, ownerless or unreadable: left unchanged. Only an operator with every participant
-        // stopped removes this directory.
-        throw new AdvisorJournalError("journal-gate-stale");
+      const state = await readLockOwnerState(lockDir);
+      // Another contender vacated the gate: the next pass claims it, still inside the deadline.
+      if (state.kind === "missing") {
+        await this.retryLock(deadline, "journal-busy");
+        continue;
       }
+      if (state.kind === "malformed" || this.isOwnerFinished(state.owner))
+        throw new AdvisorJournalError("journal-gate-stale");
       if (this.now() >= deadline) throw new AdvisorJournalError("journal-busy");
       await new Promise<void>((resolveWait) => setTimeout(resolveWait, COMMIT_LOCK_RETRY_MS));
     }
@@ -826,59 +961,78 @@ export class AdvisorThreadJournal {
     const lockDir = `${this.path}.commit.lock`;
     const deadline = this.now() + COMMIT_LOCK_WAIT_MS;
     for (;;) {
-      let claimed = false;
-      try {
-        await mkdir(dirname(lockDir), { recursive: true });
-        await mkdir(lockDir);
-        claimed = true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST")
-          throw new AdvisorJournalError("journal-write-failed");
-      }
-      if (claimed) {
-        try {
-          await this.publishOwner(lockDir);
-        } catch {
-          await rm(lockDir, { recursive: true, force: true }).catch(() => undefined);
-          throw new AdvisorJournalError("journal-write-failed");
-        }
+      const claim = await this.claimLock(lockDir);
+      if (claim.kind === "claimed") {
         try {
           return await run();
         } finally {
-          await this.releaseOwned(lockDir);
+          await this.releaseOwned(lockDir, claim.token);
         }
       }
-      // Reclaiming the shared write lock happens only inside our own live gate, with a fresh read
-      // there, and only through the renamed victim tomb.
-      const outcome = await this.withReclaimLock(() => this.reclaimVictim(lockDir));
-      if (outcome === "reclaimed") continue;
-      if (outcome === "live") {
-        if (this.now() >= deadline) throw new AdvisorJournalError("journal-busy");
-        await new Promise<void>((resolveWait) => setTimeout(resolveWait, COMMIT_LOCK_RETRY_MS));
+      const state = await readLockOwnerState(lockDir);
+      // Another contender vacated the lock: the next pass claims it without taking the gate.
+      if (state.kind === "missing") {
+        await this.retryLock(deadline, "journal-busy");
         continue;
       }
-      // The victim changed under the gate: nothing was removed, so re-read from the top.
-      if (this.now() >= deadline) throw new AdvisorJournalError("journal-write-failed");
-      await new Promise<void>((resolveWait) => setTimeout(resolveWait, COMMIT_LOCK_RETRY_MS));
+      if (state.kind === "owned" && this.isOwnerFinished(state.owner)) {
+        // Reclaiming the shared write lock happens only inside our own live gate, with a fresh read
+        // there, and only through the renamed victim tomb.
+        const outcome = await this.withReclaimLock(() => this.reclaimVictim(lockDir));
+        // `reclaimed` and `free` both leave the path claimable for the next pass.
+        if (outcome === "reclaimed" || outcome === "free") {
+          await this.retryLock(deadline, "journal-busy");
+          continue;
+        }
+        if (outcome === "live") {
+          await this.retryLock(deadline, "journal-busy");
+          continue;
+        }
+        // The victim changed under the gate: nothing was removed.
+        await this.retryLock(deadline, "journal-write-failed");
+        continue;
+      }
+      // A live owner is waited on, and a record this reader cannot parse fails closed here, without
+      // ever touching the directory.
+      await this.retryLock(
+        deadline,
+        state.kind === "owned" ? "journal-busy" : "journal-write-failed",
+      );
     }
   }
 }
 
-/** Reads a lock directory's owner record; absent or malformed means it cannot be trusted. */
-async function readLockOwner(lockDir: string): Promise<AdvisorLockOwner | undefined> {
+/**
+ * Reads a lock directory's owner record. An absent record and an unreadable one are different
+ * answers: only the absent one is claimable, because a record this reader cannot parse may belong to
+ * a cooperating actor whose write it could not see.
+ */
+async function readLockOwnerState(lockDir: string): Promise<LockOwnerState> {
+  let text: string;
   try {
-    const value: unknown = JSON.parse(await readFile(join(lockDir, LOCK_OWNER_FILE), "utf8"));
-    if (
-      isRecord(value) &&
-      typeof value.owner === "string" &&
-      Number.isInteger(value.pid) &&
-      typeof value.startedAt === "number"
-    )
-      return { owner: value.owner, pid: value.pid as number, startedAt: value.startedAt };
-    return undefined;
-  } catch {
-    return undefined;
+    text = await readFile(join(lockDir, LOCK_OWNER_FILE), "utf8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? { kind: "missing" }
+      : { kind: "malformed" };
   }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { kind: "malformed" };
+  }
+  if (
+    isRecord(value) &&
+    typeof value.owner === "string" &&
+    Number.isInteger(value.pid) &&
+    typeof value.startedAt === "number"
+  )
+    return {
+      kind: "owned",
+      owner: { owner: value.owner, pid: value.pid as number, startedAt: value.startedAt },
+    };
+  return { kind: "malformed" };
 }
 
 export type AdvisorAnswerFailure =
