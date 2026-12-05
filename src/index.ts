@@ -94,6 +94,7 @@ import {
 } from "./advisor-async.ts";
 import type { GuardReviewerMode } from "./guard-mode.ts";
 import { classifyToolCall, type ToolCallFacts } from "./state-change.ts";
+import { decideVisionRead, type VisionEntryRef } from "./vision-read.ts";
 import {
   ADVISOR_QUESTION_MAX_BYTES,
   composeAdvisorContext,
@@ -1033,6 +1034,59 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
     // Consultation results this task already read: the host can report the same result twice, and a
     // call counts once whichever launcher read it.
     const readConsults = new Set<string>();
+    // The image reads this session already retained, by normalized path: an image is retained once,
+    // and the same path read again passes. It lives as long as the session does, because the repeat a
+    // retained read asks for may come after the task that was refused has ended.
+    const retainedVisionReads = new Set<string>();
+    /**
+     * The Vision entries this configuration holds, in preference order. An entry counts as usable only
+     * when the host registry resolved it, which is the same condition a launch needs; a missing status
+     * has been validated by nothing and therefore cannot see.
+     */
+    const visionEntries = (state: RuntimeState): VisionEntryRef[] =>
+      optionalRoleEntryKeys("vision").flatMap((key) => {
+        const reference = state.effective[key];
+        if (reference === undefined) return [];
+        const policy = state.effective.thinking[key];
+        return [
+          {
+            provider: reference.provider,
+            model: reference.model,
+            ...(policy !== undefined && "level" in policy ? { level: policy.level } : {}),
+            usable: state.modelStatuses.get(key)?.kind === "available",
+          },
+        ];
+      });
+    /**
+     * The refusal an image read gets when a usable Vision entry serves another model: one nudge, said
+     * once per path, that sends the vision work to the entry the user chose. Nothing here may decide
+     * wrongly twice: a failure of this advice leaves the read exactly as the host sent it.
+     */
+    const retainedVisionRead = (
+      state: RuntimeState | undefined,
+      event: ToolCallEvent,
+      facts: ToolCallFacts,
+      child: boolean,
+      cwd: string,
+    ): { block: true; reason: string } | undefined => {
+      try {
+        if (state === undefined) return undefined;
+        const decision = decideVisionRead({
+          toolName: event.toolName,
+          path: facts.kind === "read" ? facts.path : undefined,
+          cwd,
+          platform: process.platform,
+          delegationActive: state.effective.intensity !== "off" && !hasRuntimeError(state),
+          child,
+          mainModel: state.mainModel,
+          entries: visionEntries(state),
+          retained: retainedVisionReads,
+        });
+        return decision.action === "pass" ? undefined : { block: true, reason: decision.reason };
+      } catch {
+        return undefined;
+      }
+    };
     // The background consultations of this task: the runs the host handed back, by run id, with the
     // Advisor profiles a completion has to come from. A completion that arrives for another task or
     // another session is dropped, and the first decision a run gets is its only one.
@@ -2852,6 +2906,9 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       // A child the host starts for a consultation of the session that ended is not this one's.
       consultationCalls.clear();
       consultationSlots.clear();
+      // A retained image read belongs to the session that retained it: the conversational one has
+      // ended, so its paths are nobody's here.
+      retainedVisionReads.clear();
       // A task ends by settling, by a branch move or by shutdown, and each of those writes its own
       // record. A start that still found a task open would have no reason to state, so it closes the
       // task without inventing one; the docs promise the three reasons and not exhaustiveness.
@@ -2886,6 +2943,8 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       // The branch moved, so the consultations of the branch it left belong to nobody here.
       consultationCalls.clear();
       consultationSlots.clear();
+      // An image retained into the branch the session left is not an answer for this branch.
+      retainedVisionReads.clear();
       // The earlier calls of the task belong to the branch the session left. Closing the task drops
       // them, so the gate decides nothing on a state nobody remembers, and the record says the branch
       // moved instead of leaving the task out of the log.
@@ -3175,6 +3234,15 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       const consultationChild = isConsultationChild(event, ctx.cwd);
       const child = isSubagentChildProcess();
       const observed = child ? undefined : observation;
+      // An image the main agent opens with `read` while a usable Vision entry serves another model is
+      // retained once, so the vision work goes to the entry the user chose. This decides before the
+      // reviewer records a head and before a read counts as observed: a retained call is neither a
+      // head of the trajectory nor a file this task already read.
+      const visionRead = retainedVisionRead(latestRuntime, event, facts, child, ctx.cwd);
+      if (visionRead) {
+        countTaskToolCall(event, undefined, false, true);
+        return visionRead;
+      }
       // Every call of a `guard` task with a reviewer is remembered as a head for its trajectory: the
       // tool and the head of its target, never a result. No other level and no session without a
       // reviewer pays for that, and a child session has no reviewer at all.

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **An image the main agent reads itself is retained once.** While delegation is active and a usable
+  Vision entry serves another model, the first `read` of an image is refused, and the refusal names
+  the first usable entry as `provider/model:LEVEL`, this exact path and what to extract from it, so
+  the vision work becomes a subagent call to the model you chose. The second read of the same path
+  passes. It is a nudge, not a barrier: only the `read` tool, only `.png`, `.jpg`, `.jpeg`, `.webp`,
+  `.gif`, `.bmp`, `.tif` and `.tiff` (never `.svg`), one nudge per normalized path per session, no
+  nudge when the main model is itself a configured Vision entry, when no entry resolved, or when
+  delegation is off or broken. A failure of the decision leaves the read alone. The retained paths are
+  dropped on a new session or a branch move, and no configuration key, schema version or setting
+  changed.
+
 ## 0.39.2 - 2026-12-03
 
 ### Fixed

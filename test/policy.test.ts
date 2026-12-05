@@ -4523,6 +4523,7 @@ test("public package contents exclude private planning, tests, archives, and old
     "src/state-change.ts",
     "src/types.ts",
     "src/ui.ts",
+    "src/vision-read.ts",
   ].sort();
   assert.deepEqual(files, expected);
 

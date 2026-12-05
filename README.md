@@ -54,6 +54,8 @@ The policy weighs task fit and then picks the least costly enabled role that can
 
 Visual Design, Vision and Writing are optional, hold up to three models each, and stay outside the cheapest-role comparison. A configured role adds a rule per family and a line per entry, and the block states which models the host reports as able to read images.
 
+An image the main agent opens itself with `read` is retained once while delegation is active and a usable Vision entry serves another model: the refusal names the first usable entry as `provider/model:LEVEL` and asks for a subagent call that hands it this exact path and what to extract. It is a nudge, not a barrier: only the `read` tool, only the extensions `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.tif` and `.tiff` (never `.svg`), one nudge per path per session, and the repeat passes when you asked the main agent to read it yourself or the Vision launch failed. Images that arrive any other way — pasted into the conversation, opened by a child, or through a tool this extension does not classify — are outside it.
+
 Thinking is unset by default, or a fixed level, or an inclusive range. Advisor thinking is not a setting, and the level chosen for one run is never stored. The [configuration reference](https://yivas.github.io/pi-delegation-policy/configuration/#roles-and-validation) covers entries, sidecars, and validation.
 
 ## Advisor
