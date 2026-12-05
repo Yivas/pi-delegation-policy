@@ -21,6 +21,7 @@ import {
   ADVISOR_AGENT_NAME,
   ADVISOR_TOOL_AGENT_NAME,
   advisorAgentName,
+  type AdvisorSlotPlan,
 } from "../src/advisor-executor.ts";
 import {
   ANTHROPIC_ADVISOR_AGENT,
@@ -2278,6 +2279,9 @@ test("a failed third global replacement restores the exact previous three-file s
   }
 });
 
+/** The neutral directory a slot of the admitted provider launches in; the session's is `/synthetic`. */
+const ADVISOR_NEUTRAL_CWD = "/synthetic-neutral-advisor";
+
 const PROVIDER_PROFILES = [
   {
     providerExtension: "anthropic-auth" as const,
@@ -2329,6 +2333,8 @@ for (const version of ["0.76.1", "0.83.1"] as const) {
       const directory = await mkdtemp(join(tmpdir(), "advisor-profile-"));
       const executor = new AdvisorExecutor({
         journal: new AdvisorThreadJournal(join(directory, "threads.json")),
+        // The admitted profile runs outside the project, so this slot needs that directory.
+        advisorCwd: () => ADVISOR_NEUTRAL_CWD,
         loader: async () => ({
           ...modules,
           resolveSubagentLaunchContract: async (input) => {
@@ -2405,6 +2411,139 @@ for (const version of ["0.76.1", "0.83.1"] as const) {
     }
   });
 }
+
+/**
+ * Tool launch with two slots: one Advisor on the admitted provider and one ordinary Advisor. The
+ * provider's runtime reads the workspace rules of the directory its child runs in, so that slot alone
+ * runs in the neutral directory, and preflight, request and the contract check agree on it. The
+ * synthetic host derives `contract.roots.cwd` from the preflight directory, so a slot whose values
+ * disagreed would be refused before any request; a session with no such directory leaves that slot
+ * unavailable and launches the rest.
+ */
+test("the admitted provider's Advisor keeps its neutral directory and the others the session's", async () => {
+  const modules = await fakeModules("valid");
+  const original = modules.resolveSubagentLaunchContract;
+  const admittedExtension = resolve(
+    dirname(
+      fileURLToPath(
+        new URL("../agents/pi-delegation-policy.advisor-provider-extension.md", import.meta.url),
+      ),
+    ),
+    "../..",
+    REVIEWED_PACKAGE.package,
+  );
+  const preflights: Payload[] = [];
+  const loader = async () => ({
+    ...modules,
+    resolveSubagentLaunchContract: async (input: unknown) => {
+      const fields = input as Payload;
+      preflights.push(fields);
+      const agent = fields.agent as string;
+      const admitted = agent === PROVIDER_EXTENSION_ADVISOR_AGENT;
+      const resolved = (await original(input)) as { contract: Payload };
+      const contract = resolved.contract;
+      contract.agent = {
+        ...(contract.agent as Payload),
+        name: agent,
+        localName: agent,
+        filePath: fileURLToPath(
+          new URL(
+            admitted
+              ? "../agents/pi-delegation-policy.advisor-provider-extension.md"
+              : "../agents/pi-delegation-policy.advisor-tool.md",
+            import.meta.url,
+          ),
+        ),
+      };
+      const tools = contract.tools as Payload;
+      tools.configuredExtensions = admitted ? [admittedExtension] : [];
+      tools.extensionArgs = admitted ? ["prompt-runtime", admittedExtension] : ["prompt-runtime"];
+      return resolved;
+    },
+  });
+  const slot = (index: number, agent: string, provider: string, id: string): AdvisorSlotPlan => ({
+    kind: "launch" as const,
+    slot: index,
+    model: `${provider}/${id}`,
+    fingerprint: {
+      provider,
+      model: id,
+      thinking: "low" as const,
+      profile: agent,
+      admission: "",
+      packageVersion: "0.27.0",
+      epoch: 0,
+    },
+    request: {
+      question: "synthetic question",
+      brief: "synthetic brief",
+      context: "fresh" as const,
+      ...(agent === PROVIDER_EXTENSION_ADVISOR_AGENT
+        ? { providerExtension: "admitted" as const }
+        : {}),
+      model: { provider, id, thinking: "low" as const },
+      availableModels: [{ provider, id, fullId: `${provider}/${id}` }],
+    },
+  });
+  const slots = [
+    slot(0, PROVIDER_EXTENSION_ADVISOR_AGENT, "antigravity-acp", "synthetic-model"),
+    slot(1, ADVISOR_TOOL_AGENT_NAME, "example", "second"),
+  ];
+  const consult = { question: "synthetic question", brief: "synthetic brief" };
+  const directory = await mkdtemp(join(tmpdir(), "advisor-neutral-cwd-"));
+  const bus = new Bus();
+  bus.respond = (request) => bus.finish(request);
+  const executor = new AdvisorExecutor({
+    journal: new AdvisorThreadJournal(join(directory, "threads.json")),
+    advisorCwd: () => ADVISOR_NEUTRAL_CWD,
+    loader,
+  });
+  try {
+    const group = await executor.execute(
+      { slots, consult, task: { parentKey: "b".repeat(64), taskToken: "synthetic-task-ws-01" } },
+      { cwd: "/synthetic", sessionId: "synthetic-session", events: bus },
+      undefined,
+      () => undefined,
+    );
+    assert.equal(group.summary, "complete");
+    const preflightOf = (agent: string) => preflights.find((fields) => fields.agent === agent);
+    assert.equal(preflightOf(PROVIDER_EXTENSION_ADVISOR_AGENT)?.cwd, ADVISOR_NEUTRAL_CWD);
+    assert.equal(preflightOf(ADVISOR_TOOL_AGENT_NAME)?.cwd, "/synthetic");
+    const requestOf = (agent: string) => bus.requests.find((request) => request.agent === agent);
+    assert.equal(requestOf(PROVIDER_EXTENSION_ADVISOR_AGENT)?.cwd, ADVISOR_NEUTRAL_CWD);
+    assert.equal(requestOf(ADVISOR_TOOL_AGENT_NAME)?.cwd, "/synthetic");
+    executor.close();
+
+    // A session that has no such directory reports that slot alone as unavailable.
+    const emptyBus = new Bus();
+    emptyBus.respond = (request) => emptyBus.finish(request);
+    const empty = new AdvisorExecutor({
+      journal: new AdvisorThreadJournal(join(directory, "threads-empty.json")),
+      loader,
+    });
+    try {
+      const group2 = await empty.execute(
+        { slots, consult, task: { parentKey: "b".repeat(64), taskToken: "synthetic-task-ws-02" } },
+        { cwd: "/synthetic", sessionId: "synthetic-session", events: emptyBus },
+        undefined,
+        () => undefined,
+      );
+      assert.equal(group2.summary, "partial");
+      assert.equal(group2.slots[0]?.status, "unavailable");
+      assert.match(group2.slots[0]?.detail ?? "", /neutral directory/);
+      assert.equal(group2.slots[0]?.dispatched, undefined);
+      assert.equal(group2.slots[1]?.status, "complete");
+      assert.deepEqual(
+        emptyBus.requests.map((request) => request.agent),
+        [ADVISOR_TOOL_AGENT_NAME],
+      );
+    } finally {
+      empty.close();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
 
 // ---------------------------------------------------------------------------------------------
 // Advisor continuity: the public boundary for a second turn, the private journal and the RPC.

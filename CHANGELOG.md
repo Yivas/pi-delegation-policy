@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Fixed
+
+- **An Advisor served by `antigravity-acp` no longer reads the project's own rules.** That provider
+  opens its session with the working directory of the child, and the runtime behind it reads the
+  workspace rules of that directory, so a consultation carried `AGENTS.md` and every other project
+  instruction file on top of the brief this extension writes. The two packaged Advisor profiles of an
+  admitted provider, `pi-delegation-policy.advisor-provider-extension` and its reading variant, now run
+  in a neutral directory: created once per session outside every hook, `0700` where the filesystem
+  honours a mode, canonicalized once, and written into that child's own `cwd` by the launch check in
+  `role` launch and used as the host directory of that slot in `tool` launch. The correction is applied
+  with the launch correction mode off too, because it corrects nothing the caller did wrong, and it
+  names one new correction code, `advisor-neutral-cwd`. A session that could not create the directory
+  refuses that launch alone, with `advisor-neutral-cwd-unavailable` (`role`) or that slot as
+  unavailable (`tool`); nothing else changes directory. What it buys is the project's rules only: the
+  runtime keeps its global rules and skills, its native tools (writing and commands included) are still
+  there bounded only by the profile's rule, its own file reads are not confined to that directory, and
+  a task for such an Advisor has to name absolute paths. The execution and reading profiles of that
+  provider, the ordinary Advisors and Anthropic's opt-in keep the session's directory.
+
 ### Added
 
 - **An image the main agent reads itself is retained once.** While delegation is active and a usable

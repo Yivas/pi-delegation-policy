@@ -21,6 +21,7 @@ import {
   reviewedPackageFor,
 } from "./advisor-provider-extension.ts";
 import { locateSiblingPackage } from "./provider-package.ts";
+import { usesNeutralAdvisorWorkspace } from "./advisor-workspace.ts";
 import { DEFAULT_LAUNCH_CORRECTION_MODE } from "./launch-correction-mode.ts";
 import {
   enabledOrdinaryRoles,
@@ -114,10 +115,12 @@ export type LaunchRefusalCode =
   | "advisor-mismatch"
   | "advisor-off"
   | "advisor-fork-context"
+  | "advisor-neutral-cwd-unavailable"
   | "shared-model-conflict"
   | "provider-profile";
 /** Closed kinds of correction the guard applies instead of refusing an unambiguous call. */
-export type LaunchCorrectionCode = "level-added" | "advisor-profile" | "role-alias";
+export type LaunchCorrectionCode =
+  "level-added" | "advisor-profile" | "advisor-neutral-cwd" | "role-alias";
 /** One applied correction: what the call stated, what the host now runs, and where. */
 export type LaunchCorrection = {
   code: LaunchCorrectionCode;
@@ -726,6 +729,8 @@ type ChildPlan = {
   model?: string;
   /** The corrected profile, or undefined when the call's own value is used. */
   agent?: string;
+  /** The directory this child must run in, or undefined when the call's own value is used. */
+  cwd?: string;
   /** The ordinary role the call named, whose own policy binds the level. */
   role?: Role;
   corrections: LaunchCorrection[];
@@ -764,13 +769,16 @@ const CORRECTION_REASONS: Record<LaunchCorrectionCode, string> = {
   "role-alias": "role name replaced by its exact model",
   "level-added": "the role's thinking level was missing",
   "advisor-profile": "the model belongs to that Advisor",
+  "advisor-neutral-cwd":
+    "the runtime of this Advisor's provider reads the workspace rules of the directory the child runs in, so this Advisor runs in a neutral one; name absolute paths in its task",
 };
 
-/** The field each correction writes: one changes the profile, the rest the model. */
+/** The field each correction writes: one changes the profile, the rest the model or the directory. */
 const CORRECTION_FIELDS: Record<LaunchCorrectionCode, string> = {
   "role-alias": "model",
   "level-added": "model",
   "advisor-profile": "agent",
+  "advisor-neutral-cwd": "cwd",
 };
 
 /**
@@ -925,6 +933,25 @@ export function inspectSubagentLaunch(
         `${label}an Advisor runs in fresh context with its brief; remove context "fork" from this call`,
         children,
       );
+    // The runtime behind an admitted provider reads the workspace rules of the directory the child
+    // runs in, so those profiles run in the neutral directory this session created instead of the
+    // project. It is written whatever the call stated and whatever the correction mode is, because it
+    // corrects nothing the caller did wrong; and a profile that must run there is refused rather than
+    // launched in the project when this session has no such directory. The causes above come first, so
+    // a call with another defect still reports that one.
+    if (usesNeutralAdvisorWorkspace(profile)) {
+      const neutral = state.advisorCwd;
+      if (neutral === undefined)
+        return refuse(
+          "advisor-neutral-cwd-unavailable",
+          `${label}an Advisor of this provider runs outside the project, and this session has no neutral directory to run it in; reload the session and retry`,
+          children,
+        );
+      if (child.entry.cwd !== neutral) {
+        plan.plan.cwd = neutral;
+        plan.plan.corrections.push({ code: "advisor-neutral-cwd", applied: neutral });
+      }
+    }
     plans.push(plan.plan);
   }
 
@@ -948,6 +975,7 @@ export function inspectSubagentLaunch(
       child.model = plan.model;
     }
     if (plan.agent !== undefined) child.entry!.agent = plan.agent;
+    if (plan.cwd !== undefined) child.entry!.cwd = plan.cwd;
     // A single-child call needs no index, and a shared model belongs to the call, not to a child.
     corrections.push(
       ...plan.corrections.map((correction) =>

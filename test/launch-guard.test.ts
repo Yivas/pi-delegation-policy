@@ -713,6 +713,9 @@ const AGENT_DIR_BEFORE = process.env.PI_CODING_AGENT_DIR;
 const PROVIDER_AGENT_DIR = await mkdtemp(join(tmpdir(), "launch-guard-provider-"));
 process.env.PI_CODING_AGENT_DIR = PROVIDER_AGENT_DIR;
 const PROVIDER_MANAGED = await writeSiblingPackage(PROVIDER_AGENT_DIR);
+// The neutral directory the Advisors of an admitted provider run in: a value the guard only compares,
+// never a directory this file creates.
+const ADVISOR_NEUTRAL_DIR = join(PROVIDER_AGENT_DIR, "advisor-neutral");
 const PROVIDER_PLUGIN_ROOT = join(
   PROVIDER_AGENT_DIR,
   "npm",
@@ -731,6 +734,7 @@ function providerState(overrides: Partial<RuntimeState> = {}): RuntimeState {
   current.extensionProviders = [REVIEWED_PROVIDER];
   current.cwd = process.cwd();
   current.packageRoot = PROVIDER_PLUGIN_ROOT;
+  current.advisorCwd = ADVISOR_NEUTRAL_DIR;
   return { ...current, ...overrides };
 }
 
@@ -899,6 +903,7 @@ test("the Advisor profiles that load the sibling are checked at launch like any 
     // The slot's flag is what resolves the reading profile, and the check runs on the profile the
     // child will actually run: one admission, two profiles worth checking.
     current.advisorRead = read ? [true] : [];
+    current.advisorCwd = ADVISOR_NEUTRAL_DIR;
     current.advisorEntries = [
       {
         index: 0,
@@ -1322,4 +1327,227 @@ test("a reading Advisor is refused when the call asks the host to branch the ses
     ).refusal,
     undefined,
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// The neutral directory of an admitted provider's Advisors. Their runtime reads the workspace rules
+// of the directory the child runs in, so those two profiles run outside the project. What that buys
+// is only the project's rules: the runtime keeps its global ones, its native tools and its own file
+// reads, so a brief for such an Advisor has to name absolute paths.
+// ---------------------------------------------------------------------------------------------
+/** The Advisor served through the admission every case here uses. */
+const neutralAdvisorModel = { provider: REVIEWED_PROVIDER, model: "neutral-advisor" };
+
+function neutralState(overrides: Partial<RuntimeState> = {}): RuntimeState {
+  const current = providerState();
+  current.admissions = {
+    [REVIEWED_PROVIDER]: { package: REVIEWED_PACKAGE_NAME, version: "1.0.0" },
+  };
+  current.advisorEntries = [
+    {
+      index: 0,
+      setting: neutralAdvisorModel,
+      status: { kind: "available", model: model(neutralAdvisorModel) as never },
+      errors: [],
+    },
+  ];
+  return { ...current, ...overrides };
+}
+
+/** One Advisor launch of that provider, as a call states it. */
+const neutralCall = (agent: string): Record<string, unknown> => ({
+  agent,
+  task: "q",
+  model: `${REVIEWED_PROVIDER}/neutral-advisor:high`,
+});
+
+test("an Advisor of an admitted provider runs in the neutral directory, and the note says why", () => {
+  const input = neutralCall(PROVIDER_EXTENSION_ADVISOR_AGENT);
+  const check = inspectSubagentLaunch(input, neutralState());
+  assert.equal(check.refusal, undefined);
+  assert.equal(input.cwd, ADVISOR_NEUTRAL_DIR, "the child carries the neutral directory");
+  assert.deepEqual(check.corrections, [
+    { code: "advisor-neutral-cwd", applied: ADVISOR_NEUTRAL_DIR },
+  ]);
+  assert.match(check.note ?? "", /cwd → "/);
+  assert.match(check.note ?? "", /workspace rules/);
+  assert.match(check.note ?? "", /absolute paths/);
+});
+
+test("the reading profile of that provider runs in the neutral directory too", () => {
+  const active = neutralState();
+  active.advisorRead = [true];
+  const input = neutralCall(PROVIDER_EXTENSION_ADVISOR_READ_AGENT);
+  const check = inspectSubagentLaunch(input, active);
+  assert.equal(check.refusal, undefined);
+  assert.equal(input.cwd, ADVISOR_NEUTRAL_DIR);
+  assert.deepEqual(check.corrections, [
+    { code: "advisor-neutral-cwd", applied: ADVISOR_NEUTRAL_DIR },
+  ]);
+});
+
+test("an ordinary Advisor keeps the directory the call states", () => {
+  const input: Record<string, unknown> = {
+    agent: ADVISOR_AGENT_NAME,
+    task: "q",
+    model: "advice/advisor-model:medium",
+    cwd: "/stated",
+  };
+  const check = inspectSubagentLaunch(input, state());
+  assert.equal(check.refusal, undefined);
+  assert.equal(input.cwd, "/stated");
+  assert.deepEqual(check.corrections, []);
+  assert.equal(check.note, undefined);
+});
+
+test("the execution and reading profiles of that provider keep the directory", () => {
+  for (const agent of [EXECUTION_AGENT, READER_AGENT]) {
+    const input: Record<string, unknown> = {
+      agent,
+      task: "t",
+      model: `${REVIEWED_PROVIDER}/reviewed-model:high`,
+      cwd: "/stated",
+    };
+    const check = inspectSubagentLaunch(input, neutralState());
+    assert.equal(check.refusal, undefined, agent);
+    assert.equal(input.cwd, "/stated", agent);
+    assert.deepEqual(check.corrections, [], agent);
+  }
+});
+
+test("the Anthropic opt-in keeps the directory the call states", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "launch-guard-neutral-anthropic-"));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = directory;
+  const managed = join(directory, "npm", "node_modules", ANTHROPIC_PROVIDER_PACKAGE);
+  try {
+    await mkdir(managed, { recursive: true });
+    await writeFile(
+      join(managed, "package.json"),
+      JSON.stringify({
+        name: ANTHROPIC_PROVIDER_PACKAGE,
+        version: "9.9.9",
+        pi: { extensions: ["./index.js"] },
+      }),
+    );
+    await writeFile(join(managed, "index.js"), "export default function () {}\n");
+    await writeFile(
+      join(directory, "settings.json"),
+      JSON.stringify({ packages: [`npm:${ANTHROPIC_PROVIDER_PACKAGE}@3.4.3`] }),
+    );
+    const optIn = {
+      provider: "anthropic",
+      model: "claude",
+      providerExtension: "anthropic-auth" as const,
+    };
+    const current = state({ advisors: [optIn] });
+    current.cwd = process.cwd();
+    current.packageRoot = join(directory, "npm", "node_modules", "pi-delegation-policy");
+    current.advisorCwd = ADVISOR_NEUTRAL_DIR;
+    current.advisorEntries = [
+      {
+        index: 0,
+        setting: optIn,
+        status: { kind: "available", model: model(optIn) as never },
+        errors: [],
+      },
+    ];
+    const input: Record<string, unknown> = {
+      agent: ANTHROPIC_ADVISOR_AGENT,
+      task: "q",
+      model: "anthropic/claude:high",
+      cwd: "/stated",
+    };
+    const check = inspectSubagentLaunch(input, current);
+    assert.equal(check.refusal, undefined);
+    assert.equal(input.cwd, "/stated");
+    assert.deepEqual(check.corrections, []);
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("only the Advisor child of a parallel call receives the neutral directory", () => {
+  const input: Record<string, unknown> = {
+    workflow: "parallel",
+    cwd: "/stated-top",
+    args: {
+      tasks: [
+        neutralCall(PROVIDER_EXTENSION_ADVISOR_AGENT),
+        {
+          agent: "worker",
+          task: "t",
+          model: `${REVIEWED_PROVIDER}/reviewed-model:high`,
+          cwd: "/stated-child",
+        },
+      ],
+    },
+  };
+  const check = inspectSubagentLaunch(input, neutralState());
+  assert.equal(check.refusal, undefined);
+  const tasks = (input.args as { tasks: Array<Record<string, unknown>> }).tasks;
+  assert.equal(tasks[0]?.cwd, ADVISOR_NEUTRAL_DIR, "the Advisor runs outside the project");
+  assert.equal(tasks[1]?.cwd, "/stated-child", "the other child keeps its own directory");
+  assert.equal(input.cwd, "/stated-top", "no directory is ever shared for the whole call");
+  assert.deepEqual(check.corrections, [
+    { code: "advisor-neutral-cwd", applied: ADVISOR_NEUTRAL_DIR, child: 1 },
+  ]);
+});
+
+test("a child already stating the neutral directory is left alone", () => {
+  const input = { ...neutralCall(PROVIDER_EXTENSION_ADVISOR_AGENT), cwd: ADVISOR_NEUTRAL_DIR };
+  const check = inspectSubagentLaunch(input, neutralState());
+  assert.equal(check.refusal, undefined);
+  assert.equal(input.cwd, ADVISOR_NEUTRAL_DIR);
+  assert.deepEqual(check.corrections, []);
+  assert.equal(check.note, undefined);
+});
+
+test("the neutral directory is written with the launch correction off", () => {
+  const input = neutralCall(PROVIDER_EXTENSION_ADVISOR_AGENT);
+  const check = inspectSubagentLaunch(input, neutralState({ launchCorrection: "block" }));
+  assert.equal(check.refusal, undefined);
+  assert.equal(input.cwd, ADVISOR_NEUTRAL_DIR);
+  assert.deepEqual(check.corrections, [
+    { code: "advisor-neutral-cwd", applied: ADVISOR_NEUTRAL_DIR },
+  ]);
+  // The same mode still refuses a model no role uses: this is not a second, softer setting.
+  assert.equal(
+    inspectSubagentLaunch(
+      { agent: "worker", task: "t", model: "example/other-model:high" },
+      neutralState({ launchCorrection: "block" }),
+    ).refusal?.code,
+    "wrong-model",
+  );
+});
+
+test("a session without a neutral directory refuses only that launch", () => {
+  const active = neutralState({ advisorCwd: undefined });
+  const input = neutralCall(PROVIDER_EXTENSION_ADVISOR_AGENT);
+  const refused = inspectSubagentLaunch(input, active);
+  assert.equal(refused.refusal?.code, "advisor-neutral-cwd-unavailable");
+  assert.match(refused.refusal?.message ?? "", /neutral directory/);
+  assert.equal(input.cwd, undefined, "a refused call is never rewritten");
+  assert.deepEqual(refused.corrections, []);
+  // The session keeps working for everything that does not need that directory.
+  const worker: Record<string, unknown> = {
+    agent: "worker",
+    task: "t",
+    model: `${REVIEWED_PROVIDER}/reviewed-model:high`,
+  };
+  assert.equal(
+    inspectSubagentLaunch(worker, neutralState({ advisorCwd: undefined })).refusal,
+    undefined,
+  );
+  assert.equal(worker.cwd, undefined);
+  // An ordinary Advisor of a session with no such directory is not affected by that absence.
+  const ordinary: Record<string, unknown> = {
+    agent: ADVISOR_AGENT_NAME,
+    task: "q",
+    model: "advice/advisor-model:medium",
+  };
+  assert.equal(inspectSubagentLaunch(ordinary, state()).refusal, undefined);
+  assert.equal(ordinary.cwd, undefined);
 });

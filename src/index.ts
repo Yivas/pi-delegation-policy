@@ -52,6 +52,7 @@ import { registerChildExtensions, type AgentLaunchEventBus } from "./agent-launc
 import { readAdvisorExtensions, setAdvisorChildExtensions } from "./advisor-extensions.ts";
 import { admissionFor } from "./provider-admissions.ts";
 import { ANTHROPIC_PROVIDER_PACKAGE } from "./advisor-provider-extension.ts";
+import { acceptsConsultationChildCwd, createAdvisorWorkspace } from "./advisor-workspace.ts";
 import {
   enabledRoles,
   inspectSubagentLaunch,
@@ -998,6 +999,12 @@ export type PiDelegationPolicyOptions = {
   advisorLog?: AdvisorLog;
   advisorJournal?: AdvisorThreadJournal;
   advisorResume?: (events: AgentLaunchEventBus) => AdvisorResumeClient;
+  /**
+   * The neutral directory the Advisors of an admitted provider run in, instead of the one this
+   * extension creates. `null` stands for a session that could not create one, which is the only way
+   * a test can exercise that lane.
+   */
+  advisorWorkspaceDir?: string | null;
 };
 
 export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}) {
@@ -1007,9 +1014,18 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
     // policy, the guard, ContextShunt and the Advisor journal stay out of it. A foreground child sets
     // no marker, and each hook still checks before acting.
     const childProcess = isSubagentChildProcess();
+    // The directory the Advisors of an admitted provider run in: their runtime reads the workspace
+    // rules of the directory the child runs in, so a consultation that ran in the project would carry
+    // its instruction files. A child process creates none, and a session recreation after the system
+    // cleaned it up is the one place `ensure` runs; nothing on a launch path touches the filesystem.
+    const advisorWorkspace = createAdvisorWorkspace(
+      options.advisorWorkspaceDir === undefined ? {} : { directory: options.advisorWorkspaceDir },
+    );
     const shunt = options.shunt ?? new ContextShuntAdapter();
     const executor = options.executor ?? new ContextShuntExecutor();
-    const advisorExecutor = options.advisorExecutor ?? new AdvisorExecutor();
+    const advisorExecutor =
+      options.advisorExecutor ??
+      new AdvisorExecutor({ advisorCwd: () => advisorWorkspace.directory() });
     const advisorLog = options.advisorLog ?? new AdvisorLog();
     const journal = options.advisorJournal ?? new AdvisorThreadJournal(getAdvisorThreadsPath());
     const resumeClient = options.advisorResume ?? ((events) => new AdvisorResumeClient({ events }));
@@ -1646,8 +1662,9 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
     /**
      * The slot a child the host started for a background consultation belongs to, or undefined when
      * this call is not one. Fail closed: only the fields the host sends for a verified child pass, a
-     * directory has to be this session's own, and an empty `commands` is the only shape of that field
-     * that carries nothing.
+     * directory has to be this session's own — or, for the profiles whose provider runtime reads the
+     * workspace rules of the directory, the neutral one this session created — and an empty
+     * `commands` is the only shape of that field that carries nothing.
      */
     const verifiedConsultationSlot = (
       input: Record<string, unknown>,
@@ -1655,13 +1672,17 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
     ): string | undefined => {
       const state = latestRuntime;
       if (state === undefined) return undefined;
+      const agent = typeof input["agent"] === "string" ? input["agent"] : "";
       for (const [field, value] of Object.entries(input)) {
         if (CONSULTATION_CHILD_FIELDS.has(field)) continue;
-        if (field === "cwd" && value === cwd) continue;
+        // A child of an Advisor served by an admitted provider runs in the neutral directory this
+        // session created, so that directory is its own accepted value; any other directory stays a
+        // field this call does not expect.
+        if (field === "cwd" && acceptsConsultationChildCwd(agent, value, cwd, state.advisorCwd))
+          continue;
         if (field === "commands" && Array.isArray(value) && value.length === 0) continue;
         return undefined;
       }
-      const agent = typeof input["agent"] === "string" ? input["agent"] : "";
       const model = typeof input["model"] === "string" ? input["model"] : "";
       if (!agent || !model) return undefined;
       const setting = advisorProfileFor(state, input);
@@ -1999,6 +2020,9 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       return note;
     };
     const rememberRuntime = (state: RuntimeState): RuntimeState => {
+      // The launch check reads this value and never the filesystem, so every loaded state carries the
+      // directory this session created, or none when it has none.
+      state.advisorCwd = advisorWorkspace.directory();
       if (
         readerAuthorization(latestRuntime)?.fingerprint !== readerAuthorization(state)?.fingerprint
       )
@@ -2901,6 +2925,9 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
     pi.on("session_start", async (_event, ctx) => {
       // A child registers no channel, no child extension and no baseline: it has no task of its own.
       if (childProcess) return;
+      // The neutral directory exists for the session, not for a hook: it is created or recreated here,
+      // before any launch check can read it, and never on a launch path.
+      advisorWorkspace.ensure();
       taskToken = undefined;
       advisorReminder.closeTask();
       // A child the host starts for a consultation of the session that ended is not this one's.

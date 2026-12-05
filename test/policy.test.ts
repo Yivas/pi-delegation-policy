@@ -4499,6 +4499,7 @@ test("public package contents exclude private planning, tests, archives, and old
     "src/advisor-reminders.ts",
     "src/advisor-resume.ts",
     "src/advisor-threads.ts",
+    "src/advisor-workspace.ts",
     "src/config-notice.ts",
     "src/config.ts",
     "src/context-shunt-adapter.ts",

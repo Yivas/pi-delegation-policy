@@ -516,6 +516,12 @@ export type AdvisorExecutorDependencies = AgentLaunchDependencies & {
   resumeTimeoutMs?: number;
   pollIntervalMs?: number;
   now?: () => number;
+  /**
+   * The neutral directory the Advisors of an admitted provider run in, read at launch so a directory
+   * this session created later is the one used. Undefined means this session has none, and such a
+   * slot is reported as unavailable instead of running in the project.
+   */
+  advisorCwd?: () => string | undefined;
 };
 
 /**
@@ -540,6 +546,7 @@ export class AdvisorExecutor {
   private readonly resumeTimeoutMs: number;
   private readonly pollIntervalMs: number;
   private readonly now: () => number;
+  private readonly advisorCwd: () => string | undefined;
   private readonly setTimer: (callback: () => void, delay: number) => Timer;
   private readonly clearTimer: (timer: Timer) => void;
   private pending = false;
@@ -565,6 +572,7 @@ export class AdvisorExecutor {
     this.resumeTimeoutMs = dependencies.resumeTimeoutMs ?? LAUNCH_TERMINAL_TIMEOUT_MS;
     this.pollIntervalMs = dependencies.pollIntervalMs ?? 250;
     this.now = dependencies.now ?? (() => Date.now());
+    this.advisorCwd = dependencies.advisorCwd ?? (() => undefined);
     this.setTimer = dependencies.setTimer ?? ((callback, delay) => setTimeout(callback, delay));
     this.clearTimer = dependencies.clearTimer ?? ((timer) => clearTimeout(timer));
   }
@@ -749,6 +757,16 @@ export class AdvisorExecutor {
         code: "brief-required",
         detail: advisorContinuityText("brief-required"),
       };
+    const slotHost = this.hostForSlot(plan, host);
+    if (slotHost === undefined)
+      return {
+        slot: plan.slot,
+        model: plan.model,
+        status: "unavailable",
+        context: "fresh",
+        detail:
+          "Advisor unavailable: the Advisor of this provider runs outside the project, and this session has no neutral directory to run it in. Reload the session and retry; no child was launched.",
+      };
     const ordinal = (thread?.ordinal ?? 0) + 1;
     const pending: AdvisorThreadRecord = {
       slot: plan.slot,
@@ -765,7 +783,7 @@ export class AdvisorExecutor {
     if (!this.isCurrent(input, generation, signal)) return this.blocked(plan, "cancelled");
 
     const launch = async (request: AdvisorRequest) =>
-      this.launchFor(plan).execute(request, host, signal, {
+      this.launchFor(plan).execute(request, slotHost, signal, {
         beforeRequest: async () => {
           // Immediately before the request is emitted: the turn must be on disk and this group must
           // still be the live one. Both facts are read here, after every earlier await.
@@ -1083,6 +1101,23 @@ export class AdvisorExecutor {
       unsubscribe();
       signal?.removeEventListener("abort", aborted);
     }
+  }
+
+  /**
+   * The host one slot launches against. The Advisors of an admitted provider run in the neutral
+   * directory this session created, because the runtime behind that provider reads the workspace
+   * rules of the directory the child runs in; every other slot keeps the session's own directory.
+   * Undefined means this session has none, so that slot cannot be launched at all while the rest of
+   * the group still runs. Preflight, request and the contract check all read this one host, so the
+   * directory cannot disagree between them.
+   */
+  private hostForSlot(
+    plan: Extract<AdvisorSlotPlan, { kind: "launch" }>,
+    host: AgentLaunchHost,
+  ): AgentLaunchHost | undefined {
+    if (plan.request.providerExtension !== "admitted") return host;
+    const neutral = this.advisorCwd();
+    return neutral === undefined ? undefined : { ...host, cwd: neutral };
   }
 
   private launchFor(

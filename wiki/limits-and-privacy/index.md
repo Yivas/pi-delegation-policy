@@ -334,6 +334,36 @@ package and is the only way tool launch can load it; role launch needs no admiss
 inherits your extensions. A second package therefore runs in role launch as trusted host code, but
 tool launch keeps the standard tool profile.
 
+### The neutral directory of an admitted provider's Advisors {#advisor-neutral-directory}
+
+`antigravity-acp` opens its session with the working directory of the child, and the runtime behind it
+reads the workspace rules of that directory. A consultation that ran in the project therefore carried
+its `AGENTS.md` and every other project instruction file on top of the brief this extension writes, and
+the brief could not remove them. The two profiles of an admitted provider's Advisor,
+`pi-delegation-policy.advisor-provider-extension` and its reading variant, now run in a neutral
+directory instead: one temporary directory per session, created outside every hook, private to your
+user (`0700` where the filesystem honours a mode), canonicalized once, and recreated at the next
+session start if the system cleaned it up. In `role` launch the launch check writes it into that
+child's own `cwd` — never into a directory shared by the whole call — and says so in its correction
+note; in `tool` launch it is the host directory of that slot alone. The correction is applied with the
+launch correction mode off, because it corrects nothing the caller did wrong. A session that could not
+create the directory refuses that launch alone: `advisor-neutral-cwd-unavailable` in `role` launch,
+and that slot unavailable with the others running in `tool` launch.
+
+What that buys is the project's own rules, and nothing more:
+
+- The runtime keeps its global rules and skills, and its own instruction files are not something this
+  policy can see or remove.
+- Its native tools are still there, writing and commands included, bounded only by the fixed rule the
+  profile opens with. That rule is an instruction the model follows, not a block.
+- Its own file reads are not confined to the neutral directory, so the brief must also stay inside
+  what the Advisor is meant to reach.
+- The task a `role` launch writes has to name absolute paths: the child's working directory is the
+  neutral one, so a relative path no longer means the project.
+
+The execution and reading profiles of the same provider, the ordinary Advisor profiles and Anthropic's
+opt-in keep the session's directory, because their runtimes are not known to read workspace rules.
+
 ### The execution child of a provider extension {#execution-child}
 
 When an ordinary or optional role runs on a model a provider extension serves, the launch check

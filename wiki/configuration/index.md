@@ -625,6 +625,10 @@ one, and only there does choosing such a model ask for a provider extension:
 An admission is global and per provider: when it names the reviewed package, every Advisor with that
 provider, in every session, uses the package profile `pi-delegation-policy.advisor-provider-extension`,
 or its reading variant `pi-delegation-policy.advisor-provider-extension-read` when that slot may read.
+Those two profiles run in a neutral temporary directory instead of the project's, because the runtime
+behind `antigravity-acp` reads the workspace rules of the directory the child runs in: the launch
+writes that directory into that child alone and the brief has to name absolute paths
+([limits](/limits-and-privacy/#advisor-neutral-directory)).
 Another package keeps the standard profile: role launch inherits it from your extensions, tool
 launch does not load it. Choosing a package
 opens a confirmation that says it applies to every session; `Enter` or `Space` stores the admission

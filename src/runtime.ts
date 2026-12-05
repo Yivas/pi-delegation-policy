@@ -164,6 +164,12 @@ export type RuntimeState = {
    */
   cwd?: string;
   packageRoot?: string;
+  /**
+   * The neutral directory the Advisors of an admitted provider run in this session, or undefined
+   * when this session has none. The launch check reads it here so it never does filesystem work of
+   * its own, and a missing value is a refusal instead of a launch in the project.
+   */
+  advisorCwd?: string;
 };
 
 /**
