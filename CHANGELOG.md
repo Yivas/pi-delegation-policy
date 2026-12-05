@@ -9,13 +9,15 @@
   workspace rules of that directory, so a consultation carried `AGENTS.md` and every other project
   instruction file on top of the brief this extension writes. The two packaged Advisor profiles of an
   admitted provider, `pi-delegation-policy.advisor-provider-extension` and its reading variant, now run
-  in a neutral directory: created once per session outside every hook, `0700` where the filesystem
+  in a neutral directory: created once per session when the session starts and outside any launch
+  path, taken back at shutdown when it is still empty, `0700` where the filesystem
   honours a mode, canonicalized once, and written into that child's own `cwd` by the launch check in
   `role` launch and used as the host directory of that slot in `tool` launch. The correction is applied
   with the launch correction mode off too, because it corrects nothing the caller did wrong, and it
   names one new correction code, `advisor-neutral-cwd`. A session that could not create the directory
-  refuses that launch alone, with `advisor-neutral-cwd-unavailable` (`role`) or that slot as
-  unavailable (`tool`); nothing else changes directory. What it buys is the project's rules only: the
+  refuses the whole call that contains such an Advisor, with `advisor-neutral-cwd-unavailable`
+  (`role`) or that slot unavailable while the other Advisors of the call still run (`tool`); nothing
+  else changes directory. What it buys is the project's rules only: the
   runtime keeps its global rules and skills, its native tools (writing and commands included) are still
   there bounded only by the profile's rule, its own file reads are not confined to that directory, and
   a task for such an Advisor has to name absolute paths. The execution and reading profiles of that

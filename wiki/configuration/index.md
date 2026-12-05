@@ -236,7 +236,8 @@ says so as a fact, so image work is not handed to a model that cannot see it.
 While delegation is active and a usable Vision entry serves another model, the first `read` of an
 image by the main agent is refused once, and the refusal names the first usable entry as
 `provider/model:LEVEL`, this exact path and what to extract from it, so the read becomes a Vision
-launch. The second read of the same path passes.
+launch. The name carries the entry's own thinking policy — a fixed level, or `LEVEL in min..max` for a
+range — because it is the form a launch of that entry states. The second read of the same path passes.
 
 It is a nudge, not a barrier, and it says what it does not cover:
 
@@ -245,11 +246,13 @@ It is a nudge, not a barrier, and it says what it does not cover:
 - Only by extension, case aside: `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.tif`, `.tiff`.
   `.svg` is markup a text model can read and is never retained.
 - Only once per path per session: the key is the path resolved against the workspace, one separator,
-  and no case on Windows, so `offset` and `limit` never make a second nudge. A branch move or a new
-  session forgets the paths.
-- Only when it could do something: an entry counts when the host registry resolved it, the main model
-  is not one of the configured Vision entries, and delegation is on with its axis valid. Otherwise the
-  read passes untouched, and so it does when the decision itself fails.
+  no `.` or `..` segment left (`./shots/a.png` and `../project/shots/a.png` from `/project` are the
+  same image as `shots/a.png`), and no case on Windows, so `offset` and `limit` never make a second
+  nudge. A branch move or a new session forgets the paths.
+- Only when it could do something: an entry counts when the host registry resolved it, its own
+  thinking policy is one its model can honour, the main model is not one of the configured Vision
+  entries, and delegation is on with its axis valid. Otherwise the read passes untouched, and so it
+  does when the decision itself fails.
 
 Repeat the same read when you asked the main agent to read the image yourself, or when the Vision
 launch failed: the repeat passes, because this is one nudge and not a rule of the guard.

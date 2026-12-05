@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -89,8 +89,74 @@ test("a pinned workspace directory is used as stated and never created", () => {
   const pinned = createAdvisorWorkspace({ directory: "/synthetic-neutral" });
   assert.equal(pinned.directory(), "/synthetic-neutral");
   assert.equal(pinned.ensure(), "/synthetic-neutral");
+  assert.equal(pinned.directory(), "/synthetic-neutral");
+  // A value the caller states is nobody's to remove: a shutdown leaves it where it was.
+  pinned.release();
+  assert.equal(pinned.directory(), "/synthetic-neutral");
+  assert.equal(pinned.ensure(), "/synthetic-neutral");
   // `null` is the session that could not create one: every reader sees no directory at all.
   const missing = createAdvisorWorkspace({ directory: null });
   assert.equal(missing.directory(), undefined);
   assert.equal(missing.ensure(), undefined);
+  missing.release();
+  assert.equal(missing.directory(), undefined);
+});
+
+test("a pinned directory inside the temporary tree is never removed by the shutdown", () => {
+  const directory = realpathSync.native(mkdtempSync(join(tmpdir(), "workspace-pinned-")));
+  try {
+    const pinned = createAdvisorWorkspace({ directory });
+    assert.equal(pinned.ensure(), directory);
+    pinned.release();
+    assert.equal(existsSync(directory), true, "a directory the caller stated stays");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the directory a session created is taken back at shutdown", () => {
+  const workspace = createAdvisorWorkspace();
+  try {
+    const created = workspace.ensure();
+    assert.ok(created, "the session creates its directory");
+    assert.equal(existsSync(created), true);
+    workspace.release();
+    assert.equal(existsSync(created), false, "an empty directory the session created is removed");
+    assert.equal(workspace.directory(), undefined, "and the session has none afterwards");
+  } finally {
+    workspace.release();
+  }
+});
+
+test("a directory with anything inside survives the shutdown, because the removal is not recursive", () => {
+  const workspace = createAdvisorWorkspace();
+  const created = workspace.ensure();
+  assert.ok(created, "the session creates its directory");
+  try {
+    writeFileSync(join(created, "kept.txt"), "content a runtime left behind");
+    workspace.release();
+    assert.equal(existsSync(created), true, "a nonempty directory is never removed");
+    assert.equal(existsSync(join(created, "kept.txt")), true, "and its content is untouched");
+  } finally {
+    rmSync(created, { recursive: true, force: true });
+  }
+});
+
+test("a later session of the same process reuses the directory the first one created", () => {
+  const first = createAdvisorWorkspace();
+  const created = first.ensure();
+  assert.ok(created, "the first session creates its directory");
+  try {
+    const second = createAdvisorWorkspace();
+    assert.equal(second.directory(), undefined, "nothing exists for it until it starts");
+    assert.equal(second.ensure(), created, "the second session reuses the one on disk");
+    // It did not create it, so its shutdown leaves the directory to the session that did.
+    second.release();
+    assert.equal(existsSync(created), true);
+    assert.equal(first.directory(), created, "the session that created it still reads it");
+  } finally {
+    first.release();
+    if (existsSync(created)) rmSync(created, { recursive: true, force: true });
+  }
+  assert.equal(existsSync(created), false, "the session that created it takes it back");
 });

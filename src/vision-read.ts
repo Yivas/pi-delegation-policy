@@ -9,9 +9,10 @@
  * this extension does not classify, an image pasted into the conversation, a child that opens it —
  * is outside it.
  *
- * It is one pure function with no imports and no file system access, so the host, the tests and a
- * machine whose paths are spelled differently all decide the same input the same way.
+ * It is one pure function with no file system access, so the host, the tests and a machine whose
+ * paths are spelled differently all decide the same input the same way.
  */
+import { posix } from "node:path";
 
 /** Extensions this reader treats as an image. `.svg` is markup that a text model can read. */
 export const IMAGE_EXTENSIONS: readonly string[] = [
@@ -42,13 +43,23 @@ export type VisionReadPassCode =
   | "main-model-sees"
   | "already-retained";
 
+/**
+ * The thinking policy an entry's own launch states: one fixed level, or a range. It is the two shapes
+ * a configuration holds, kept here so this module stays free of the runtime that resolves them.
+ */
+export type VisionThinkingPolicy =
+  Readonly<{ level: string }> | Readonly<{ min: string; max: string }>;
+
 /** One configured Vision entry, as the caller resolved it, with what can launch it. */
 export type VisionEntryRef = Readonly<{
   provider: string;
   model: string;
-  /** The entry's fixed thinking level; absent leaves the launch form at the `LEVEL` placeholder. */
-  level?: string;
-  /** The host reported this entry's model as available, which is what a launch needs. */
+  /** The entry's own thinking policy; absent leaves the launch form at the `LEVEL` placeholder. */
+  policy?: VisionThinkingPolicy;
+  /**
+   * This entry could launch right now: the host reported its model as available and the model
+   * honours the entry's own thinking policy, which is the same pair the launch check asks for.
+   */
   usable: boolean;
 }>;
 
@@ -93,15 +104,18 @@ function isAbsolutePath(path: string): boolean {
 
 /**
  * The key two spellings of the same image share: a relative path resolved against the workspace, one
- * separator, and no case on Windows. Nothing is resolved on disk, so `..` and a doubled separator
- * stay as written and only an identical spelling shares a key.
+ * separator, no `.` or `..` segment left, and no case on Windows. Nothing is resolved on disk, so a
+ * path that only the filesystem can interpret keeps a key of its own, in the spelling it was given.
  */
 export function imageReadKey(path: string, cwd: string, platform: string): string {
   const unified = path.replaceAll("\\", "/");
   const resolved = isAbsolutePath(unified)
     ? unified
     : `${cwd.replaceAll("\\", "/").replace(/\/+$/, "")}/${unified}`;
-  return platform === "win32" ? resolved.toLowerCase() : resolved;
+  // The segments a reader writes differently are the ones a pure resolution removes: `./shots/a.png`
+  // and `../project/shots/a.png` from `/project` name the same file as `shots/a.png`.
+  const normalized = posix.normalize(resolved);
+  return platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
 /** `provider/id` of an entry: the string the runtime names the main model with. */
@@ -109,9 +123,18 @@ function entryReference(entry: VisionEntryRef): string {
   return `${entry.provider}/${entry.model}`;
 }
 
-/** The form a launch names: the fixed level when the entry has one, otherwise the placeholder. */
+/**
+ * The thinking policy of an entry, in the one phrasing every refusal that names a launch uses: the
+ * fixed level, the range with the `LEVEL` it ranges over, or the bare placeholder.
+ */
+function entryPolicyText(policy: VisionThinkingPolicy | undefined): string {
+  if (!policy) return "LEVEL";
+  return "level" in policy ? policy.level : `LEVEL in ${policy.min}..${policy.max}`;
+}
+
+/** The form a launch names: the entry's own policy, or the placeholder when it states none. */
 function entryLaunchName(entry: VisionEntryRef): string {
-  return `${entryReference(entry)}:${entry.level ?? "LEVEL"}`;
+  return `${entryReference(entry)}:${entryPolicyText(entry.policy)}`;
 }
 
 /**

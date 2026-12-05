@@ -7,9 +7,14 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAdvisorLevelPath } from "../src/advisor-level.ts";
 import { getGlobalConfigPath, writeConfig } from "../src/config.ts";
 import { classifyToolCall } from "../src/state-change.ts";
-import piDelegationPolicy from "../src/index.ts";
+import { createPiDelegationPolicy } from "../src/index.ts";
 import { getRoleEntriesPath } from "../src/role-entries.ts";
-import { CURRENT_SCHEMA_VERSION, type GlobalDefaults, type ModelRef } from "../src/types.ts";
+import {
+  CURRENT_SCHEMA_VERSION,
+  type GlobalDefaults,
+  type ModelRef,
+  type ThinkingPolicy,
+} from "../src/types.ts";
 import {
   decideVisionRead,
   imageReadKey,
@@ -22,6 +27,13 @@ import {
 /* ------------------------------------------------------------------------------------------------
  * The pure decision
  * ---------------------------------------------------------------------------------------------- */
+
+/**
+ * The extension as this file runs it: the neutral directory of an admitted provider's Advisors is
+ * pinned to none, because no case here launches one and a suite must not leave a temporary
+ * directory behind.
+ */
+const piDelegationPolicy = createPiDelegationPolicy({ advisorWorkspaceDir: null });
 
 const small: ModelRef = { provider: "example", model: "small" };
 const medium: ModelRef = { provider: "example", model: "medium" };
@@ -91,7 +103,10 @@ test("a main model that is itself a configured Vision entry passes", () => {
   // an entry the registry could not resolve still leaves the image with the model the user chose.
   assert.deepEqual(
     decideVisionRead(
-      request({ mainModel: "example/vision-image", entries: [{ ...usableVision, level: "high" }] }),
+      request({
+        mainModel: "example/vision-image",
+        entries: [{ ...usableVision, policy: { level: "high" } }],
+      }),
     ),
     { action: "pass", code: "main-model-sees" },
   );
@@ -184,6 +199,27 @@ test("a Windows path with backslashes and an upper-case extension shares its key
   );
 });
 
+test("a relative path, its `.` spelling and its `..` spelling share one key", () => {
+  const key = imageReadKey("shots/a.png", "/project", "linux");
+  assert.equal(key, "/project/shots/a.png");
+  for (const path of [
+    "./shots/a.png",
+    ".//shots//a.png",
+    "../project/shots/a.png",
+    "./x/../shots/a.png",
+  ])
+    assert.equal(imageReadKey(path, "/project", "linux"), key, path);
+  // A `..` that climbs out of the workspace names the file it resolves to, not the spelling it used.
+  assert.equal(imageReadKey("../other/a.png", "/project", "linux"), "/other/a.png");
+  // The workspace's own spelling of `.` and a trailing separator resolve to the same base.
+  assert.equal(imageReadKey("shots/a.png", "/project/./", "linux"), key);
+  // Windows folds case after the resolution, so the dotted spellings share one key there too.
+  assert.equal(
+    imageReadKey(".\\Shots\\A.PNG", "C:\\Project", "win32"),
+    imageReadKey("C:/project/shots/a.png", "C:/project", "win32"),
+  );
+});
+
 test("offset and limit do not change the key", () => {
   const keyOf = (input: unknown): string | undefined => {
     const facts = classifyToolCall("read", input);
@@ -209,7 +245,7 @@ test("several entries name the first usable one", () => {
     request({
       entries: [
         { provider: "example", model: "vision-blind", usable: false },
-        { provider: "example", model: "vision-image", level: "high", usable: true },
+        { provider: "example", model: "vision-image", policy: { level: "high" }, usable: true },
         { provider: "example", model: "vision-third", usable: true },
       ],
     }),
@@ -219,6 +255,19 @@ test("several entries name the first usable one", () => {
   assert.match(decision.reason, /example\/vision-image:high/);
   assert.doesNotMatch(decision.reason, /vision-blind/);
   assert.doesNotMatch(decision.reason, /vision-third/);
+});
+
+test("an entry's thinking policy is named the way every refusal names a launch", () => {
+  const reasonOf = (policy: VisionEntryRef["policy"]): string => {
+    const decision = decideVisionRead(request({ entries: [{ ...usableVision, ...{ policy } }] }));
+    assert.equal(decision.action, "block");
+    return decision.action === "block" ? decision.reason : "";
+  };
+  // No policy leaves the placeholder a launch replaces with a level of its own choosing.
+  assert.match(reasonOf(undefined), /example\/vision-image:LEVEL(?! in)/);
+  // A fixed level is named as itself, and a range as the `LEVEL` that ranges over it.
+  assert.match(reasonOf({ level: "high" }), /example\/vision-image:high/);
+  assert.match(reasonOf({ min: "low", max: "high" }), /example\/vision-image:LEVEL in low\.\.high/);
 });
 
 test("a child session and a call that names no image pass before anything is retained", () => {
@@ -272,6 +321,8 @@ type TestModel = {
   reasoning: boolean;
   contextWindow: number;
   input: string[];
+  /** The levels the model maps away, as the host reports a model that does not offer them. */
+  thinkingLevelMap?: Record<string, null>;
 };
 
 function model(reference: ModelRef, input: string[] = ["text"]): TestModel {
@@ -310,7 +361,9 @@ async function withAgentDirectory(callback: (directory: string) => Promise<void>
 }
 
 /** Drives the registered handlers in the order the host emits them. */
-function createHarness(options: { mainModel?: ModelRef; withoutWorkspace?: boolean } = {}) {
+function createHarness(
+  options: { mainModel?: ModelRef; withoutWorkspace?: boolean; visionModel?: TestModel } = {},
+) {
   const handlers = new Map<
     string,
     (event: Record<string, unknown>, ctx: ExtensionContext) => unknown
@@ -322,7 +375,7 @@ function createHarness(options: { mainModel?: ModelRef; withoutWorkspace?: boole
     model(medium),
     model(large),
     model(advisor),
-    model(visionImage, ["text", "image"]),
+    options.visionModel ?? model(visionImage, ["text", "image"]),
   ];
   const context = {
     cwd: options.withoutWorkspace === true ? undefined : "/project",
@@ -419,19 +472,35 @@ function createHarness(options: { mainModel?: ModelRef; withoutWorkspace?: boole
   };
 }
 
+/** The sidecar entry of the configuration a case runs: entry 1 of Vision, with what it states. */
+type VisionHarnessOptions = {
+  mainModel?: ModelRef;
+  withoutWorkspace?: boolean;
+  level?: string;
+  entry?: { thinking?: ThinkingPolicy; model?: TestModel };
+};
+
 /** A configuration with one usable Vision entry beside the ordinary roles. */
 async function withVisionHarness(
-  options: { mainModel?: ModelRef; withoutWorkspace?: boolean; level?: string },
+  options: VisionHarnessOptions,
   callback: (harness: ReturnType<typeof createHarness>) => Promise<void>,
 ): Promise<void> {
   const path = getGlobalConfigPath();
   await writeConfig(path, defaults);
+  const entry = {
+    ...visionImage,
+    ...(options.entry?.thinking ? { thinking: options.entry.thinking } : {}),
+  };
   await writeFile(
     getRoleEntriesPath(path),
-    `${JSON.stringify({ schemaVersion: 1, vision: [visionImage] }, null, 2)}\n`,
+    `${JSON.stringify({ schemaVersion: 1, vision: [entry] }, null, 2)}\n`,
     "utf8",
   );
-  const harness = createHarness(options);
+  const harness = createHarness({
+    ...(options.mainModel ? { mainModel: options.mainModel } : {}),
+    ...(options.withoutWorkspace ? { withoutWorkspace: options.withoutWorkspace } : {}),
+    ...(options.entry?.model ? { visionModel: options.entry.model } : {}),
+  });
   if (options.level) await harness.level(options.level);
   await harness.start();
   try {
@@ -462,6 +531,42 @@ test("the handler retains an image read once and lets its repeat through", async
         "a text file is not retained",
       );
     });
+  });
+});
+
+test("a Vision entry whose own thinking policy its model cannot honour is not named", async () => {
+  await withAgentDirectory(async () => {
+    // The host reports the model as available and maps `max` away, so a launch at `max` is refused;
+    // the entry cannot see, and the read the main agent asked for is left alone.
+    const limited = { ...model(visionImage, ["text", "image"]), thinkingLevelMap: { max: null } };
+    await withVisionHarness(
+      { entry: { thinking: { level: "max" }, model: limited } },
+      async (harness) => {
+        assert.equal(await harness.toolCall("read", { path: "shots/shot.png" }), undefined);
+      },
+    );
+    // The same entry at a level its model offers is usable, so the nudge arrives and names it.
+    await withVisionHarness(
+      { entry: { thinking: { level: "low" }, model: limited } },
+      async (harness) => {
+        const named = await harness.toolCall("read", { path: "shots/shot.png" });
+        assert.equal(named?.block, true);
+        assert.match(named?.reason ?? "", /example\/vision-image:low/);
+      },
+    );
+  });
+});
+
+test("the refusal names a range entry the way every launch refusal does", async () => {
+  await withAgentDirectory(async () => {
+    await withVisionHarness(
+      { entry: { thinking: { min: "low", max: "high" } } },
+      async (harness) => {
+        const refused = await harness.toolCall("read", { path: "shots/shot.png" });
+        assert.equal(refused?.block, true);
+        assert.match(refused?.reason ?? "", /example\/vision-image:LEVEL in low\.\.high/);
+      },
+    );
   });
 });
 

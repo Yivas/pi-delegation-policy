@@ -166,6 +166,7 @@ import {
   loadRuntime,
   type RuntimeState,
   statusLabel,
+  thinkingSatisfiable,
   validateModelReference,
 } from "./runtime.ts";
 import {
@@ -1002,7 +1003,7 @@ export type PiDelegationPolicyOptions = {
   /**
    * The neutral directory the Advisors of an admitted provider run in, instead of the one this
    * extension creates. `null` stands for a session that could not create one, which is the only way
-   * a test can exercise that lane.
+   * a test can exercise that lane. A stated directory is never created or removed here.
    */
   advisorWorkspaceDir?: string | null;
 };
@@ -1016,8 +1017,9 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
     const childProcess = isSubagentChildProcess();
     // The directory the Advisors of an admitted provider run in: their runtime reads the workspace
     // rules of the directory the child runs in, so a consultation that ran in the project would carry
-    // its instruction files. A child process creates none, and a session recreation after the system
-    // cleaned it up is the one place `ensure` runs; nothing on a launch path touches the filesystem.
+    // its instruction files. A child process creates none. This process keeps at most one, created
+    // when a session starts and taken back when that session shuts down; nothing on a launch path
+    // touches the filesystem.
     const advisorWorkspace = createAdvisorWorkspace(
       options.advisorWorkspaceDir === undefined ? {} : { directory: options.advisorWorkspaceDir },
     );
@@ -1056,20 +1058,22 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
     const retainedVisionReads = new Set<string>();
     /**
      * The Vision entries this configuration holds, in preference order. An entry counts as usable only
-     * when the host registry resolved it, which is the same condition a launch needs; a missing status
-     * has been validated by nothing and therefore cannot see.
+     * while a launch of it could run: the host registry resolved the model, which is what a launch
+     * needs, and that model honours the entry's own thinking policy, which is the criterion the launch
+     * check applies. A missing status has been validated by nothing and therefore cannot see.
      */
     const visionEntries = (state: RuntimeState): VisionEntryRef[] =>
       optionalRoleEntryKeys("vision").flatMap((key) => {
         const reference = state.effective[key];
         if (reference === undefined) return [];
+        const status = state.modelStatuses.get(key);
         const policy = state.effective.thinking[key];
         return [
           {
             provider: reference.provider,
             model: reference.model,
-            ...(policy !== undefined && "level" in policy ? { level: policy.level } : {}),
-            usable: state.modelStatuses.get(key)?.kind === "available",
+            ...(policy === undefined ? {} : { policy }),
+            usable: status?.kind === "available" && thinkingSatisfiable(status.model, policy),
           },
         ];
       });
@@ -2925,8 +2929,8 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
     pi.on("session_start", async (_event, ctx) => {
       // A child registers no channel, no child extension and no baseline: it has no task of its own.
       if (childProcess) return;
-      // The neutral directory exists for the session, not for a hook: it is created or recreated here,
-      // before any launch check can read it, and never on a launch path.
+      // The neutral directory exists for the session, not for a launch: it is created or recreated
+      // when the session starts, before any launch check can read it, and never on a launch path.
       advisorWorkspace.ensure();
       taskToken = undefined;
       advisorReminder.closeTask();
@@ -3537,6 +3541,9 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       runOutcome = undefined;
       executor.close();
       advisorExecutor.close();
+      // The session that created the neutral directory takes it back, non-recursively and only while
+      // it is empty: a directory another session created, or one a provider runtime filled, stays.
+      advisorWorkspace.release();
       {
         const previous = advisorChildExtensionsDispose;
         advisorChildExtensionsDispose = undefined;

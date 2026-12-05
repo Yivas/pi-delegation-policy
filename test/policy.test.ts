@@ -9,7 +9,8 @@ import { promisify } from "node:util";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ContextWithSystemEvent, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { matchesKey, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import piDelegationPolicy, {
+import {
+  createPiDelegationPolicy,
   getArgumentCompletions,
   launchRoleCodes,
   parseCommand,
@@ -77,6 +78,7 @@ import {
 import { SESSION_OVERRIDES_ENTRY_TYPE } from "../src/session-overrides.ts";
 import { readProviderAdmissions, writeProviderAdmissions } from "../src/provider-admissions.ts";
 import { getRoleEntriesPath, readRoleEntries } from "../src/role-entries.ts";
+import { ADVISOR_WORKSPACE_PREFIX } from "../src/advisor-workspace.ts";
 import { getAdvisorReadPath } from "../src/advisor-read-mode.ts";
 import { REVIEWED_PACKAGE } from "../src/advisor-provider-extension.ts";
 import { getAdvisorFiltersPath } from "../src/advisor-filter-mode.ts";
@@ -122,6 +124,13 @@ function model(reference: ModelRef, name = reference.model) {
 }
 
 type TestModel = ReturnType<typeof model>;
+
+/**
+ * The extension as this file runs it: the neutral directory of an admitted provider's Advisors is
+ * pinned to none, because no case here launches one and a suite must not leave a temporary
+ * directory behind for every session it never shuts down.
+ */
+const piDelegationPolicy = createPiDelegationPolicy({ advisorWorkspaceDir: null });
 
 type InteractiveComponent = Component & { focused?: boolean };
 
@@ -248,6 +257,69 @@ async function withAgentDirectory<T>(callback: (directory: string) => Promise<T>
     await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 }
+
+test("the neutral directory is created when the session starts and taken back at shutdown", async () => {
+  await withAgentDirectory(async (directory) => {
+    await writeConfig(getGlobalConfigPath(directory), { ...defaults, intensity: "off" });
+    // One extension per session: the first states no directory, so the extension creates its own, and
+    // the second states one a shutdown must leave exactly as it found it.
+    const start = async (options: { directory?: string } = {}) => {
+      const handlers = new Map<
+        string,
+        (event: Record<string, unknown>, ctx: ExtensionContext) => unknown
+      >();
+      const pi = {
+        on: (
+          name: string,
+          handler: (event: Record<string, unknown>, ctx: ExtensionContext) => unknown,
+        ) => handlers.set(name, handler),
+        registerTool: () => undefined,
+        getAllTools: () => [],
+        registerCommand: () => undefined,
+        registerShortcut: () => undefined,
+        appendEntry: () => undefined,
+      };
+      createPiDelegationPolicy(
+        options.directory === undefined ? {} : { advisorWorkspaceDir: options.directory },
+      )(pi as never);
+      const current = context();
+      await handlers.get("session_start")?.({ type: "session_start" }, current);
+      return async (): Promise<void> => {
+        await handlers.get("session_shutdown")?.({ type: "session_shutdown" }, current);
+      };
+    };
+    // The temporary tree this case owns: `os.tmpdir()` points at it for the duration, so the
+    // assertion reads only what this session created, never what another test process created at the
+    // same moment.
+    const root = await mkdtemp(join(tmpdir(), "neutral-root-"));
+    const keys = ["TMPDIR", "TMP", "TEMP"] as const;
+    const previousTemp = keys.map((key) => [key, process.env[key]] as const);
+    for (const key of keys) process.env[key] = root;
+    try {
+      const shutdown = await start();
+      assert.deepEqual(
+        (await readdir(root)).map((name) => name.startsWith(ADVISOR_WORKSPACE_PREFIX)),
+        [true],
+        "the session start creates exactly one neutral directory",
+      );
+      await shutdown();
+      assert.deepEqual(await readdir(root), [], "and the shutdown takes the empty one back");
+
+      // The directory a session states is not its own to remove, so the shutdown leaves it in place.
+      const pinned = join(root, "pinned");
+      await mkdir(pinned);
+      const stop = await start({ directory: pinned });
+      await stop();
+      assert.deepEqual(await readdir(root), ["pinned"], "a stated directory survives the shutdown");
+    } finally {
+      for (const [key, value] of previousTemp) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    }
+  });
+});
 
 test("schema 6 parser and JSON Schema accept current global defaults", async () => {
   const schema = JSON.parse(

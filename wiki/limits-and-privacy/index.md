@@ -341,14 +341,17 @@ reads the workspace rules of that directory. A consultation that ran in the proj
 its `AGENTS.md` and every other project instruction file on top of the brief this extension writes, and
 the brief could not remove them. The two profiles of an admitted provider's Advisor,
 `pi-delegation-policy.advisor-provider-extension` and its reading variant, now run in a neutral
-directory instead: one temporary directory per session, created outside every hook, private to your
-user (`0700` where the filesystem honours a mode), canonicalized once, and recreated at the next
-session start if the system cleaned it up. In `role` launch the launch check writes it into that
-child's own `cwd` — never into a directory shared by the whole call — and says so in its correction
-note; in `tool` launch it is the host directory of that slot alone. The correction is applied with the
-launch correction mode off, because it corrects nothing the caller did wrong. A session that could not
-create the directory refuses that launch alone: `advisor-neutral-cwd-unavailable` in `role` launch,
-and that slot unavailable with the others running in `tool` launch.
+directory instead: one temporary directory per session, created when the session starts and outside
+any launch path, private to your user (`0700` where the filesystem honours a mode), canonicalized
+once, and recreated at the next session start if the system cleaned it up. A session that created it
+takes it back at shutdown, non-recursively and only while it is empty. In `role` launch the launch
+check writes it into that child's own `cwd` — never into a directory shared by the whole call — and
+says so in its correction note; in `tool` launch it is the host directory of that slot alone. The
+correction is applied with the launch correction mode off, because it corrects nothing the caller did
+wrong. A session that could not create the directory refuses the whole call that contains such an
+Advisor: `advisor-neutral-cwd-unavailable` in `role` launch, so the other children of that `subagent`
+call do not run either; in `tool` launch that slot is unavailable while the other Advisors of the
+`consult_advisor` call still run.
 
 What that buys is the project's own rules, and nothing more:
 
