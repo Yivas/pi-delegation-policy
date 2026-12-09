@@ -9,8 +9,9 @@
   workspace rules of that directory, so a consultation carried `AGENTS.md` and every other project
   instruction file on top of the brief this extension writes. The two packaged Advisor profiles of an
   admitted provider, `pi-delegation-policy.advisor-provider-extension` and its reading variant, now run
-  in a neutral directory: created once per session when the session starts and outside any launch
-  path, taken back at shutdown when it is still empty, `0700` where the filesystem
+  in a neutral directory: one private directory per process, created when a session starts and outside
+  any launch path, reused by later sessions and recreated if it disappeared, removed at shutdown when
+  this instance created it and it is still empty, `0700` where the filesystem
   honours a mode, canonicalized once, and written into that child's own `cwd` by the launch check in
   `role` launch and used as the host directory of that slot in `tool` launch. The correction is applied
   with the launch correction mode off too, because it corrects nothing the caller did wrong, and it
@@ -25,15 +26,16 @@
 
 ### Added
 
-- **An image the main agent reads itself is retained once.** While delegation is active and a usable
+- **An image the main agent reads itself is refused once.** While delegation is active and a usable
   Vision entry serves another model, the first `read` of an image is refused, and the refusal names
-  the first usable entry as `provider/model:LEVEL`, this exact path and what to extract from it, so
+  the first usable entry with its thinking level as the launch policy states it (`LEVEL`, the fixed
+  level, or `LEVEL in min..max`), this exact path and what to extract from it, so
   the vision work becomes a subagent call to the model you chose. The second read of the same path
   passes. It is a nudge, not a barrier: only the `read` tool, only `.png`, `.jpg`, `.jpeg`, `.webp`,
   `.gif`, `.bmp`, `.tif` and `.tiff` (never `.svg`), one nudge per normalized path per session, no
-  nudge when the main model is itself a configured Vision entry, when no entry resolved, or when
-  delegation is off or broken. A failure of the decision leaves the read alone. The retained paths are
-  dropped on a new session or a branch move, and no configuration key, schema version or setting
+  nudge when the main model is itself a configured Vision entry, when no entry is usable (resolved by the
+  host and with a thinking policy its model supports), or when delegation is off or broken. A failure of
+  the decision leaves the read alone. The paths already refused are forgotten on a new session or a branch move, and no configuration key, schema version or setting
   changed.
 
 ## 0.39.2 - 2026-12-03
