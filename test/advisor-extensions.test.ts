@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -16,8 +16,12 @@ import { registerChildExtensions } from "../src/agent-launch.ts";
 
 const VALID = { schemaVersion: 1, extensions: [{ package: "prompt-layer", version: "1.2.3" }] };
 
-test("the advisor extension file accepts only exact packages in a short list", () => {
+test("the advisor extension file accepts a short list of distinct packages, version optional", () => {
   assert.deepEqual(parseAdvisorExtensions(VALID), [{ package: "prompt-layer", version: "1.2.3" }]);
+  assert.deepEqual(
+    parseAdvisorExtensions({ schemaVersion: 1, extensions: [{ package: "prompt-layer" }] }),
+    [{ package: "prompt-layer" }],
+  );
   assert.deepEqual(parseAdvisorExtensions({ schemaVersion: 1, extensions: [] }), []);
   assert.deepEqual(
     parseAdvisorExtensions({
@@ -45,6 +49,16 @@ test("the advisor extension file accepts only exact packages in a short list", (
     { schemaVersion: 1, extensions: [{ package: "one", version: "latest" }] },
     { schemaVersion: 1, extensions: [{ package: "../escape", version: "1.0.0" }] },
     { schemaVersion: 1, extensions: [{ package: "one", version: "1.0.0", extra: 1 }] },
+    { schemaVersion: 1, extensions: [{ version: "1.0.0" }] },
+    { schemaVersion: 1, extensions: ["one"] },
+    {
+      schemaVersion: 1,
+      extensions: [
+        { package: "one", version: "1.0.0" },
+        { package: "one", version: "1.0.1" },
+      ],
+    },
+    { schemaVersion: 1, extensions: [{ package: "one" }, { package: "one" }] },
     {
       schemaVersion: 1,
       extensions: [
@@ -210,6 +224,47 @@ test("the sidecar path sits next to the delegation document", () => {
   );
 });
 
+test("an installed and listed package is admitted whatever version the file names", async () => {
+  const agent = await mkdtemp(join(tmpdir(), "advisor-extensions-agent-"));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agent;
+  try {
+    const root = join(agent, "npm/node_modules", "prompt-layer");
+    await mkdir(root, { recursive: true });
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({
+        name: "prompt-layer",
+        version: "1.2.4",
+        pi: { extensions: ["./index.js"] },
+      }),
+    );
+    await writeFile(join(root, "index.js"), "export default function () {}\n");
+    await writeFile(
+      join(agent, "settings.json"),
+      JSON.stringify({ packages: ["npm:prompt-layer@1.2.4"] }),
+    );
+    const path = join(agent, "delegation-policy.advisor-extensions.json");
+    // The file still names the version installed before the update.
+    await writeFile(path, JSON.stringify(VALID), "utf8");
+    const loaded = await readAdvisorExtensions(agent, path);
+    assert.equal(loaded.diagnostic, undefined);
+    assert.deepEqual(loaded.extensions, [
+      { id: childExtensionId(1), path: realpathSync(join(root, "index.js")) },
+    ]);
+
+    // Not listed in the user's own settings: ignored, with the cause.
+    await writeFile(join(agent, "settings.json"), JSON.stringify({ packages: [] }));
+    const unlisted = await readAdvisorExtensions(agent, path);
+    assert.deepEqual(unlisted.extensions, []);
+    assert.match(unlisted.diagnostic?.message ?? "", /do not list it/);
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    await rm(agent, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
 test("a missing file means no extra extensions, and an unusable one is reported", async () => {
   const directory = await mkdtemp(join(tmpdir(), "advisor-extensions-"));
   try {
@@ -224,7 +279,16 @@ test("a missing file means no extra extensions, and an unusable one is reported"
     await writeFile(path, JSON.stringify(VALID), "utf8");
     const uninstalled = await readAdvisorExtensions(directory, path);
     assert.deepEqual(uninstalled.extensions, []);
-    assert.match(uninstalled.diagnostic?.message ?? "", /not installed and configured as admitted/);
+    assert.match(uninstalled.diagnostic?.message ?? "", /"prompt-layer" was ignored: /);
+    // The version never decides: an entry without one is checked the same way.
+    await writeFile(
+      path,
+      JSON.stringify({ schemaVersion: 1, extensions: [{ package: "prompt-layer" }] }),
+      "utf8",
+    );
+    const unversioned = await readAdvisorExtensions(directory, path);
+    assert.deepEqual(unversioned.extensions, []);
+    assert.match(unversioned.diagnostic?.message ?? "", /"prompt-layer" was ignored: /);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

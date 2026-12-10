@@ -21,6 +21,16 @@ const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const UNAVAILABLE: PackageLocation = { ok: false };
 
+/** A bare or scoped npm package name, never a path. */
+export function isPackageName(value: unknown): value is string {
+  return typeof value === "string" && PACKAGE_NAME.test(value);
+}
+
+/** An exact `x.y.z` version, with optional prerelease and build metadata. */
+export function isExactVersion(value: unknown): value is string {
+  return typeof value === "string" && EXACT_VERSION.test(value);
+}
+
 export function isProviderPackage(value: unknown): value is ProviderPackage {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;

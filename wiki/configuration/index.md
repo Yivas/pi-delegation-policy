@@ -1215,11 +1215,13 @@ load no ambient extension. To add a personal extension everywhere a native child
 name it in `delegation-policy.advisor-extensions.json` beside the delegation document:
 
 ```json
-{ "schemaVersion": 1, "extensions": [{ "package": "example-prompt-layer", "version": "1.2.3" }] }
+{ "schemaVersion": 1, "extensions": [{ "package": "example-prompt-layer" }] }
 ```
 
-Admission is as strict as a provider admission: an exact `package@version`, listed unfiltered in your
-own settings, installed by Pi, with one extension entry inside the package. Up to two entries. The
+Admission is the one the packaged provider profiles use: the package is installed by Pi as a user
+package, listed unfiltered in your own settings and declares one extension entry inside itself. The
+version is not compared, so updating the package keeps it loaded. A `version` field, which earlier
+releases required, is still accepted and ignored. Up to two entries, one per package. The
 host loads them for every local native child, Advisors included, while an Advisor is enabled. That is
 the only granularity the host offers, so the ContextShunt reader loads them too and its contract
 expects the same ids. An invalid file, or a package that no longer passes the check, is ignored with a

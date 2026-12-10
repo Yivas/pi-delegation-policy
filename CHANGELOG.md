@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Updating a package named in `delegation-policy.advisor-extensions.json` no longer drops it.** The
+  file required the exact installed version, so every update of the package made the extension
+  ignored with a warning until the file was edited by hand. Admission now matches the packaged
+  provider profiles: the package is installed by Pi as a user package, listed in your own settings and
+  declares one extension entry, whatever its version. `version` is now optional and ignored, so a file
+  that still carries it keeps working, and older releases still need it. The warning names the actual
+  cause when a package is ignored.
+
 ## 0.40.0 - 2026-12-09
 
 ### Fixed

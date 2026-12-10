@@ -1,25 +1,24 @@
 import { readFile } from "node:fs/promises";
 import { getGlobalConfigPath, isAbsentPathError, type ConfigDiagnostic } from "./config.ts";
-import {
-  isProviderPackage,
-  locateInstalledPackage,
-  packageSource,
-  type ProviderPackage,
-} from "./provider-package.ts";
+import { isExactVersion, isPackageName, locateManagedPackage } from "./provider-package.ts";
 
 /**
  * Extensions the operator adds to every Advisor child, on top of the packaged profile's own set.
  *
  * The profile's frontmatter is static, so an operator who wants a personal extension inside the
  * Advisor child cannot express it there. This file names those packages, the host loads them for the
- * session, and the launch contract accepts exactly the ids registered here. Admission is as strict
- * as the one for provider extensions: exact `package@version`, present in the user's own settings and
- * installed by Pi. Anything else is ignored with a diagnostic.
+ * session, and the launch contract accepts exactly the ids registered here. Admission is the one the
+ * packaged provider profiles use: the package is installed by Pi as a user package, listed in the
+ * user's own settings and declares one extension entry inside itself. The version is not compared, so
+ * updating the package does not silently drop it. A `version` in the file is accepted for files written
+ * by earlier releases and ignored. Anything else is ignored with a diagnostic.
  *
  * The extra extension runs as trusted host code in the child and can shape its prompt. That is the
  * point of the setting and also its risk.
  */
 export type AdvisorExtension = { id: string; path: string };
+/** One entry of the file: the package name, with the version earlier releases required. */
+export type AdvisorExtensionPackage = { package: string; version?: string };
 
 export type LoadedAdvisorExtensions = {
   extensions: AdvisorExtension[];
@@ -36,8 +35,8 @@ export function getAdvisorExtensionsPath(configPath = getGlobalConfigPath()): st
   return `${configPath.endsWith(".json") ? configPath.slice(0, -5) : configPath}.advisor-extensions.json`;
 }
 
-/** Strict shape: a short list of exact packages, nothing else. */
-export function parseAdvisorExtensions(value: unknown): ProviderPackage[] | undefined {
+/** Strict shape: a short list of distinct package names, nothing else. */
+export function parseAdvisorExtensions(value: unknown): AdvisorExtensionPackage[] | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
   if (
@@ -47,14 +46,23 @@ export function parseAdvisorExtensions(value: unknown): ProviderPackage[] | unde
     record.extensions.length > MAX_EXTENSIONS
   )
     return undefined;
-  const packages: ProviderPackage[] = [];
+  const packages: AdvisorExtensionPackage[] = [];
   for (const entry of record.extensions) {
-    if (!isProviderPackage(entry)) return undefined;
-    const duplicate = packages.some(
-      (other) => other.package === entry.package && other.version === entry.version,
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
+    const fields = entry as Record<string, unknown>;
+    if (
+      !Object.keys(fields).every((key) => key === "package" || key === "version") ||
+      !isPackageName(fields.package) ||
+      ("version" in fields && !isExactVersion(fields.version))
+    )
+      return undefined;
+    const name = fields.package;
+    if (packages.some((other) => other.package === name)) return undefined;
+    packages.push(
+      isExactVersion(fields.version)
+        ? { package: name, version: fields.version }
+        : { package: name },
     );
-    if (duplicate) return undefined;
-    packages.push({ package: entry.package, version: entry.version });
   }
   return packages;
 }
@@ -67,7 +75,7 @@ export async function readAdvisorExtensions(
   cwd: string,
   path = getAdvisorExtensionsPath(),
 ): Promise<LoadedAdvisorExtensions> {
-  let packages: ProviderPackage[] | undefined;
+  let packages: AdvisorExtensionPackage[] | undefined;
   try {
     packages = parseAdvisorExtensions(JSON.parse(await readFile(path, "utf8")));
   } catch (error) {
@@ -84,14 +92,14 @@ export async function readAdvisorExtensions(
     };
   const extensions: AdvisorExtension[] = [];
   for (const pkg of packages) {
-    const location = locateInstalledPackage(cwd, pkg, { configured: true });
+    const location = locateManagedPackage(cwd, pkg.package, { configured: true });
     if (!location.ok)
       return {
         extensions: [],
         diagnostic: {
           scope: "advisor-extension",
           reportWhenOff: true,
-          message: `Advisor child extension ${packageSource(pkg)} is not installed and configured as admitted; it was ignored.`,
+          message: `Advisor child extension "${pkg.package}" was ignored: ${location.message}.`,
         },
       };
     extensions.push({ id: childExtensionId(extensions.length + 1), path: location.entry });
