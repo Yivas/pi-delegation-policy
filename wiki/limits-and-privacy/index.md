@@ -270,8 +270,9 @@ Local timeouts and cancellation do not cap external generation, retries or cost.
 
 ### Operator extensions in the Advisor child {#advisor-child-extensions}
 
-An [Advisor child extension](/configuration/#advisor-child-extensions) is operator-chosen, exact-version
-admission only, and the parent registers it for the session before any launch. Once registered it runs
+An [Advisor child extension](/configuration/#advisor-child-extensions) is operator-chosen: a package Pi
+installed as a user package, listed unfiltered in your own settings, with one extension entry inside it.
+Its version is not compared. The parent registers it for the session before any launch. Once registered it runs
 as trusted host code inside the child, with your files and network, and nothing in the child checks it
 again. The host registers per session, so once an Advisor is enabled at session start or after a
 branch change, the layer reaches every local native child, the ContextShunt reader included, not
