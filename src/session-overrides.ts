@@ -5,7 +5,7 @@ import {
   type LaunchCorrectionMode,
 } from "./launch-correction-mode.ts";
 import { type GuardMode, type GuardReviewer, parseGuardReviewer } from "./guard-mode.ts";
-import { parseRoleEntryList } from "./role-entries.ts";
+import { LEGACY_VISION_FAMILY, parseRoleEntryList } from "./role-entries.ts";
 import {
   emptyRoleEntries,
   OPTIONAL_ROLE_FAMILIES,
@@ -93,9 +93,11 @@ export function parseSessionOverrides(value: unknown): SessionOverrides | undefi
   const overrides = emptySessionOverrides();
   if (value.roleEntries !== undefined) {
     if (!isRecord(value.roleEntries)) return undefined;
+    // A branch file written before Visual Design absorbed image reading still names `vision`.
+    const legacy = LEGACY_VISION_FAMILY;
     if (
       !Object.keys(value.roleEntries).every((key) =>
-        (OPTIONAL_ROLE_FAMILIES as readonly string[]).includes(key),
+        [legacy, ...OPTIONAL_ROLE_FAMILIES].includes(key),
       )
     )
       return undefined;
@@ -105,6 +107,13 @@ export function parseSessionOverrides(value: unknown): SessionOverrides | undefi
       const list = parseFamilyList(value.roleEntries[family]);
       if (!list) return undefined;
       roleEntries[family] = list;
+    }
+    // The branch's own Visual Design list wins. A branch that only spoke of `vision` supplies the
+    // merged family, so its model keeps working instead of silently disappearing.
+    if (!roleEntries.uiDesign && Object.hasOwn(value.roleEntries, legacy)) {
+      const list = parseFamilyList(value.roleEntries[legacy]);
+      if (!list) return undefined;
+      if (list.length) roleEntries.uiDesign = list;
     }
     overrides.roleEntries = roleEntries;
   }

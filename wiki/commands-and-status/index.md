@@ -32,23 +32,23 @@ available. The editor requires TUI mode, while these arguments also work in othe
 | `/delegate context enforce`                                            | Enforce recognized budgets and bounded recovery.                          |
 | `/delegate context status`                                             | Show the effective ContextShunt state.                                    |
 | `/delegate context allow TOKEN MAX_LINES MAX_BYTES`                    | Approve the next matching blocked read once.                              |
-| `/delegate vision [2\|3] PROVIDER/MODEL`                               | Set a Vision entry; `remove` clears it.                                   |
 | `/delegate visual-design 2\|3 PROVIDER/MODEL`                          | Set Visual Design entry 2 or 3; `remove` clears it.                       |
 | `/delegate writing [2\|3] PROVIDER/MODEL`                              | Set a Writing entry; `remove` clears it.                                  |
 
 Optional-role entries fill in order too, and the first Visual Design entry is edited in the panel
-because it shares the legacy `uiDesign` key in the delegation document.
+because it shares the legacy `uiDesign` key in the delegation document. `/delegate vision` answers with
+the merge into Visual Design and writes nothing.
 
-The panel offers a row per entry too: `Visual Design 2`, `Visual Design 3`, `Vision`, `Vision 2` and
-`Vision 3`. Each row appears only once the entry before it is configured, resolves its model with the
+The panel offers a row per entry too: `Visual Design 2`, `Visual Design 3`, `Writing`, `Writing 2` and
+`Writing 3`. Each row appears only once the entry before it is configured, resolves its model with the
 same searchable selector, and offers **Remove entry (global)** as its first choice, which closes the
 gap so the entry behind it moves up. These rows are global, not session settings, because the entry
 lists live in `delegation-policy.roles.json`; entry thinking is still edited in that file. Choosing a
 model the host reports as unable to read images still saves, and the panel says so at the moment of
-choosing. A slot number is only `2` or
-`3`, so `vision 1 …` and `visual-design 1 …` are rejected: entry 1 is written without a number, and
+choosing: that entry serves presentation edits only. A slot number is only `2` or
+`3`, so `visual-design 1 …` is rejected: entry 1 is written without a number, and
 for Visual Design it is the panel's row. While the branch owns a family's first slot
-(`session.uiDesign` or `session.vision`), every entry command for that family is refused rather than
+(`session.uiDesign`), every entry command for that family is refused rather than
 saved: the command writes the shared file, and a branch value would otherwise be persisted as the
 global default. `remove` clears the named entry and closes the gap, so the next entry moves up into
 that slot with its own thinking policy.
@@ -90,7 +90,7 @@ write the session branch directly. **Reset to off** only changes the draft until
 ## 2. Edit the panel
 
 The settings are grouped in six sections, shown one at a time so the panel stays short: **Delegation**
-(intensity, preference and the three ordinary roles), **Extras** (Visual Design, Vision and Writing),
+(intensity, preference and the three ordinary roles), **Extras** (Visual Design and Writing),
 **Context**, **Thinking**, **Advisors** and **Guard**. The line under the title names every section and
 brackets the current one. Under it, one line summarizes the effective intensity, the preference
 behavior and which ordinary roles are enabled. Each setting occupies one row with its effective value,

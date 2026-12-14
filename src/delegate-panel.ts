@@ -109,9 +109,6 @@ const FIELD_IDS = [
   "uiDesign",
   "uiDesign2",
   "uiDesign3",
-  "vision",
-  "vision2",
-  "vision3",
   "writing",
   "writing2",
   "writing3",
@@ -155,16 +152,7 @@ type AdvisorField = (typeof ADVISOR_FIELDS)[number];
  * Optional-role entries are rows of their own. They are global, like the other sidecar settings,
  * because the entry lists live in `delegation-policy.roles.json` rather than in the session.
  */
-const ENTRY_FIELDS = [
-  "uiDesign2",
-  "uiDesign3",
-  "vision",
-  "vision2",
-  "vision3",
-  "writing",
-  "writing2",
-  "writing3",
-] as const;
+const ENTRY_FIELDS = ["uiDesign2", "uiDesign3", "writing", "writing2", "writing3"] as const;
 type EntryField = (typeof ENTRY_FIELDS)[number];
 type ModelField = ThinkingKey | AdvisorField | EntryField;
 /**
@@ -175,9 +163,6 @@ type PanelModelField = ModelField | "guardReviewerModel";
 const ENTRY_FIELD_KEYS: Record<EntryField, OptionalRoleEntryKey> = {
   uiDesign2: "uiDesign2",
   uiDesign3: "uiDesign3",
-  vision: "vision",
-  vision2: "vision2",
-  vision3: "vision3",
   writing: "writing",
   writing2: "writing2",
   writing3: "writing3",
@@ -189,18 +174,15 @@ function entryKeyOf(field: EntryField): OptionalRoleEntryKey {
   return ENTRY_FIELD_KEYS[field];
 }
 function entryFamilyOf(key: OptionalRoleEntryKey): OptionalRoleFamily {
-  return OPTIONAL_ROLE_FAMILIES.find((family) => key.startsWith(family)) ?? "vision";
+  return OPTIONAL_ROLE_FAMILIES.find((family) => key.startsWith(family)) ?? "uiDesign";
 }
 /**
- * The row that must already be configured before this one can appear. `vision` has none: the family
+ * The row that must already be configured before this one can appear. `writing` has none: the family
  * has to be startable from the panel, and its first entry is not backed by a document key.
  */
 const ENTRY_FIELD_PARENT: Record<EntryField, EntryField | "uiDesign" | "always"> = {
   uiDesign2: "uiDesign",
   uiDesign3: "uiDesign2",
-  vision: "always",
-  vision2: "vision",
-  vision3: "vision2",
   writing: "always",
   writing2: "writing",
   writing3: "writing2",
@@ -475,9 +457,6 @@ const FIELD_LABELS: Record<DelegateField, string> = {
   // the branch, so the list never mixes two scopes without saying which is which.
   uiDesign2: "Visual Design 2",
   uiDesign3: "Visual Design 3",
-  vision: "Vision",
-  vision2: "Vision 2",
-  vision3: "Vision 3",
   writing: "Writing",
   writing2: "Writing 2",
   writing3: "Writing 3",
@@ -515,17 +494,7 @@ const SETTINGS_SECTIONS: readonly { label: string; fields: readonly DelegateFiel
   { label: "Delegation", fields: ["intensity", "preference", "small", "medium", "large"] },
   {
     label: "Extras",
-    fields: [
-      "uiDesign",
-      "uiDesign2",
-      "uiDesign3",
-      "vision",
-      "vision2",
-      "vision3",
-      "writing",
-      "writing2",
-      "writing3",
-    ],
+    fields: ["uiDesign", "uiDesign2", "uiDesign3", "writing", "writing2", "writing3"],
   },
   { label: "Context", fields: ["contextShunt", "contextAdvanced"] },
   {
@@ -560,13 +529,9 @@ const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
   small: "Bounded, planned, and verifiable execution.",
   medium: "Planning, ambiguity, synthesis, and coordination.",
   large: "Exceptional unblocker for persistent hard problems.",
-  uiDesign: "Design, assets, and bounded presentation work; no app behavior.",
+  uiDesign: "Design, assets, and visual checks; reads images and edits presentation only.",
   uiDesign2: "Second model for the same work; this conversation until you save it as a default.",
   uiDesign3: "Third model for the same work; this conversation until you save it as a default.",
-  vision:
-    "Reads images the user chose a model for; this conversation until you save it as a default.",
-  vision2: "Second Vision entry; this conversation until you save it as a default.",
-  vision3: "Third Vision entry; this conversation until you save it as a default.",
   writing: "Models the user chose for text other people read; public prose and microcopy only.",
   writing2: "Second Writing entry; this conversation until you save it as a default.",
   writing3: "Third Writing entry; this conversation until you save it as a default.",
@@ -1328,19 +1293,19 @@ export class DelegatePanel implements Component, Focusable {
     if (result === "saved" || result === "unchanged") {
       this.roleEntries = copyRoleEntries(this.draftRoleEntries);
       this.savedGlobals.set("roleEntries", "the optional role entries");
-      const blind = this.blindVisionEntries();
+      const blind = this.entriesWithoutImageInput();
       this.message = blind
         ? {
             kind: "info",
-            text: `${blind} It will not be advertised or launchable until it points at a model that reads images.`,
+            text: `${blind} Analysis of images will not use ${blind.includes(",") ? "them" : "it"}, only presentation edits.`,
           }
         : this.message;
     }
     return result;
   }
 
-  /** A vision entry whose resolved model the registry says cannot read images, if any. */
-  private blindVisionEntries(entries = this.draftRoleEntries.vision): string | undefined {
+  /** A Visual Design entry whose resolved model the registry says cannot read images, if any. */
+  private entriesWithoutImageInput(entries = this.draftRoleEntries.uiDesign): string | undefined {
     const blind = entries.filter((entry) => {
       const model = this.candidates.find(
         (candidate) => candidate.provider === entry.provider && candidate.id === entry.model,
@@ -4001,11 +3966,11 @@ export class DelegatePanel implements Component, Focusable {
       this.draftRoleEntries[family] = entries;
       // Say it as soon as the model is chosen, not only after a save: the panel is the moment the
       // user can still pick a model that reads images.
-      const blind = family === "vision" ? this.blindVisionEntries(entries) : undefined;
+      const blind = family === "uiDesign" ? this.entriesWithoutImageInput(entries) : undefined;
       if (blind)
         this.message = {
           kind: "info",
-          text: `${blind} It will not be advertised or launchable until it points at a model that reads images.`,
+          text: `${blind} Analysis of images will not use ${blind.includes(",") ? "them" : "it"}, only presentation edits.`,
         };
       this.mode = { kind: "settings" };
       return;

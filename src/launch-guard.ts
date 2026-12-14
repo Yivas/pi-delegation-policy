@@ -77,9 +77,6 @@ const ROLE_ALIASES: ReadonlyMap<string, { role: Role } | { advisor: number }> = 
   // `/delegate status` prints the family as `ui-design-2`, so that spelling launches too.
   ["ui-design-2", { role: "uiDesign2" }],
   ["ui-design-3", { role: "uiDesign3" }],
-  ["vision", { role: "vision" }],
-  ["vision-2", { role: "vision2" }],
-  ["vision-3", { role: "vision3" }],
   ["writing", { role: "writing" }],
   ["writing-2", { role: "writing2" }],
   ["writing-3", { role: "writing3" }],

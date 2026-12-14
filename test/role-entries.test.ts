@@ -7,12 +7,15 @@ import { defaultsFromEffectiveState, parseConfig, resolveDelegateState } from ".
 import { parseCommand } from "../src/index.ts";
 import { buildDelegationPolicy } from "../src/prompt.ts";
 import {
+  adoptLegacyRoleEntries,
   copyRoleEntries,
   getRoleEntriesPath,
   parseRoleEntries,
+  parseRoleEntriesFile,
   readRoleEntries,
   writeRoleEntries,
 } from "../src/role-entries.ts";
+import { mergeRoleEntries } from "../src/session-overrides.ts";
 import {
   CURRENT_SCHEMA_VERSION,
   emptyRoleEntries,
@@ -24,7 +27,7 @@ const small = { provider: "example", model: "small" } as const;
 const medium = { provider: "example", model: "medium" } as const;
 const large = { provider: "example", model: "large" } as const;
 const visual = { provider: "example", model: "visual" } as const;
-const vision = { provider: "example", model: "vision" } as const;
+const uiDesign = { provider: "example", model: "ui-design" } as const;
 
 const defaults: GlobalDefaults = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -41,7 +44,9 @@ const activeSession: SessionDelegateState = {
 
 test("the entry file is strict: unknown keys, gaps, duplicates and bad thinking are rejected", () => {
   assert.deepEqual(parseRoleEntries({ schemaVersion: 1 }), emptyRoleEntries());
-  assert.deepEqual(parseRoleEntries({ schemaVersion: 1, vision: [vision] })?.vision, [vision]);
+  assert.deepEqual(parseRoleEntries({ schemaVersion: 1, uiDesign: [uiDesign] })?.uiDesign, [
+    uiDesign,
+  ]);
 
   assert.equal(parseRoleEntries({ schemaVersion: 2 }), undefined, "another schema is not ours");
   assert.equal(
@@ -50,31 +55,33 @@ test("the entry file is strict: unknown keys, gaps, duplicates and bad thinking 
     "an unknown family is rejected instead of ignored",
   );
   assert.equal(
-    parseRoleEntries({ schemaVersion: 1, vision: [vision, vision] }),
+    parseRoleEntries({ schemaVersion: 1, uiDesign: [uiDesign, uiDesign] }),
     undefined,
     "the same model twice in one family makes the entry unanswerable",
   );
   assert.equal(
-    parseRoleEntries({ schemaVersion: 1, vision: [vision, vision, vision, vision] }),
+    parseRoleEntries({ schemaVersion: 1, uiDesign: [uiDesign, uiDesign, uiDesign, uiDesign] }),
     undefined,
     "three entries are the limit",
   );
   assert.equal(
-    parseRoleEntries({ schemaVersion: 1, vision: [{ provider: "example", model: "" }] }),
+    parseRoleEntries({ schemaVersion: 1, uiDesign: [{ provider: "example", model: "" }] }),
     undefined,
   );
   assert.equal(
     parseRoleEntries({
       schemaVersion: 1,
-      vision: [{ ...vision, thinking: { min: "high", max: "low" } }],
+      uiDesign: [{ ...uiDesign, thinking: { min: "high", max: "low" } }],
     }),
     undefined,
     "an inverted range is not a policy",
   );
   assert.deepEqual(
-    parseRoleEntries({ schemaVersion: 1, vision: [{ ...vision, thinking: { level: "high" } }] })
-      ?.vision,
-    [{ ...vision, thinking: { level: "high" } }],
+    parseRoleEntries({
+      schemaVersion: 1,
+      uiDesign: [{ ...uiDesign, thinking: { level: "high" } }],
+    })?.uiDesign,
+    [{ ...uiDesign, thinking: { level: "high" } }],
   );
 });
 
@@ -95,7 +102,7 @@ test("a missing file is the clean default and an unparseable one is reported, ne
 
     // The writer must not overwrite a state it cannot read.
     assert.equal(
-      await writeRoleEntries({ ...emptyRoleEntries(), vision: [vision] }, path),
+      await writeRoleEntries({ ...emptyRoleEntries(), uiDesign: [uiDesign] }, path),
       "unknown-state",
     );
     assert.equal(await readFile(brokenPath, "utf8"), "{ not json");
@@ -108,13 +115,13 @@ test("the writer refuses a family with the same model twice and keeps the file i
   const directory = await mkdtemp(join(tmpdir(), "pi-delegation-roles-"));
   try {
     const path = join(directory, "delegation-policy.json");
-    const stored = { ...emptyRoleEntries(), vision: [vision] };
+    const stored = { ...emptyRoleEntries(), uiDesign: [uiDesign] };
     assert.equal(await writeRoleEntries(stored, path), "saved");
     const before = await readFile(getRoleEntriesPath(path), "utf8");
 
-    // `/delegate vision 2 <entry 1's model>`: the list would answer "which entry" twice.
+    // `/delegate visual-design 2 <entry 1's model>`: the list would answer "which entry" twice.
     assert.equal(
-      await writeRoleEntries({ ...emptyRoleEntries(), vision: [vision, vision] }, path),
+      await writeRoleEntries({ ...emptyRoleEntries(), uiDesign: [uiDesign, uiDesign] }, path),
       "failed",
       "a list this reader rejects is never written",
     );
@@ -147,7 +154,7 @@ test("entries persist, round-trip, and an empty list removes the file", async ()
     const path = join(directory, "delegation-policy.json");
     const entries = {
       ...emptyRoleEntries(),
-      vision: [{ ...vision, thinking: { level: "high" as const } }],
+      uiDesign: [{ ...uiDesign, thinking: { level: "high" as const } }],
     };
 
     assert.equal(await writeRoleEntries(entries, path), "saved");
@@ -161,8 +168,12 @@ test("entries persist, round-trip, and an empty list removes the file", async ()
       await writeRoleEntries(
         {
           ...emptyRoleEntries(),
-          vision: [
-            { ...vision, model: "vision-normalised", thinking: { min: "high", max: "high" } },
+          uiDesign: [
+            {
+              ...uiDesign,
+              model: "ui-design-normalised",
+              thinking: { min: "high", max: "high" },
+            },
           ],
         },
         path,
@@ -181,20 +192,190 @@ test("entries persist, round-trip, and an empty list removes the file", async ()
   }
 });
 
+test("saving entries removes a legacy Vision key the file still holds", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pi-delegation-roles-"));
+  try {
+    const path = join(directory, "delegation-policy.json");
+    await writeFile(
+      getRoleEntriesPath(path),
+      `${JSON.stringify({ schemaVersion: 1, vision: [uiDesign] }, null, 2)}\n`,
+      "utf8",
+    );
+    const loaded = await readRoleEntries(path);
+    assert.deepEqual(loaded.legacyVision, [uiDesign]);
+    assert.deepEqual(loaded.entries, emptyRoleEntries(), "the legacy key is not a family");
+
+    // A file that only held `vision` counts as a change, so the adopted list lands and the key an
+    // older version wrote stops being read at all.
+    assert.equal(
+      await writeRoleEntries({ ...emptyRoleEntries(), uiDesign: loaded.legacyVision }, path),
+      "saved",
+    );
+    const text = await readFile(getRoleEntriesPath(path), "utf8");
+    assert.doesNotMatch(text, /vision/);
+    assert.match(text, /ui-design/);
+    const reread = await readRoleEntries(path);
+    assert.deepEqual(reread.legacyVision, []);
+    assert.deepEqual(reread.entries.uiDesign, [uiDesign]);
+
+    // Writing that same list again is now a no-op instead of another save.
+    assert.equal(
+      await writeRoleEntries({ ...emptyRoleEntries(), uiDesign: [uiDesign] }, path),
+      "unchanged",
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("a legacy Vision list is read beside the merged families instead of rejecting the file", () => {
+  assert.deepEqual(parseRoleEntriesFile({ schemaVersion: 1, vision: [uiDesign] }), {
+    entries: emptyRoleEntries(),
+    legacyVision: [uiDesign],
+  });
+  assert.deepEqual(
+    parseRoleEntriesFile({ schemaVersion: 1, uiDesign: [uiDesign], vision: [visual] }),
+    { entries: { ...emptyRoleEntries(), uiDesign: [uiDesign] }, legacyVision: [visual] },
+    "both lists survive the parse, so the resolver can tell them apart",
+  );
+  // The legacy key is a migration path, never one of the families this reader publishes.
+  assert.deepEqual(parseRoleEntries({ schemaVersion: 1, vision: [uiDesign] }), emptyRoleEntries());
+  assert.deepEqual(
+    parseRoleEntriesFile({
+      schemaVersion: 1,
+      vision: [{ ...uiDesign, thinking: { min: "high", max: "low" } }],
+    })?.legacyVision,
+    undefined,
+    "a legacy list the reader cannot trust is not a list",
+  );
+});
+
+test("a lone Vision list is adopted as the Visual Design list", () => {
+  const legacy = [
+    { ...uiDesign, thinking: { level: "max" as const } },
+    { ...uiDesign, model: "ui-design-2", thinking: { level: "low" as const } },
+  ];
+  // The loader folds the retired list before any branch override applies, so the branch still decides.
+  const folded = adoptLegacyRoleEntries(emptyRoleEntries(), legacy);
+  const adopted = resolveDelegateState(defaults, activeSession, folded);
+
+  assert.deepEqual(adopted.uiDesign, uiDesign);
+  assert.equal(adopted.uiDesign2?.model, "ui-design-2");
+  assert.equal(adopted.uiDesign3, undefined);
+  assert.deepEqual(
+    adopted.thinking.uiDesign2,
+    { level: "low" },
+    "every adopted slot keeps the thinking the entry states",
+  );
+  assert.equal(adopted.source.roleEntries.uiDesign, "global");
+  assert.equal(adopted.source.roleEntries.uiDesign2, "global");
+  assert.equal(adopted.source.roleEntries.uiDesign3, "default");
+  assert.equal(adopted.roleEntriesMigration, undefined, "an adoption leaves nothing pending");
+
+  // Entry 1 is still the legacy document key, so its thinking is the document's when the document
+  // states one, and the adopted entry's own value is what the entry list stops carrying.
+  const withDocument = resolveDelegateState(
+    { ...defaults, thinking: { uiDesign: { level: "high" } } },
+    activeSession,
+    folded,
+  );
+  assert.deepEqual(withDocument.thinking.uiDesign, { level: "high" });
+  assert.deepEqual(withDocument.roleEntries.uiDesign[0], uiDesign);
+
+  // A branch that suppresses the family keeps doing so: neither its own `null` nor an empty list
+  // resurrects the adopted models.
+  const suppressed = resolveDelegateState(defaults, { ...activeSession, uiDesign: null }, folded);
+  assert.equal(suppressed.uiDesign, undefined);
+  assert.equal(suppressed.source.roleEntries.uiDesign, "session");
+  const emptied = resolveDelegateState(
+    defaults,
+    activeSession,
+    mergeRoleEntries(folded, { uiDesign: [] }),
+  );
+  assert.equal(emptied.uiDesign, undefined);
+});
+
+test("the seed a file that only held Vision hands to a save keeps its models", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pi-delegation-roles-"));
+  try {
+    const path = join(directory, "delegation-policy.json");
+    await writeFile(
+      getRoleEntriesPath(path),
+      `${JSON.stringify({ schemaVersion: 1, vision: [uiDesign] }, null, 2)}\n`,
+      "utf8",
+    );
+    const loaded = await readRoleEntries(path);
+    // This is the seed both the panel and `/delegate <family> …` write back, so an entry added for
+    // another family may not drop the adopted models.
+    const seed = adoptLegacyRoleEntries(loaded.entries, loaded.legacyVision);
+    const next = { ...copyRoleEntries(seed), writing: [uiDesign] };
+    assert.equal(await writeRoleEntries(next, path), "saved");
+
+    const reread = await readRoleEntries(path);
+    assert.deepEqual(reread.entries.uiDesign, [uiDesign], "the adopted models survive the save");
+    assert.deepEqual(reread.legacyVision, [], "the retired key is gone");
+    assert.equal(reread.entries.writing.length, 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("two different Vision and Visual Design lists leave the legacy one for confirmation", () => {
+  const sidecar = { ...emptyRoleEntries(), uiDesign: [{ ...visual, model: "sidecar-visual" }] };
+  const legacy = [{ ...uiDesign, model: "legacy-vision" }];
+  const effective = resolveDelegateState(defaults, activeSession, sidecar, legacy);
+
+  // The merged family stays exactly the list it already was: nothing is reordered, replaced or
+  // appended without the operator saying so.
+  assert.deepEqual(effective.uiDesign, { provider: "example", model: "sidecar-visual" });
+  assert.deepEqual(
+    effective.roleEntries.uiDesign.map(({ provider, model }) => `${provider}/${model}`),
+    ["example/sidecar-visual"],
+  );
+  assert.equal(effective.uiDesign2, undefined);
+  assert.equal(effective.source.roleEntries.uiDesign, "global");
+  assert.deepEqual(effective.roleEntriesMigration, { legacy });
+});
+
+test("two equal Vision and Visual Design lists leave no pending migration", () => {
+  const shared = [
+    { ...uiDesign, thinking: { level: "high" as const } },
+    { ...uiDesign, model: "ui-design-2" },
+  ];
+  const effective = resolveDelegateState(
+    defaults,
+    activeSession,
+    { ...emptyRoleEntries(), uiDesign: shared },
+    shared,
+  );
+  assert.equal(effective.roleEntriesMigration, undefined);
+  assert.deepEqual(effective.uiDesign, uiDesign);
+  assert.equal(effective.uiDesign2?.model, "ui-design-2");
+
+  // An empty legacy list is not a second list either, so a normal file never reports a migration.
+  assert.equal(
+    resolveDelegateState(defaults, activeSession, emptyRoleEntries(), []).roleEntriesMigration,
+    undefined,
+  );
+});
+
 test("resolved entries become their own role keys with their own thinking", () => {
   const entries = {
     ...emptyRoleEntries(),
-    vision: [vision, { ...vision, model: "vision-b", thinking: { level: "high" as const } }],
+    uiDesign: [
+      uiDesign,
+      { ...uiDesign, model: "ui-design-2", thinking: { level: "high" as const } },
+    ],
   };
   const effective = resolveDelegateState(defaults, activeSession, entries);
 
-  assert.deepEqual(effective.vision, vision);
-  assert.equal(effective.vision2?.model, "vision-b");
-  assert.equal(effective.vision3, undefined);
-  assert.deepEqual(effective.thinking.vision2, { level: "high" });
-  assert.equal(effective.source.roleEntries.vision, "global");
-  assert.equal(effective.source.roleEntries.vision2, "global");
-  assert.equal(effective.source.roleEntries.vision3, "default");
+  assert.deepEqual(effective.uiDesign, uiDesign);
+  assert.equal(effective.uiDesign2?.model, "ui-design-2");
+  assert.equal(effective.uiDesign3, undefined);
+  assert.deepEqual(effective.thinking.uiDesign2, { level: "high" });
+  assert.equal(effective.source.roleEntries.uiDesign, "global");
+  assert.equal(effective.source.roleEntries.uiDesign2, "global");
+  assert.equal(effective.source.roleEntries.uiDesign3, "default");
 });
 
 test("the document keeps the first Visual Design entry and wins when it disagrees", () => {
@@ -263,9 +444,9 @@ test("saving defaults never carries an optional entry's thinking into the docume
     ...emptyRoleEntries(),
     uiDesign: [
       { ...visual, model: "first-sidecar" },
-      { ...visual, model: "visual-2", thinking: { level: "high" as const } },
+      { ...visual, model: "ui-design-2", thinking: { level: "high" as const } },
     ],
-    vision: [{ ...vision, thinking: { level: "low" as const } }],
+    writing: [{ ...uiDesign, model: "writer", thinking: { level: "low" as const } }],
   };
   const effective = resolveDelegateState(
     {
@@ -277,7 +458,7 @@ test("saving defaults never carries an optional entry's thinking into the docume
     entries,
   );
   assert.deepEqual(effective.thinking.uiDesign2, { level: "high" });
-  assert.deepEqual(effective.thinking.vision, { level: "low" });
+  assert.deepEqual(effective.thinking.writing, { level: "low" });
 
   const document = defaultsFromEffectiveState(effective);
   assert.deepEqual(
@@ -334,29 +515,29 @@ test("entry 1 keeps the document's thinking and only entry 1 follows the branch"
 });
 
 test("the command parses each entry slot and refuses the legacy first Visual Design entry", () => {
-  assert.deepEqual(parseCommand("vision example/v1"), {
+  assert.deepEqual(parseCommand("writing example/writer"), {
     kind: "role-entry",
-    key: "vision",
-    values: ["example/v1"],
+    key: "writing",
+    values: ["example/writer"],
   });
-  assert.deepEqual(parseCommand("vision 3 example/v3"), {
+  assert.deepEqual(parseCommand("visual-design 3 example/ui-design-3"), {
     kind: "role-entry",
-    key: "vision3",
-    values: ["example/v3"],
+    key: "uiDesign3",
+    values: ["example/ui-design-3"],
   });
-  assert.deepEqual(parseCommand("visual-design 2 example/visual-2"), {
+  assert.deepEqual(parseCommand("visual-design 2 example/ui-design-2"), {
     kind: "role-entry",
     key: "uiDesign2",
-    values: ["example/visual-2"],
+    values: ["example/ui-design-2"],
   });
-  assert.deepEqual(parseCommand("vision remove"), {
+  assert.deepEqual(parseCommand("writing remove"), {
     kind: "role-entry",
-    key: "vision",
+    key: "writing",
     values: ["remove"],
   });
   // Entry 1 of Visual Design is the legacy document key; the panel owns it.
   assert.deepEqual(parseCommand("visual-design example/visual"), { kind: "invalid" });
-  assert.deepEqual(parseCommand("vision 4 example/v4"), { kind: "invalid" });
+  assert.deepEqual(parseCommand("writing 4 example/w4"), { kind: "invalid" });
 });
 
 test("the Writing family reaches the effective state and the policy block", () => {

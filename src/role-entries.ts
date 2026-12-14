@@ -25,6 +25,11 @@ import {
  * Visual Design is still mirrored into the document, so a downgrade keeps a working single entry.
  */
 export const ROLE_ENTRIES_SCHEMA_VERSION = 1;
+/**
+ * The family name this file used before Visual Design absorbed image reading. Read once to migrate,
+ * never written again: the merged list lands in `uiDesign` the next time the panel saves.
+ */
+export const LEGACY_VISION_FAMILY = "vision";
 const INVALID_MESSAGE =
   "Optional role entries are invalid and were ignored; only the first Visual Design entry from the delegation defaults applies. Fix or remove delegation-policy.roles.json.";
 const UNREADABLE_MESSAGE =
@@ -108,9 +113,22 @@ function parseFamily(value: unknown): RoleEntry[] | undefined {
 
 /** Strict parse of the whole sidecar; undefined means "not ours to trust". */
 export function parseRoleEntries(value: unknown): RoleEntries | undefined {
+  return parseRoleEntriesFile(value)?.entries;
+}
+
+/** A legacy `vision` list this file still holds, kept for the migration path. */
+export type ParsedRoleEntries = { entries: RoleEntries; legacyVision: RoleEntry[] };
+
+/**
+ * Parse the file and keep a legacy `vision` list beside the merged families. The key is accepted so a
+ * configuration written by an older version keeps its models instead of being reported as broken.
+ */
+export function parseRoleEntriesFile(value: unknown): ParsedRoleEntries | undefined {
   if (!isRecord(value) || value.schemaVersion !== ROLE_ENTRIES_SCHEMA_VERSION) return undefined;
   if (
-    !Object.keys(value).every((key) => ["schemaVersion", ...OPTIONAL_ROLE_FAMILIES].includes(key))
+    !Object.keys(value).every((key) =>
+      ["schemaVersion", LEGACY_VISION_FAMILY, ...OPTIONAL_ROLE_FAMILIES].includes(key),
+    )
   )
     return undefined;
   const entries = emptyRoleEntries();
@@ -119,7 +137,9 @@ export function parseRoleEntries(value: unknown): RoleEntries | undefined {
     if (!parsed) return undefined;
     entries[family] = parsed;
   }
-  return entries;
+  const legacyVision = parseFamily(value[LEGACY_VISION_FAMILY]);
+  if (!legacyVision) return undefined;
+  return { entries, legacyVision };
 }
 
 function copyEntry(entry: RoleEntry): RoleEntry {
@@ -175,6 +195,20 @@ export function dropRepeatedRoleEntries(entries: RoleEntries): {
   return { entries: kept, dropped };
 }
 
+/**
+ * A file written before Visual Design absorbed image reading names the retired `vision` family. That
+ * list is the family while the file holds nothing under `uiDesign`, so the models survive the upgrade
+ * and the next save writes them under their new name. The caller folds it before any branch
+ * override, so a branch that suppresses or replaces the family still decides.
+ */
+export function adoptLegacyRoleEntries(
+  entries: RoleEntries,
+  legacyVision: readonly RoleEntry[],
+): RoleEntries {
+  if (entries.uiDesign.length || !legacyVision.length) return entries;
+  return { ...entries, uiDesign: legacyVision.map(copyEntry) };
+}
+
 export function sameRoleEntries(left: RoleEntries, right: RoleEntries): boolean {
   const clean = (entries: RoleEntries) =>
     JSON.stringify(OPTIONAL_ROLE_FAMILIES.map((family) => entries[family].map(copyEntry)));
@@ -183,6 +217,8 @@ export function sameRoleEntries(left: RoleEntries, right: RoleEntries): boolean 
 
 export type LoadedRoleEntries = {
   entries: RoleEntries;
+  /** A `vision` list an older version wrote, kept until the operator confirms the merged list. */
+  legacyVision: RoleEntry[];
   diagnostics: ConfigDiagnostic[];
 };
 
@@ -206,28 +242,40 @@ export async function readRoleEntries(
     text = await readFile(getRoleEntriesPath(configPath), "utf8");
   } catch (error) {
     return isAbsentPathError(error)
-      ? { entries: emptyRoleEntries(), diagnostics: [] }
-      : { entries: emptyRoleEntries(), diagnostics: [diagnostic(UNREADABLE_MESSAGE)] };
+      ? { entries: emptyRoleEntries(), legacyVision: [], diagnostics: [] }
+      : {
+          entries: emptyRoleEntries(),
+          legacyVision: [],
+          diagnostics: [diagnostic(UNREADABLE_MESSAGE)],
+        };
   }
-  const entries = parseRoleEntries(parseJson(text));
-  return entries
-    ? { entries, diagnostics: [] }
-    : { entries: emptyRoleEntries(), diagnostics: [diagnostic(INVALID_MESSAGE)] };
+  const parsed = parseRoleEntriesFile(parseJson(text));
+  return parsed
+    ? { ...parsed, diagnostics: [] }
+    : {
+        entries: emptyRoleEntries(),
+        legacyVision: [],
+        diagnostics: [diagnostic(INVALID_MESSAGE)],
+      };
 }
 
 export type RoleEntriesSaveResult = "saved" | "unchanged" | "unknown-state" | "failed";
 
 async function previousState(
   path: string,
-): Promise<{ kind: "absent" } | { kind: "invalid" } | { kind: "entries"; entries: RoleEntries }> {
+): Promise<
+  | { kind: "absent" }
+  | { kind: "invalid" }
+  | { kind: "entries"; entries: RoleEntries; legacyVision: RoleEntry[] }
+> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
     return isAbsentPathError(error) ? { kind: "absent" } : { kind: "invalid" };
   }
-  const entries = parseRoleEntries(parseJson(text));
-  return entries ? { kind: "entries", entries } : { kind: "invalid" };
+  const parsed = parseRoleEntriesFile(parseJson(text));
+  return parsed ? { kind: "entries", ...parsed } : { kind: "invalid" };
 }
 
 /**
@@ -259,7 +307,11 @@ export async function writeRoleEntries(
       return "failed";
     }
   }
-  if (previous.kind === "entries" && sameRoleEntries(previous.entries, accepted))
+  if (
+    previous.kind === "entries" &&
+    previous.legacyVision.length === 0 &&
+    sameRoleEntries(previous.entries, accepted)
+  )
     return "unchanged";
   // What this reader accepted, not the payload it was handed: a range whose bounds are equal is
   // stored as the single level it means, so the file never holds a form the normaliser would change.

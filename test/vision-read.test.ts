@@ -472,7 +472,7 @@ function createHarness(
   };
 }
 
-/** The sidecar entry of the configuration a case runs: entry 1 of Vision, with what it states. */
+/** The sidecar entry of the configuration a case runs: entry 1 of Visual Design, with what it states. */
 type VisionHarnessOptions = {
   mainModel?: ModelRef;
   withoutWorkspace?: boolean;
@@ -480,20 +480,28 @@ type VisionHarnessOptions = {
   entry?: { thinking?: ThinkingPolicy; model?: TestModel };
 };
 
-/** A configuration with one usable Vision entry beside the ordinary roles. */
+/** A configuration with one usable Visual Design entry beside the ordinary roles. */
 async function withVisionHarness(
   options: VisionHarnessOptions,
   callback: (harness: ReturnType<typeof createHarness>) => Promise<void>,
 ): Promise<void> {
   const path = getGlobalConfigPath();
-  await writeConfig(path, defaults);
+  // Entry 1 of Visual Design is the document key, so the policy this case states for it is the
+  // document's: a thinking policy left on the sidecar entry would be ignored and the case would test
+  // nothing.
+  await writeConfig(
+    path,
+    options.entry?.thinking
+      ? { ...defaults, thinking: { uiDesign: options.entry.thinking } }
+      : defaults,
+  );
   const entry = {
     ...visionImage,
     ...(options.entry?.thinking ? { thinking: options.entry.thinking } : {}),
   };
   await writeFile(
     getRoleEntriesPath(path),
-    `${JSON.stringify({ schemaVersion: 1, vision: [entry] }, null, 2)}\n`,
+    `${JSON.stringify({ schemaVersion: 1, uiDesign: [entry] }, null, 2)}\n`,
     "utf8",
   );
   const harness = createHarness({
@@ -534,7 +542,7 @@ test("the handler retains an image read once and lets its repeat through", async
   });
 });
 
-test("a Vision entry whose own thinking policy its model cannot honour is not named", async () => {
+test("a Visual Design entry whose own thinking policy its model cannot honour is not named", async () => {
   await withAgentDirectory(async () => {
     // The host reports the model as available and maps `max` away, so a launch at `max` is refused;
     // the entry cannot see, and the read the main agent asked for is left alone.

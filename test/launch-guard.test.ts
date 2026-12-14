@@ -340,16 +340,16 @@ test("a thinking level passes while any role sharing the model accepts it", () =
 });
 
 test("a spaced role label the block prints launches as the entry it names", () => {
-  const first = { provider: "eyes", model: "vision-one" };
-  const second = { provider: "eyes", model: "vision-two" };
-  const current = state({}, { ...emptyRoleEntries(), vision: [first, second] });
-  current.modelStatuses.set("vision2", { kind: "available", model: model(second) as never });
+  const first = { provider: "eyes", model: "ui-design-one" };
+  const second = { provider: "eyes", model: "ui-design-two" };
+  const current = state({}, { ...emptyRoleEntries(), uiDesign: [first, second] });
+  current.modelStatuses.set("uiDesign2", { kind: "available", model: model(second) as never });
 
-  // The block prints `Vision 2`, and the alias set is spelled in dashes: the label must still name
-  // the entry instead of being refused as an unknown model.
-  const call = { agent: "worker", task: "t", model: "Vision 2" };
+  // The block prints `Visual Design 2`, and the alias set is spelled in dashes: the label must still
+  // name the entry instead of being refused as an unknown model.
+  const call = { agent: "worker", task: "t", model: "Visual Design 2" };
   assert.equal(inspectSubagentLaunch(call, current).refusal, undefined);
-  assert.match(call.model, /^eyes\/vision-two:(minimal|low|medium|high|off)$/);
+  assert.match(call.model, /^eyes\/ui-design-two:(minimal|low|medium|high|off)$/);
 });
 
 test("delegation off checks only Advisor launches, and both axes off check nothing", () => {

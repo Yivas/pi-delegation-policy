@@ -59,7 +59,7 @@ const DELEGATION_RESTRICTIONS =
  */
 function roleFitPolicy(writing: boolean): string {
   return (
-    "Weigh demand, ambiguity, dependencies, risk, quantity, and error/review cost together, and choose the least costly of Small, Medium and Large that meets the acceptance criteria and evidence; if none can, keep the work. Visual Design, Vision and Writing are outside that comparison: their reason is the model the user chose, not its price." +
+    "Weigh demand, ambiguity, dependencies, risk, quantity, and error/review cost together, and choose the least costly of Small, Medium and Large that meets the acceptance criteria and evidence; if none can, keep the work. Visual Design and Writing are outside that comparison: their reason is the model the user chose, not its price." +
     // Only claimed for a role that the same block lists. Claiming it for a family with no advertised
     // entry would leave the text with a role the launch rules forbid, and no way out.
     (writing
@@ -82,11 +82,9 @@ const LARGE_CAPABLE_POLICY =
 
 /** One rule per optional role, in the same shape: what it does, when to use it, what the brief carries. */
 const VISUAL_DESIGN_POLICY =
-  "Visual Design: these entries are the models the user chose for work whose result is judged by eye — restyling, layout, spacing, typography, colour, component styling, or matching a mock or a screenshot. Use the first entry that fits, hand it the files to change and the target (the mock or screenshot path, or a written description), and let it run the existing checks. Logic, data, tests and behaviour that do not change how something looks stay with an ordinary role. Judging or describing an existing image without changing it is Vision work.";
-const VISION_POLICY =
-  "Vision: these entries are the models the user chose for work that must look at images — screenshots, rendered pages, UI captures, diagrams, charts or scanned pages. Use the first entry that fits whenever the answer depends on what an image shows and cannot be taken from text; an entry marked text only cannot do this. A child sees only its brief, so name every image path and what to extract from it, and ask the child to separate what it saw from what it inferred and to say what it could not read. Changing how something looks is Visual Design work.";
+  "Visual Design: these entries are the models the user chose for work whose result is judged by eye or lives in an image. Use the first entry that fits. Analysis reads screenshots, rendered pages, UI captures, diagrams, charts or scanned pages, changes nothing, names every image path in the brief, asks the child to separate what it saw from what it inferred and to say what it could not read. Editing applies only when the request asks for a change: restyling, layout, spacing, typography, colour, component styling or matching a mock, and that same brief may compare the target, edit and verify a fresh capture. Name the files to change in every editing brief. Logic, data, tests and behaviour that do not change how something looks stay with an ordinary role. An entry the host reports as text only cannot inspect an image, so that work goes to an entry that can.";
 const WRITING_POLICY =
-  "Writing: these entries are the models the user chose for text other people will read — public prose, articles, announcements, release notes, issues, documentation prose and interface microcopy. Use the first entry that fits when the deliverable is that text. It changes only the words: code, commands, data, identifiers and numbers stay exactly as they are, and prose that carries them keeps them intact. When the same work also changes how something looks, Visual Design owns the presentation and Writing owns the words. If the text has to be checked against an image, that evidence is Vision work.";
+  "Writing: these entries are the models the user chose for text other people will read — public prose, articles, announcements, release notes, issues, documentation prose and interface microcopy. Use the first entry that fits when the deliverable is that text. It changes only the words: code, commands, data, identifiers and numbers stay exactly as they are, and prose that carries them keeps them intact. When the same work also changes how something looks, Visual Design owns the presentation and Writing owns the words. If the text has to be checked against an image, that evidence is Visual Design work.";
 const OPTIONAL_ROLE_ROUTING_LEGACY =
   "Route interaction behavior, state, validation, semantic HTML, keyboard/ARIA, authentication, permissions, persistence, test infrastructure and behavior tests to an enabled ordinary role that fits, or keep them with the main agent. Eligibility alone never forces delegation.";
 const OPTIONAL_ROLE_ROUTING_ORCHESTRATOR =
@@ -99,8 +97,7 @@ const BRIEF_ROLE_EMPHASIS: Record<ModelRole | OptionalRoleFamily | "advisor", st
   small: `defined execution. "Add SameSite=Lax in session.ts; keep expiry; return the patch and the attribute test; stop if expiry must change."`,
   medium: `the open question the child must resolve. "Compare the three stores and recommend one; return the trade-offs and the files each step touches; do not change the public API."`,
   large: `unconverged work: failure evidence, hypotheses tested, stop condition. "Diagnose the contradictory failures in both modules; return the cause and the smallest fix; stop before editing."`,
-  uiDesign: `presentation only, never logic, state, ARIA or keyboard. "Restyle header spacing only; keep markup, copy and logic; return responsive evidence; stop if behavior must change."`,
-  vision: `image evidence only, never production or logic. "Read shots/home.png and shots/pricing.png; list every control whose label is clipped and where it sits; say what you could not read; do not change files."`,
+  uiDesign: `presentation or image evidence, never logic, state, ARIA or keyboard. "Read shots/home.png and shots/pricing.png and list every control whose label is clipped, then say what you could not read and do not change files."`,
   writing: `public prose and microcopy only, never code, data or identifiers. "Rewrite the release announcement for readers who do not know the project; keep every version, path and command exactly as written; return the text only."`,
   advisor: `advice only, never implementation or tool checks. "Keep sliding expiry? Return the risks and the indispensable missing facts; do not implement."`,
 };
@@ -158,7 +155,6 @@ function noImageCapableRoleEverywhere(state: RuntimeState, advisorEnabled: boole
   const keys: ModelConfigKey[] = [
     ...enabledOrdinaryRoles(state.effective),
     ...optionalRoleEntryKeys("uiDesign").filter((key) => state.effective[key] !== undefined),
-    ...optionalRoleEntryKeys("vision").filter((key) => state.effective[key] !== undefined),
     ...optionalRoleEntryKeys("writing").filter((key) => state.effective[key] !== undefined),
   ];
   const readings = keys.map((key) => capabilityText(state, key));
@@ -553,7 +549,6 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
       (key) => effective[key] !== undefined && isAdvertisedOptionalEntry(state, key),
     );
   const visualEntries = entryKeys("uiDesign");
-  const visionEntries = entryKeys("vision");
   const writingEntries = entryKeys("writing");
   const optionalRules = [
     ...(visualEntries.length
@@ -561,7 +556,6 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
           `${VISUAL_DESIGN_POLICY} ${orchestrator ? OPTIONAL_ROLE_ROUTING_ORCHESTRATOR : OPTIONAL_ROLE_ROUTING_LEGACY}`,
         ]
       : []),
-    ...(visionEntries.length ? [VISION_POLICY] : []),
     ...(writingEntries.length ? [WRITING_POLICY] : []),
   ];
   const optional = optionalRules.length ? `\n\n${optionalRules.join("\n\n")}` : "";
@@ -570,7 +564,7 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
       roleLine(roleName(role), effective[role] as ModelRef, roleThinking(effective.thinking[role])),
     )
     .join("\n");
-  const optionalRoleLines = [...visualEntries, ...visionEntries, ...writingEntries]
+  const optionalRoleLines = [...visualEntries, ...writingEntries]
     .map(
       (key) =>
         `\n${roleLine(ROLE_LABELS[key], effective[key] as ModelRef, roleThinking(effective.thinking[key]))}`,
@@ -585,7 +579,6 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   const capabilityLine = `Model input (as the host registry reports it): ${[
     ...enabled.map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
     ...entryKeysOf("uiDesign").map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
-    ...entryKeysOf("vision").map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
     ...entryKeysOf("writing").map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
     ...(advisorEnabled
       ? effective.advisors.map(
@@ -596,11 +589,11 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   // A fact, not a step: with nothing that can open an image, no rule could fix it, and it must be said
   // even when no optional role is configured at all.
   const imageFact = noImageCapableRoleEverywhere(state, advisorEnabled)
-    ? `\n\nNo configured role accepts image input, so image work cannot be delegated until you configure Vision with a model that reads images.`
+    ? `\n\nNo configured role accepts image input, so image work cannot be delegated until you configure Visual Design with a model that reads images.`
     : "";
   const enabledLine = `Enabled ordinary roles: ${enabled.map(roleName).join(", ")}.${disabled.length ? ` Disabled ordinary roles: ${disabled.map(roleName).join(", ")}.` : ""}`;
-  const optionalLine = [...visualEntries, ...visionEntries, ...writingEntries].length
-    ? `Optional roles: ${[...visualEntries, ...visionEntries, ...writingEntries].map((key) => ROLE_LABELS[key]).join(", ")}.`
+  const optionalLine = [...visualEntries, ...writingEntries].length
+    ? `Optional roles: ${[...visualEntries, ...writingEntries].map((key) => ROLE_LABELS[key]).join(", ")}.`
     : "";
 
   return `<delegation_policy>
@@ -617,7 +610,7 @@ Model preference: ${effective.preference}. ${preferenceGuidance(effective.prefer
 ${capabilityLine}${optional}${imageFact}
 
 Child briefs:
-${childBriefPolicy(enabled, [...visualEntries, ...visionEntries, ...writingEntries], advisorEnabled)}
+${childBriefPolicy(enabled, [...visualEntries, ...writingEntries], advisorEnabled)}
 
 Launch:
 ${launchPolicy(correction)}

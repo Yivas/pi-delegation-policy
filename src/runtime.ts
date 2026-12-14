@@ -31,7 +31,7 @@ import {
   readAdvisorReminderMode,
   type AdvisorReminderMode,
 } from "./advisor-reminders.ts";
-import { readRoleEntries } from "./role-entries.ts";
+import { adoptLegacyRoleEntries, readRoleEntries } from "./role-entries.ts";
 import {
   advisorLevelDiagnostic,
   DEFAULT_ADVISOR_CONTEXT_MODE,
@@ -83,6 +83,7 @@ import {
   type ModelStatus,
   type OrdinaryRoleSetting,
   type RoleEntries,
+  type RoleEntry,
   type SessionDelegateState,
   THINKING_LEVEL_NAMES,
   type ThinkingLevelName,
@@ -91,6 +92,7 @@ import {
 
 /** The user-scope sidecars as they are on disk: what a row inherits when the branch says nothing. */
 export type SidecarFiles = {
+  /** The merged seed: a retired `vision` list supplies Visual Design while it holds nothing. */
   roleEntries: RoleEntries;
   advisorRead: boolean[];
   advisorFilters: boolean[];
@@ -104,6 +106,8 @@ export type RuntimeState = {
   session: SessionDelegateState;
   /** Optional-role lists this branch runs: the file's, with the session's families in place. */
   roleEntries?: RoleEntries;
+  /** A retired `vision` list the file still holds, kept so the merge survives re-validation. */
+  legacyVision?: RoleEntry[];
   /** The branch snapshot that decides every session-scoped value; absent means none was written. */
   sessionOverrides?: SessionOverrides;
   /** The files those values inherit from, so the panel can show and re-state the global answer. */
@@ -389,6 +393,19 @@ function validateEnabledRole(
   validateThinkingPolicy(state, role, reference, status);
 }
 
+/**
+ * A file that still holds the retired `vision` family beside a different Visual Design list: the
+ * current list stands and the operator confirms the merge by saving the entries once.
+ */
+function roleEntriesMigrationDiagnostic(): ConfigDiagnostic {
+  return {
+    scope: "role-entries-migration",
+    reportWhenOff: true,
+    message:
+      "delegation-policy.roles.json still holds a Vision list that differs from Visual Design. The current Visual Design list applies. Review the entries in /delegate and save once to confirm the merged list.",
+  };
+}
+
 function readerRoleDiagnostic(state: RuntimeState): string | undefined {
   const { contextShunt } = state.effective;
   if (!contextShunt.readerEnabled) return undefined;
@@ -423,8 +440,16 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
   // A branch value wins over the file it shadows, so every reader below sees the effective answer:
   // the panel, the status line, the policy text and the guard all read these fields.
   const overrides = sessionOverrides(branch);
-  const roleEntries = mergeRoleEntries(roleFiles.entries, overrides.roleEntries);
-  const resolved = resolveDelegateState(loaded.defaults, restored.session, roleEntries);
+  // A file that still holds only the retired `vision` family supplies Visual Design before any branch
+  // override applies, so the branch decides as it always did and the models survive the upgrade.
+  const fileEntries = adoptLegacyRoleEntries(roleFiles.entries, roleFiles.legacyVision);
+  const roleEntries = mergeRoleEntries(fileEntries, overrides.roleEntries);
+  const resolved = resolveDelegateState(
+    loaded.defaults,
+    restored.session,
+    roleEntries,
+    roleFiles.legacyVision,
+  );
   const advisorRead = mergeAdvisorFlags(
     advisorReading.read,
     overrides.advisorRead,
@@ -442,9 +467,12 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
     global: loaded.defaults,
     session: restored.session,
     roleEntries,
+    legacyVision: roleFiles.legacyVision,
     sessionOverrides: overrides,
     sidecarFiles: {
-      roleEntries: roleFiles.entries,
+      // The seed the panel and the entry command share: the file's own lists, with a lone retired
+      // `vision` list already folded into Visual Design.
+      roleEntries: fileEntries,
       advisorRead: advisorReading.read,
       advisorFilters: advisorFilterFile.filters,
       guardMode: guard.mode,
@@ -455,6 +483,7 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
     diagnostics: [
       ...loaded.diagnostics,
       ...roleFiles.diagnostics,
+      ...(resolved.roleEntriesMigration ? [roleEntriesMigrationDiagnostic()] : []),
       ...(advisorReadDiagnostic(advisorReading.invalid)
         ? [advisorReadDiagnostic(advisorReading.invalid)!]
         : []),
@@ -513,12 +542,18 @@ const SIDE_SETTING_SCOPES: ReadonlySet<string> = new Set([
   "advisor-reminder",
   "advisor-level",
   "role-entries",
+  "role-entries-migration",
   "guard",
 ]);
 
 export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): void {
   // Re-resolving must keep the sidecar entries; without them every optional role disappears.
-  state.effective = resolveDelegateState(state.global, state.session, state.roleEntries);
+  state.effective = resolveDelegateState(
+    state.global,
+    state.session,
+    state.roleEntries,
+    state.legacyVision,
+  );
   state.modelStatuses.clear();
   // A version read in an earlier pass describes an install that may be gone: the status line must
   // report this pass or nothing, never a stale number beside a real error.
@@ -626,8 +661,9 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
         );
       }
     }
-    // The point of a vision entry is that it can see; a text-only model defeats the role.
-    if (key.startsWith("vision") && status.kind === "available") {
+    // Image analysis needs a model that can see. A text-only entry still serves presentation edits,
+    // so this is a warning about that half of the role, never a refusal.
+    if (key.startsWith("uiDesign") && status.kind === "available") {
       const input = status.model.input as readonly string[] | undefined;
       if (Array.isArray(input) && !input.includes("image")) {
         state.roleWarnings.push(

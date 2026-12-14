@@ -91,6 +91,7 @@ export type ConfigDiagnostic = {
     | "launch-correction"
     | "advisor-reminder"
     | "role-entries"
+    | "role-entries-migration"
     | "advisor-read"
     | "advisor-filters"
     | "advisor-level"
@@ -1063,10 +1064,12 @@ function resolveRoleEntries(
   defaults: GlobalDefaults,
   session: SessionDelegateState,
   entries: RoleEntries,
+  legacyVision: readonly RoleEntry[] = [],
 ): {
   lists: RoleEntries;
   sources: Record<OptionalRoleEntryKey, ValueSource>;
   repeated: RepeatedRoleEntry[];
+  migration?: { legacy: RoleEntry[] };
 } {
   const sources = Object.fromEntries(
     OPTIONAL_ROLE_ENTRY_KEYS.map((key) => [key, "default" as ValueSource]),
@@ -1101,8 +1104,15 @@ function resolveRoleEntries(
       },
     ];
   }
+  // Image reading used to be its own family. The loader folds a lone `vision` list into Visual
+  // Design before any branch override applies, so here the old list can only disagree: the current
+  // list stands and the merge waits for confirmation instead of being reordered or dropped.
+  const legacyEntries = legacyVision.map(copyRoleEntry);
+  let migration: { legacy: RoleEntry[] } | undefined;
+  if (visual.length && legacyEntries.length && !sameEntrySequence(visual, legacyEntries)) {
+    migration = { legacy: legacyEntries };
+  }
   lists.uiDesign = visual;
-  lists.vision = entries.vision.map(copyRoleEntry);
   lists.writing = entries.writing.map(copyRoleEntry);
   // Entry 1's thinking policy is the document's `thinking.uiDesign`, which wins on read, so the entry
   // list never carries a value the effective state ignores.
@@ -1127,7 +1137,6 @@ function resolveRoleEntries(
     }
     lists[family] = kept;
   }
-  const visionSource: ValueSource = entries.vision.length ? "global" : "default";
   const writingSource: ValueSource = entries.writing.length ? "global" : "default";
   // A branch `null` suppressed the family, so every one of its slots is the branch's decision;
   // reporting `default` there would suggest nothing had been configured.
@@ -1141,13 +1150,10 @@ function resolveRoleEntries(
   }
   // `source.uiDesign` describes that same first entry, including a branch that disabled it.
   sources.uiDesign = firstVisualSource;
-  for (const [index, key] of optionalRoleEntryKeys("vision").entries()) {
-    if (lists.vision[index]) sources[key] = visionSource;
-  }
   for (const [index, key] of optionalRoleEntryKeys("writing").entries()) {
     if (lists.writing[index]) sources[key] = writingSource;
   }
-  return { lists, sources, repeated };
+  return { lists, sources, repeated, ...(migration ? { migration } : {}) };
 }
 
 function copyRoleEntry(entry: RoleEntry): RoleEntry {
@@ -1158,15 +1164,29 @@ function copyRoleEntry(entry: RoleEntry): RoleEntry {
   };
 }
 
+/** Two lists match when every slot names the same model with the same thinking policy. */
+function sameEntrySequence(left: readonly RoleEntry[], right: readonly RoleEntry[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((entry, index) => {
+    const other = right[index]!;
+    return (
+      entry.provider === other.provider &&
+      entry.model === other.model &&
+      JSON.stringify(entry.thinking ?? null) === JSON.stringify(other.thinking ?? null)
+    );
+  });
+}
+
 export function resolveDelegateState(
   defaults: GlobalDefaults,
   session: SessionDelegateState,
   roleEntries: RoleEntries = emptyRoleEntries(),
+  legacyVision: readonly RoleEntry[] = [],
 ): EffectiveDelegateState {
   const intensity = session.intensity ?? defaults.intensity ?? "off";
-  const resolvedEntries = resolveRoleEntries(defaults, session, roleEntries);
+  const resolvedEntries = resolveRoleEntries(defaults, session, roleEntries, legacyVision);
   const entryModel = (key: OptionalRoleEntryKey): ModelRef | undefined => {
-    const family = OPTIONAL_ROLE_FAMILIES.find((name) => key.startsWith(name)) ?? "vision";
+    const family = OPTIONAL_ROLE_FAMILIES.find((name) => key.startsWith(name)) ?? "uiDesign";
     const entry = resolvedEntries.lists[family][optionalRoleEntryKeys(family).indexOf(key)];
     return entry ? { provider: entry.provider, model: entry.model } : undefined;
   };
@@ -1190,7 +1210,7 @@ export function resolveDelegateState(
   // policy resolved above stands and any thinking a sidecar entry carries for it is ignored.
   for (const key of OPTIONAL_ROLE_ENTRY_KEYS) {
     if (key === "uiDesign") continue;
-    const family = OPTIONAL_ROLE_FAMILIES.find((name) => key.startsWith(name)) ?? "vision";
+    const family = OPTIONAL_ROLE_FAMILIES.find((name) => key.startsWith(name)) ?? "uiDesign";
     const entry = resolvedEntries.lists[family][optionalRoleEntryKeys(family).indexOf(key)];
     if (entry?.thinking) thinking[key] = copyPolicy(entry.thinking);
     else delete thinking[key];
@@ -1204,14 +1224,12 @@ export function resolveDelegateState(
     ...(uiDesign ? { uiDesign } : {}),
     ...(entryModel("uiDesign2") ? { uiDesign2: entryModel("uiDesign2") } : {}),
     ...(entryModel("uiDesign3") ? { uiDesign3: entryModel("uiDesign3") } : {}),
-    ...(entryModel("vision") ? { vision: entryModel("vision") } : {}),
-    ...(entryModel("vision2") ? { vision2: entryModel("vision2") } : {}),
-    ...(entryModel("vision3") ? { vision3: entryModel("vision3") } : {}),
     ...(entryModel("writing") ? { writing: entryModel("writing") } : {}),
     ...(entryModel("writing2") ? { writing2: entryModel("writing2") } : {}),
     ...(entryModel("writing3") ? { writing3: entryModel("writing3") } : {}),
     roleEntries: resolvedEntries.lists,
     repeatedRoleEntries: resolvedEntries.repeated,
+    ...(resolvedEntries.migration ? { roleEntriesMigration: resolvedEntries.migration } : {}),
     ...(advisor ? { advisor } : {}),
     advisors,
     advisorLaunch: session.advisorLaunch ?? defaults.advisorLaunch ?? "tool",

@@ -17,18 +17,16 @@ export type ModelRole = (typeof MODEL_ROLES)[number];
 /**
  * Optional roles keep up to three entries each. Every entry is its own key, so the launch guard, the
  * thinking policy and the status line keep addressing one concrete model instead of a list index that
- * a removal in the panel would silently shift.
+ * a removal in the panel would silently shift. Visual Design covers image reading, presentation edits
+ * and visual checks, so the mandate decides the modality and the model capability decides the entry.
  */
-export const OPTIONAL_ROLE_FAMILIES = ["uiDesign", "vision", "writing"] as const;
+export const OPTIONAL_ROLE_FAMILIES = ["uiDesign", "writing"] as const;
 export type OptionalRoleFamily = (typeof OPTIONAL_ROLE_FAMILIES)[number];
 export const OPTIONAL_ROLE_ENTRY_LIMIT = 3 as const;
 export const OPTIONAL_ROLE_ENTRY_KEYS = [
   "uiDesign",
   "uiDesign2",
   "uiDesign3",
-  "vision",
-  "vision2",
-  "vision3",
   "writing",
   "writing2",
   "writing3",
@@ -46,9 +44,6 @@ export const ROLE_LABELS: Record<ModelConfigKey, string> = {
   uiDesign: "Visual Design",
   uiDesign2: "Visual Design 2",
   uiDesign3: "Visual Design 3",
-  vision: "Vision",
-  vision2: "Vision 2",
-  vision3: "Vision 3",
   writing: "Writing",
   writing2: "Writing 2",
   writing3: "Writing 3",
@@ -178,9 +173,6 @@ export type EffectiveDelegateState = {
   uiDesign?: ModelRef;
   uiDesign2?: ModelRef;
   uiDesign3?: ModelRef;
-  vision?: ModelRef;
-  vision2?: ModelRef;
-  vision3?: ModelRef;
   writing?: ModelRef;
   writing2?: ModelRef;
   writing3?: ModelRef;
@@ -188,6 +180,8 @@ export type EffectiveDelegateState = {
   roleEntries: RoleEntries;
   /** Entries the document/sidecar merge dropped; reported as warnings, never as a failure. */
   repeatedRoleEntries: RepeatedRoleEntry[];
+  /** A legacy `vision` list that differs from the merged family and waits for confirmation. */
+  roleEntriesMigration?: { legacy: RoleEntry[] };
   advisor?: ModelRef;
   advisors: AdvisorSetting[];
   advisorLaunch: AdvisorLaunch;
@@ -220,7 +214,7 @@ export function emptyGlobalDefaults(): GlobalDefaults {
   return { schemaVersion: CURRENT_SCHEMA_VERSION };
 }
 export function emptyRoleEntries(): RoleEntries {
-  return { uiDesign: [], vision: [], writing: [] };
+  return { uiDesign: [], writing: [] };
 }
 export function emptySessionState(): SessionDelegateState {
   return { schemaVersion: CURRENT_SCHEMA_VERSION };

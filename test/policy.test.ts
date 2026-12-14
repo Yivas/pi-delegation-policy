@@ -101,8 +101,8 @@ const small: ModelRef = { provider: "example", model: "small" };
 const medium: ModelRef = { provider: "example", model: "medium" };
 const large: ModelRef = { provider: "example", model: "large" };
 const uiDesign: ModelRef = { provider: "example", model: "ui-design" };
-const vision: ModelRef = { provider: "example", model: "vision" };
-const visionImage: ModelRef = { provider: "example", model: "vision-image" };
+const uiDesign2: ModelRef = { provider: "example", model: "ui-design-2" };
+const uiDesignImage: ModelRef = { provider: "example", model: "ui-design-image" };
 const advisor: ModelRef = { provider: "example", model: "advisor" };
 
 const defaults: GlobalDefaults = {
@@ -785,19 +785,21 @@ test("Visual Design keeps the uiDesign key and participates only when configured
   assert.doesNotMatch(buildDelegationPolicy(enabled) ?? "", /Visual Design:/);
   assert.match(
     buildDelegationPolicy(enabled) ?? "",
-    /Visual Design, Vision and Writing are outside that comparison/,
+    /Visual Design and Writing are outside that comparison/,
   );
 
   const configured = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
   validateRuntime(context(), configured);
   const visualPolicy = buildDelegationPolicy(configured) ?? "";
   for (const expected of [
-    "these entries are the models the user chose for work whose result is judged by eye",
+    "these entries are the models the user chose for work whose result is judged by eye or lives in an image",
     "restyling, layout, spacing, typography, colour, component styling",
-    "matching a mock or a screenshot",
-    "hand it the files to change and the target",
+    "matching a mock",
+    "Analysis reads screenshots, rendered pages, UI captures, diagrams, charts or scanned pages",
+    "separate what it saw from what it inferred",
+    "Name the files to change in every editing brief",
     "Logic, data, tests and behaviour that do not change how something looks stay with an ordinary role",
-    "Judging or describing an existing image without changing it is Vision work",
+    "An entry the host reports as text only cannot inspect an image",
     "interaction behavior, state, validation, semantic HTML, keyboard/ARIA",
     "Eligibility alone never forces delegation",
   ]) {
@@ -812,7 +814,7 @@ test("Visual Design keeps the uiDesign key and participates only when configured
     visualPolicy,
     /choose the least costly of Small, Medium and Large that meets the acceptance criteria/,
   );
-  assert.match(visualPolicy, /Visual Design, Vision and Writing are outside that comparison/);
+  assert.match(visualPolicy, /Visual Design and Writing are outside that comparison/);
   // Capability is stated as the registry reports it, so an unresolved model never claims to see.
   assert.match(
     visualPolicy,
@@ -846,25 +848,25 @@ test("a sidecar entry survives the reload that status and the policy block read"
     await writeConfig(path, { ...defaults, intensity: "normal", uiDesign: undefined });
     await writeFile(
       getRoleEntriesPath(path),
-      `${JSON.stringify({ schemaVersion: 1, vision: [visionImage] }, null, 2)}\n`,
+      `${JSON.stringify({ schemaVersion: 1, uiDesign: [uiDesignImage] }, null, 2)}\n`,
       "utf8",
     );
     // The registry has to report image input, or the entry also earns the text-only warning.
-    const visionModel = { ...model(visionImage), input: ["text", "image"] } as TestModel;
+    const designModel = { ...model(uiDesignImage), input: ["text", "image"] } as TestModel;
     const state = await loadRuntime(
-      context({ availableModels: [model(small), model(medium), model(large), visionModel] }),
+      context({ availableModels: [model(small), model(medium), model(large), designModel] }),
     );
 
     // `validateRuntime` re-resolves the effective state; the entries must survive that pass.
-    assert.deepEqual(state.effective.vision, visionImage);
-    assert.deepEqual(state.roleEntries?.vision, [visionImage]);
-    assert.match(statusText(state), /vision=example\/vision-image \(global\)/);
+    assert.deepEqual(state.effective.uiDesign, uiDesignImage);
+    assert.deepEqual(state.roleEntries?.uiDesign, [uiDesignImage]);
+    assert.match(statusText(state), /ui-design=example\/ui-design-image \(global\)/);
     const policy = buildDelegationPolicy(state) ?? "";
     assert.match(
       policy,
-      /Vision: these entries are the models the user chose for work that must look at images/,
+      /Visual Design: these entries are the models the user chose for work whose result is judged by eye or lives in an image/,
     );
-    assert.match(policy, /exact model base: "example\/vision-image"/);
+    assert.match(policy, /exact model base: "example\/ui-design-image"/);
   });
 });
 
@@ -996,9 +998,12 @@ test("an invalid sidecar is a side setting reported in details, never a delegati
 });
 
 test("an optional entry warning shows in status and never accumulates across re-validations", () => {
-  const textOnly = { ...model(vision), input: ["text"] } as TestModel;
-  const state = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
-  state.roleEntries = { ...emptyRoleEntries(), vision: [vision] };
+  const textOnly = { ...model(uiDesign), input: ["text"] } as TestModel;
+  const state = runtime(
+    { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" },
+    { ...defaults, uiDesign: undefined },
+  );
+  state.roleEntries = { ...emptyRoleEntries(), uiDesign: [uiDesign] };
   const ctx = context({
     availableModels: [model(small), model(medium), model(large), textOnly],
   });
@@ -1012,7 +1017,7 @@ test("an optional entry warning shows in status and never accumulates across re-
   assert.equal(warnings.length, 1);
   assert.match(
     statusText(state),
-    /details=.*Vision model example\/vision does not accept image input/,
+    /details=.*Visual Design model example\/ui-design does not accept image input/,
   );
 });
 
@@ -1034,33 +1039,47 @@ test("an unsupported thinking level on an optional entry is a warning, never D:E
 
 test("an entry whose own thinking level its model cannot honour is not advertised", () => {
   // `reasoning: true` without a level map supports up to `high`, so a fixed `max` policy leaves the
-  // entry nothing to launch with: advertising it would name a launch its own guard refuses.
-  const state = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+  // entry nothing to launch with: advertising it would name a launch its own guard refuses. Entry 1 is
+  // the document key and entry 2 the sidecar's, and both are refused for that same reason, so the
+  // whole family goes unadvertised.
+  const state = runtime(
+    { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" },
+    { ...defaults, thinking: { uiDesign: { level: "max" } } },
+  );
   state.roleEntries = {
     ...emptyRoleEntries(),
-    vision: [{ ...vision, thinking: { level: "max" } }],
+    uiDesign: [uiDesign, { ...uiDesign2, thinking: { level: "max" } }],
   };
   validateRuntime(
-    context({ availableModels: [model(small), model(medium), model(large), model(vision)] }),
+    context({
+      availableModels: [
+        model(small),
+        model(medium),
+        model(large),
+        model(uiDesign),
+        model(uiDesign2),
+      ],
+    }),
     state,
   );
 
   assert.equal(statusLabel(state), "D:NORM");
-  assert.equal(state.modelStatuses.get("vision")?.kind, "available");
+  assert.equal(state.modelStatuses.get("uiDesign2")?.kind, "available");
   const policy = buildDelegationPolicy(state) ?? "";
-  assert.doesNotMatch(policy, /Exact model base: "example\/vision"/i);
-  assert.doesNotMatch(policy, /Vision: these entries are the models/);
+  assert.doesNotMatch(policy, /Exact model base: "example\/ui-design-2"/i);
+  assert.doesNotMatch(policy, /Visual Design: these entries are the models/);
   const refusal = checkSubagentLaunch({ workflow: true }, state) ?? "";
   assert.match(refusal, /Allowed launches:/);
-  assert.doesNotMatch(refusal, /Vision/);
+  assert.doesNotMatch(refusal, /Visual Design/);
   // An entry that is not offered is not launchable either, by its own name or by its exact model.
   assert.match(
-    checkSubagentLaunch({ agent: "worker", task: "t", model: "vision" }, state) ?? "",
-    /role "vision" has no thinking level its model supports/,
+    checkSubagentLaunch({ agent: "worker", task: "t", model: "ui-design-2" }, state) ?? "",
+    /role "ui-design-2" has no thinking level its model supports/,
   );
   assert.match(
-    checkSubagentLaunch({ agent: "worker", task: "t", model: "example/vision:max" }, state) ?? "",
-    /Vision: the model does not support thinking "max"/,
+    checkSubagentLaunch({ agent: "worker", task: "t", model: "example/ui-design-2:max" }, state) ??
+      "",
+    /Visual Design 2: the model does not support thinking "max"/,
   );
 });
 
@@ -1096,14 +1115,13 @@ test("a repeated model across the document and the sidecar is reported, not refu
 
 test("the status line spells each entry as a token the launch check accepts", () => {
   const visual2 = { provider: "example", model: "visual-2" };
-  const vision2 = { provider: "example", model: "vision-2" };
+  const visual3 = { provider: "example", model: "visual-3" };
   const state = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
   const writer = { provider: "example", model: "writer" };
   const writer2 = { provider: "example", model: "writer-2" };
   state.roleEntries = {
     ...emptyRoleEntries(),
-    uiDesign: [uiDesign, visual2],
-    vision: [vision, vision2],
+    uiDesign: [uiDesign, visual2, visual3],
     writing: [writer, writer2],
   };
   validateRuntime(
@@ -1114,8 +1132,7 @@ test("the status line spells each entry as a token the launch check accepts", ()
         model(large),
         model(uiDesign),
         model(visual2),
-        model(vision),
-        model(vision2),
+        model(visual3),
         model(writer),
         model(writer2),
       ],
@@ -1125,10 +1142,10 @@ test("the status line spells each entry as a token the launch check accepts", ()
 
   const text = statusText(state);
   assert.match(text, /ui-design-2=example\/visual-2 \(global\)/);
-  assert.match(text, /vision-2=example\/vision-2 \(global\)/);
+  assert.match(text, /ui-design-3=example\/visual-3 \(global\)/);
   // Every entry token the status prints has to be a name the launch check resolves.
   assert.match(text, /writing-2=example\/writer-2 \(global\)/);
-  for (const token of ["ui-design", "ui-design-2", "vision", "vision-2", "writing", "writing-2"]) {
+  for (const token of ["ui-design", "ui-design-2", "ui-design-3", "writing", "writing-2"]) {
     const call = { agent: "worker", task: "t", model: token };
     assert.equal(inspectSubagentLaunch(call, state).refusal, undefined, token);
   }
@@ -1137,18 +1154,19 @@ test("the status line spells each entry as a token the launch check accepts", ()
 test("a family with three entries keeps one brief emphasis line", () => {
   const visual2 = { provider: "example", model: "visual-2" };
   const visual3 = { provider: "example", model: "visual-3" };
-  const vision2 = { provider: "example", model: "vision-2" };
-  const vision3 = { provider: "example", model: "vision-3" };
+  const writer = { provider: "example", model: "writer" };
+  const writer2 = { provider: "example", model: "writer-2" };
+  const writer3 = { provider: "example", model: "writer-3" };
   const state = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
   state.roleEntries = {
     ...emptyRoleEntries(),
     uiDesign: [uiDesign, visual2, visual3],
-    vision: [vision, vision2, vision3],
+    writing: [writer, writer2, writer3],
   };
   validateRuntime(
     context({
       availableModels: [model(small), model(medium), model(large)].concat(
-        [uiDesign, visual2, visual3, vision, vision2, vision3].map((entry) => model(entry)),
+        [uiDesign, visual2, visual3, writer, writer2, writer3].map((entry) => model(entry)),
       ),
     }),
     state,
@@ -1160,45 +1178,49 @@ test("a family with three entries keeps one brief emphasis line", () => {
     .split("\n")
     .filter((line) => line.startsWith("- "))
     .map((line) => line.slice(2, line.indexOf(": ", 2)));
-  assert.deepEqual(labels, ["Small", "Medium", "Large", "Visual Design", "Vision"]);
+  assert.deepEqual(labels, ["Small", "Medium", "Large", "Visual Design", "Writing"]);
   // The launches themselves stay one line per entry.
   assert.match(policy, /exact model base: "example\/visual-3"/);
-  assert.match(policy, /exact model base: "example\/vision-3"/);
+  assert.match(policy, /exact model base: "example\/writer-3"/);
 });
 
 test("an entry whose model is unavailable is not advertised as a launch", () => {
-  const state = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
-  state.roleEntries = { ...emptyRoleEntries(), vision: [vision] };
+  const state = runtime(
+    { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" },
+    { ...defaults, uiDesign: undefined },
+  );
+  state.roleEntries = { ...emptyRoleEntries(), uiDesign: [uiDesign2] };
   // Registered, so the entry is recognised, but not offered by the registry.
   validateRuntime(
     context({
       availableModels: [model(small), model(medium), model(large)],
-      registeredModels: [model(small), model(medium), model(large), model(vision)],
+      registeredModels: [model(small), model(medium), model(large), model(uiDesign2)],
     }),
     state,
   );
 
-  assert.equal(state.modelStatuses.get("vision")?.kind, "unavailable");
-  assert.match((state.roleWarnings ?? []).join("\n"), /Vision model is not available\./);
-  assert.match(statusText(state), /details=.*Vision model is not available/);
+  assert.equal(state.modelStatuses.get("uiDesign")?.kind, "unavailable");
+  assert.match((state.roleWarnings ?? []).join("\n"), /Visual Design model is not available\./);
+  assert.match(statusText(state), /details=.*Visual Design model is not available/);
   const policy = buildDelegationPolicy(state) ?? "";
-  assert.doesNotMatch(policy, /Exact model base: "example\/vision"/i);
-  assert.doesNotMatch(policy, /Vision: these entries are the models/);
+  assert.doesNotMatch(policy, /Exact model base: "example\/ui-design-2"/i);
+  assert.doesNotMatch(policy, /Visual Design: these entries are the models/);
   // The refusal that lists the accepted launches cannot offer what the guard refuses.
   const refusal = checkSubagentLaunch({ workflow: true }, state) ?? "";
   assert.match(refusal, /Allowed launches:/);
   assert.match(refusal, /- Small: model/);
-  assert.doesNotMatch(refusal, /Vision/);
+  assert.doesNotMatch(refusal, /Visual Design/);
   // Neither name launches it: the alias has no available model, and the exact reference is refused as
   // the model of no launchable role instead of passing with no status to check.
   assert.match(
-    checkSubagentLaunch({ agent: "worker", task: "t", model: "vision" }, state) ?? "",
-    /role "vision" has no available model/,
+    checkSubagentLaunch({ agent: "worker", task: "t", model: "ui-design" }, state) ?? "",
+    /role "ui-design" has no available model/,
   );
   assert.match(
-    checkSubagentLaunch({ agent: "worker", task: "t", model: "example/vision:low" }, state) ?? "",
+    checkSubagentLaunch({ agent: "worker", task: "t", model: "example/ui-design-2:low" }, state) ??
+      "",
     // A configured entry this policy refuses is named as such, not as an unknown model.
-    /Vision is configured with "example\/vision" but cannot launch/,
+    /Visual Design is configured with "example\/ui-design-2" but cannot launch/,
   );
 });
 
@@ -1251,6 +1273,44 @@ test("an entry command refuses a branch override instead of writing it to the si
   });
 });
 
+test("the retired vision command names the merge and writes nothing", async () => {
+  await withAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, { ...defaults, intensity: "normal" });
+    const commands = new Map<
+      string,
+      { handler: (args: string, ctx: ExtensionContext) => Promise<void> }
+    >();
+    const pi = {
+      on: () => undefined,
+      registerTool: () => undefined,
+      getAllTools: () => [],
+      registerCommand: (
+        name: string,
+        options: { handler: (args: string, ctx: ExtensionContext) => Promise<void> },
+      ) => commands.set(name, options),
+      registerShortcut: () => undefined,
+      appendEntry: () => undefined,
+    };
+    piDelegationPolicy(pi as never);
+    // The command is refused at the parse: it is not a family any more, so it cannot be an entry.
+    assert.deepEqual(parseCommand("vision 2 eyes/vision-two"), { kind: "legacy-vision" });
+    const notices: string[] = [];
+    const commandContext = context();
+    commandContext.ui.notify = (message: string) => notices.push(message);
+
+    await commands.get("delegate")!.handler("vision 2 eyes/vision-two", commandContext);
+
+    assert.match(notices.join("\n"), /Vision merged into Visual Design/);
+    assert.doesNotMatch(notices.join("\n"), /set to eyes\/vision-two/);
+    assert.equal(
+      await readFile(getRoleEntriesPath(path), "utf8").catch(() => "absent"),
+      "absent",
+      "the sidecar is never written by a command that names no family",
+    );
+  });
+});
+
 test("an entry command names the model it refuses as a duplicate", async () => {
   await withAgentDirectory(async (directory) => {
     const path = getGlobalConfigPath(directory);
@@ -1271,18 +1331,23 @@ test("an entry command names the model it refuses as a duplicate", async () => {
       appendEntry: () => undefined,
     };
     piDelegationPolicy(pi as never);
-    await commands.get("delegate")!.handler("vision example/vision", context());
+    await commands.get("delegate")!.handler("visual-design 2 example/second-visual", context());
     const notices: string[] = [];
     const duplicateContext = context();
     duplicateContext.ui.notify = (message: string) => notices.push(message);
 
-    await commands.get("delegate")!.handler("vision 2 example/vision", duplicateContext);
+    await commands
+      .get("delegate")!
+      .handler("visual-design 3 example/second-visual", duplicateContext);
 
     assert.match(
       notices.join("\n"),
-      /Vision 2 refused: example\/vision is already configured in this family/,
+      /Visual Design 3 refused: example\/second-visual is already configured in this family/,
     );
-    assert.deepEqual((await readRoleEntries(path)).entries.vision, [vision]);
+    assert.deepEqual(
+      (await readRoleEntries(path)).entries.uiDesign.map(({ model }) => model),
+      ["ui-design", "second-visual"],
+    );
   });
 });
 
@@ -1307,17 +1372,16 @@ test("removing an entry compacts the family and the next slot keeps working", as
     };
     piDelegationPolicy(pi as never);
     const commandContext = context();
-    await commands.get("delegate")!.handler("vision example/v1", commandContext);
-    await commands.get("delegate")!.handler("vision 2 example/v2", commandContext);
-    await commands.get("delegate")!.handler("vision 3 example/v3", commandContext);
-    assert.equal((await readRoleEntries(path)).entries.vision.length, 3);
+    await commands.get("delegate")!.handler("visual-design 2 example/v2", commandContext);
+    await commands.get("delegate")!.handler("visual-design 3 example/v3", commandContext);
+    assert.equal((await readRoleEntries(path)).entries.uiDesign.length, 3);
 
-    await commands.get("delegate")!.handler("vision 2 remove", commandContext);
+    await commands.get("delegate")!.handler("visual-design 2 remove", commandContext);
 
     const compacted = (await readRoleEntries(path)).entries;
     assert.deepEqual(
-      compacted.vision.map(({ model }) => model),
-      ["v1", "v3"],
+      compacted.uiDesign.map(({ model }) => model),
+      ["ui-design", "v3"],
       "the entries behind the removed one move up instead of leaving a gap",
     );
     const effective = resolveDelegateState(
@@ -1325,14 +1389,14 @@ test("removing an entry compacts the family and the next slot keeps working", as
       { schemaVersion: CURRENT_SCHEMA_VERSION },
       compacted,
     );
-    assert.deepEqual(effective.vision2, { provider: "example", model: "v3" });
-    assert.equal(effective.vision3, undefined);
+    assert.deepEqual(effective.uiDesign2, { provider: "example", model: "v3" });
+    assert.equal(effective.uiDesign3, undefined);
 
     // The compacted slot is the one the next command addresses, so it replaces instead of appending.
-    await commands.get("delegate")!.handler("vision 2 example/v4", commandContext);
+    await commands.get("delegate")!.handler("visual-design 2 example/v4", commandContext);
     assert.deepEqual(
-      (await readRoleEntries(path)).entries.vision.map(({ model }) => model),
-      ["v1", "v4"],
+      (await readRoleEntries(path)).entries.uiDesign.map(({ model }) => model),
+      ["ui-design", "v4"],
     );
   });
 });
@@ -1488,11 +1552,7 @@ test("an optional role is described without a forward reference and outside the 
       /choose the least costly of Small, Medium and Large that meets the acceptance criteria/,
       intensity,
     );
-    assert.match(
-      policy,
-      /Visual Design, Vision and Writing are outside that comparison/,
-      intensity,
-    );
+    assert.match(policy, /Visual Design and Writing are outside that comparison/, intensity);
     assert.match(policy, /Optional roles: Visual Design\./, intensity);
     assert.match(
       policy,
@@ -2924,7 +2984,7 @@ test("the delegate panel explains fields, enum choices, previews, and selected m
   sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN);
   assert.match(
     panel.render(100).join("\n"),
-    /Design, assets, and bounded presentation work; no app behavior/,
+    /Design, assets, and visual checks; reads images and edits presentation only/,
   );
   sendKeys(panel, KEY_HOME);
   assert.match(panel.render(100).join("\n"), /When delegation is worth considering/);
@@ -4517,7 +4577,7 @@ test("public package contents exclude private planning, tests, archives, and old
   await assert.rejects(readFile(join(process.cwd(), "examples", "project.json"), "utf8"));
 
   const packageJson = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8"));
-  assert.equal(packageJson.version, "0.40.1");
+  assert.equal(packageJson.version, "0.41.0");
   assert.equal(packageJson.private, false);
   assert.equal(packageJson.pi.extensions[0], "./src/index.ts");
   assert.deepEqual(packageJson.pi.subagents.agents, ["./agents"]);
@@ -5534,6 +5594,8 @@ test("normal and aggressive policy blocks match the ff15c0d baseline fixture", (
   // configures none, so these two hashes stay the previous ones. Front 51 regenerated them once more
   // for the general launch policy, which now says the background is the default for every launch
   // instead of the only form it asks for; the fixture configures no Advisors, so nothing else moved.
+  // Front 55 regenerated them for the merged Visual Design family: the role-fit paragraph now names
+  // Visual Design and Writing only, and the image-reading rule and the visual editing rule are one.
   const fixture: GlobalDefaults = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     preference: "standard",
@@ -5542,8 +5604,8 @@ test("normal and aggressive policy blocks match the ff15c0d baseline fixture", (
     large,
   };
   const expectedHashes = {
-    normal: "85a2dcd6335de7f095a973ee62ffe222fff65f8aed392516ef7330e41d4b13c4",
-    aggressive: "b720e190f643e79763feda902465962886189999376ba71782318af45ee42179",
+    normal: "aca80d35f03c8c469dc4f8c5173bc82e580a40c3313ce848b0941d0bd85a2284",
+    aggressive: "b97fb7121d5b2c60528108762cc47327f9623a2ca9735c6d686e7a8ed3474a91",
   } as const;
   for (const intensity of ["normal", "aggressive"] as const) {
     const current = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity }, fixture);
@@ -6068,7 +6130,10 @@ test("the launch counts attribute a child to the optional entry code that named 
       getRoleEntriesPath(path),
       `${JSON.stringify({
         schemaVersion: 1,
-        vision: [{ provider: "example", model: "vision-entry" }],
+        uiDesign: [
+          { provider: "example", model: "ui-design" },
+          { provider: "example", model: "ui-design-2" },
+        ],
       })}\n`,
       "utf8",
     );
@@ -6079,14 +6144,17 @@ test("the launch counts attribute a child to the optional entry code that named 
           model(medium),
           model(large),
           model(uiDesign),
-          { provider: "example", id: "vision-entry", name: "vision-entry", reasoning: true },
+          { provider: "example", id: "ui-design-2", name: "ui-design-2", reasoning: true },
         ],
       }),
     );
     // The code the guard records for a launch that names the entry, not a hand-written role string.
-    const check = inspectSubagentLaunch({ agent: "worker", task: "t", model: "vision" }, loaded);
+    const check = inspectSubagentLaunch(
+      { agent: "worker", task: "t", model: "ui-design-2" },
+      loaded,
+    );
     assert.equal(check.refusal, undefined);
-    assert.deepEqual(check.children, ["vision"]);
+    assert.deepEqual(check.children, ["uiDesign2"]);
     await writeFile(
       join(directory, "delegation-policy.events.jsonl"),
       `${JSON.stringify({ event: "launch", outcome: "allowed", roles: check.children })}\n`,
@@ -6121,20 +6189,23 @@ test("the launch counts attribute a child to the optional entry code that named 
     await commands.get("delegate")?.handler("status", current);
 
     // One row per entry code, so an entry that ran is not folded into its family's first slot.
-    assert.match(messages.at(-1) ?? "", /launches=1 \(.*Vision 1/);
+    assert.match(messages.at(-1) ?? "", /launches=1 \(.*Visual Design 2 1/);
   });
 });
 
 test("the panel shows one row per optional entry and hides the ones without their anchor", () => {
   const harness = createPanelHarness({ rows: 30 });
   const fields = () => harness.panel.visibleFields() as string[];
-  // Visual Design comes from the document, so its second row is offered; Vision starts empty, so only
+  // Visual Design comes from the document, so its second row is offered; Writing starts empty, so only
   // its first row is there and the family can be started from the panel.
   assert.ok(fields().includes("uiDesign2"), "entry 2 of a configured family is offered");
   assert.ok(!fields().includes("uiDesign3"), "entry 3 waits for entry 2");
-  assert.ok(fields().includes("vision"), "the Vision family is startable");
-  assert.ok(!fields().includes("vision2"), "entry 2 waits for entry 1");
-  assert.ok(!fields().includes("vision3"), "entry 3 waits for entry 2");
+  assert.ok(fields().includes("writing"), "the Writing family is startable");
+  assert.ok(!fields().includes("writing2"), "entry 2 waits for entry 1");
+  assert.ok(!fields().includes("writing3"), "entry 3 waits for entry 2");
+  // Image reading merged into Visual Design, so no row of its own survives the merge.
+  for (const gone of ["vision", "vision2", "vision3"])
+    assert.ok(!fields().includes(gone), `no ${gone} row`);
 });
 
 test("an entry row stages an override for the branch and Save writes the sidecar", async () => {
@@ -6151,25 +6222,25 @@ test("an entry row stages an override for the branch and Save writes the sidecar
       return { kind: "applied" };
     },
   });
-  focusField(harness.panel, "vision");
+  focusField(harness.panel, "writing");
   // The picker opens on the global choice, so the first model is two steps below it.
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   // The row reads the staged model before anything is written.
-  assert.match(harness.panel.render(100).join("\n"), /^> Vision\s+example\/\S+/m);
+  assert.match(harness.panel.render(100).join("\n"), /^> Writing\s+example\/\S+/m);
   assert.equal(harness.panel.getDraft().uiDesign, undefined, "the document draft is untouched");
   // The list is this conversation's answer, so Apply appends it and writes no file.
   sendKeys(harness.panel, "a");
   await new Promise((resolve) => setImmediate(resolve));
-  const family = writes[0]?.overrides?.roleEntries?.vision;
+  const family = writes[0]?.overrides?.roleEntries?.writing;
   assert.equal(family?.length, 1, "one entry was staged");
   assert.equal(family?.[0]?.provider, "example");
   assert.equal(saved.length, 0, "Apply never writes the role file");
   // Save is the one shared write, and it promotes the staged list.
   saveAsDefaults(harness.panel);
   await new Promise((resolve) => setImmediate(resolve));
-  const written = saved.at(-1) as { vision: Array<{ provider: string; model: string }> };
-  assert.equal(written.vision.length, 1, "the staged list reached the file");
-  assert.equal(written.vision[0]!.provider, "example");
+  const written = saved.at(-1) as { writing: Array<{ provider: string; model: string }> };
+  assert.equal(written.writing.length, 1, "the staged list reached the file");
+  assert.equal(written.writing[0]!.provider, "example");
 });
 
 test("removing an entry closes the gap and hides the rows that depended on it", () => {
@@ -6179,36 +6250,52 @@ test("removing an entry closes the gap and hides the rows that depended on it", 
     onSaveRoleEntries: async () => "saved",
     roleEntries: {
       uiDesign: [],
-      writing: [],
-      vision: [
-        { provider: "example", model: "vision-one" },
-        { provider: "example", model: "ui-design" },
+      writing: [
+        { provider: "example", model: "writing-one" },
+        { provider: "example", model: "writing-two" },
       ],
     },
   });
   const fields = () => harness.panel.visibleFields() as string[];
-  assert.ok(fields().includes("vision2"), "a configured second entry has its row");
-  focusField(harness.panel, "vision");
+  assert.ok(fields().includes("writing2"), "a configured second entry has its row");
+  focusField(harness.panel, "writing");
   // `Use global default` is pinned first and the removal second, so the removal is one step down.
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
   // The entry behind it moved into slot 1, and the next empty slot is offered again.
-  assert.match(harness.panel.render(100).join("\n"), /^> Vision\s+example\/ui-design/m);
-  assert.ok(fields().includes("vision2"), "one entry is left, so slot 2 is offered");
-  assert.ok(!fields().includes("vision3"), "slot 3 waits for slot 2");
+  assert.match(harness.panel.render(100).join("\n"), /^> Writing\s+example\/writing-two/m);
+  assert.ok(fields().includes("writing2"), "one entry is left, so slot 2 is offered");
+  assert.ok(!fields().includes("writing3"), "slot 3 waits for slot 2");
 });
 
-test("a vision entry that cannot read images still saves and the panel says so", async () => {
+test("a Visual Design entry that cannot read images still saves and the panel says so", async () => {
   const harness = createPanelHarness({
     rows: 30,
     candidates: [
-      { provider: "example", id: "ui-design", name: "Designer", reasoning: true, input: ["text"] },
+      {
+        provider: "example",
+        id: "ui-design",
+        name: "Designer",
+        reasoning: true,
+        input: ["text", "image"],
+      },
+      {
+        provider: "example",
+        id: "ui-design-2",
+        name: "Text Only",
+        reasoning: true,
+        input: ["text"],
+      },
     ] as never,
     onSaveRoleEntries: async () => "saved",
   });
-  focusField(harness.panel, "vision");
-  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
-  // The warning appears when the model is chosen, while it can still be changed.
-  assert.match(harness.panel.render(100).join("\n"), /not accept image input/);
+  focusField(harness.panel, "uiDesign2");
+  // The picker opens on the global choice, so the second model is three steps below it.
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  // The warning appears when the model is chosen, while it can still be changed: the merged family
+  // keeps the entry and states which half of its work the model cannot do.
+  const view = harness.panel.render(160).join("\n");
+  assert.match(view, /not accept image input/);
+  assert.match(view, /only presentation edits/);
 });
 
 test("the reading step is offered after an Advisor model and writes its flag", async () => {
@@ -6891,19 +6978,19 @@ test("two entry edits in one session build on each other", () => {
     },
   });
   // Entry 1, then entry 2, both staged before anything is written.
-  focusField(harness.panel, "vision");
+  focusField(harness.panel, "writing");
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
-  assert.match(harness.panel.render(100).join("\n"), /^> Vision\s+example\/\S+/m);
-  focusField(harness.panel, "vision2");
-  assert.match(harness.panel.render(100).join("\n"), /^> Vision 2\s+disabled/m);
+  assert.match(harness.panel.render(100).join("\n"), /^> Writing\s+example\/\S+/m);
+  focusField(harness.panel, "writing2");
+  assert.match(harness.panel.render(100).join("\n"), /^> Writing 2\s+disabled/m);
   // A different model: the same one twice in a family is refused on purpose.
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
-  assert.match(harness.panel.render(100).join("\n"), /^> Vision 2\s+example\/\S+/m);
+  assert.match(harness.panel.render(100).join("\n"), /^> Writing 2\s+example\/\S+/m);
   saveAsDefaults(harness.panel);
   return new Promise<void>((resolve) =>
     setImmediate(() => {
-      const written = saved.at(-1) as { vision: unknown[] };
-      assert.equal(written.vision.length, 2, "both staged entries reach the file");
+      const written = saved.at(-1) as { writing: unknown[] };
+      assert.equal(written.writing.length, 2, "both staged entries reach the file");
       resolve();
     }),
   );
@@ -6955,24 +7042,23 @@ test("changing an entry model keeps that entry's thinking policy", () => {
     rows: 30,
     roleEntries: {
       uiDesign: [],
-      writing: [],
-      vision: [{ provider: "example", model: "vision-one", thinking: { level: "low" } }],
+      writing: [{ provider: "example", model: "writing-one", thinking: { level: "low" } }],
     },
     onSaveRoleEntries: async (entries) => {
       saved.push(entries);
       return "saved";
     },
   });
-  focusField(harness.panel, "vision");
+  focusField(harness.panel, "writing");
   sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   saveAsDefaults(harness.panel);
   return new Promise<void>((resolve) =>
     setImmediate(() => {
       const written = saved.at(-1) as {
-        vision: Array<{ model: string; thinking?: { level?: string } }>;
+        writing: Array<{ model: string; thinking?: { level?: string } }>;
       };
-      assert.equal(written.vision[0]!.model !== "vision-one", true, "the model changed");
-      assert.deepEqual(written.vision[0]!.thinking, { level: "low" });
+      assert.equal(written.writing[0]!.model !== "writing-one", true, "the model changed");
+      assert.deepEqual(written.writing[0]!.thinking, { level: "low" });
       resolve();
     }),
   );

@@ -213,16 +213,17 @@ before launching only when a new material decision or authorization cannot be in
 session. One emphasis line and one example follow, for each enabled role only, so `off` and
 Advisor-only sessions carry no brief guidance.
 
-## Visual Design, Vision and Writing
+## Visual Design and Writing
 
-Three optional specialists, none of them an execution tier, and each holds up to three exact models
-called entries. Visual Design exists for work whose result is judged by eye: restyling, layout,
-spacing, typography, colour, component styling, matching a mock or a screenshot. Vision exists for
-work that must look at images: screenshots, rendered pages, UI captures, diagrams, charts, scanned
-pages. Writing exists for text other people will read: public prose, announcements, release notes,
-issues, documentation prose and interface microcopy, and it changes only the words. Judging an image
-without changing it is Vision; changing how something looks is Visual Design, which keeps the words
-when the same work changes both.
+Two optional specialists, neither of them an execution tier, and each holds up to three exact models
+called entries. Visual Design covers work whose result is judged by eye or lives in an image: image
+analysis of screenshots, rendered pages, UI captures, diagrams, charts and scanned pages, plus
+restyling, layout, spacing, typography, colour, component styling and matching a mock or a screenshot.
+The mandate decides the modality: analysis changes nothing, and editing applies only when the request
+asks for a change, may compare the target, and verifies a fresh capture. Writing exists for text other
+people will read: public prose, announcements, release notes, issues, documentation prose and
+interface microcopy, and it changes only the words. An image that has to be checked while editing is
+Visual Design work, not Writing work.
 
 Neither family takes part in the cheapest-role comparison, which covers Small, Medium, and Large only:
 an entry is the model you chose, not a price to beat. With no entries a family leaves no trace in the
@@ -233,11 +234,12 @@ says so as a fact, so image work is not handed to a model that cannot see it.
 
 ### Image reads by the main agent
 
-While delegation is active and a usable Vision entry serves another model, the first `read` of an
-image by the main agent is refused once, and the refusal names the first usable entry as
-`provider/model:LEVEL`, this exact path and what to extract from it, so the read becomes a Vision
-launch. The name carries the entry's own thinking policy — a fixed level, or `LEVEL in min..max` for a
-range — because it is the form a launch of that entry states. The second read of the same path passes.
+While delegation is active and a usable Visual Design entry serves another model, the first `read` of
+an image by the main agent is refused once, and the refusal names the first usable entry as
+`provider/model:LEVEL`, this exact path and what to extract from it, so the read becomes a Visual
+Design launch. The name carries the entry's own thinking policy (a fixed level, or `LEVEL in min..max`
+for a range) because it is the form a launch of that entry states. The second read of the same path
+passes.
 
 It is a nudge, not a barrier, and it says what it does not cover:
 
@@ -250,12 +252,12 @@ It is a nudge, not a barrier, and it says what it does not cover:
   same image as `shots/a.png`), and no case on Windows, so `offset` and `limit` never make a second
   nudge. A branch move or a new session forgets the paths.
 - Only when it could do something: an entry counts when the host registry resolved it, its own
-  thinking policy is one its model can honour, the main model is not one of the configured Vision
-  entries, and delegation is on with its axis valid. Otherwise the read passes untouched, and so it
+  thinking policy is one its model can honour, the main model is not one of the configured Visual
+  Design entries, and delegation is on with its axis valid. Otherwise the read passes untouched, and so it
   does when the decision itself fails.
 
-Repeat the same read when you asked the main agent to read the image yourself, or when the Vision
-launch failed: the repeat passes, because this is one nudge and not a rule of the guard.
+Repeat the same read when you asked the main agent to read the image yourself, or when the Visual
+Design launch failed: the repeat passes, because this is one nudge and not a rule of the guard.
 
 ### Entries
 
@@ -263,8 +265,10 @@ Entries fill in order and never leave a gap, and [commands and status](/commands
 exact forms.
 
 Entries are stored in `delegation-policy.roles.json` next to the delegation defaults, one ordered list
-per family (`uiDesign`, `vision`, `writing`), each entry an exact `provider`/`model` plus an optional
-thinking policy. The file is
+per family (`uiDesign`, `writing`), each entry an exact `provider`/`model` plus an optional
+thinking policy. A file written before Visual Design absorbed image reading still carries a `vision`
+list: it is read once, it supplies the family while that family holds nothing, and the next save writes
+it under `uiDesign` and drops the retired key. The file is
 versioned and separate because the policy document rejects unknown keys: a new key there would make
 every installed older version read the whole configuration as invalid. A missing file is the clean
 default, and a file this version cannot parse is reported and ignored rather than overwritten.
@@ -277,11 +281,11 @@ document's model takes slot 1 and the sidecar's own slot 1 is not kept. Entry co
 the global state only. They are refused while the branch owns a family's first slot, because that value
 belongs to the branch and must not become the shared default. `/delegate … remove` closes the gap, so
 the entry behind the removed one moves up into its slot. Slot 1 of Visual Design is edited in the panel,
-which also offers a row per entry —`Visual Design 2`, `Visual Design 3`, `Vision`, `Vision 2`, `Vision 3`, `Writing`, `Writing 2`,
-`Writing 3`. Each family's first row is always offered, so a family can be started from the
+which also offers a row per entry (`Visual Design 2`, `Visual Design 3`, `Writing`, `Writing 2`,
+`Writing 3`). Each family's first row is always offered, so a family can be started from the
 panel, and the rest follow the one before them. In the panel those rows behave like every other row:
 **Apply** sets the family's whole list for this conversation only, **Use global default** drops it,
-and only **Save** writes the sidecar. Entry thinking stays in the file. `vision 1 …` and `visual-design 1 …` are rejected because a slot number is only `2` or
+and only **Save** writes the sidecar. Entry thinking stays in the file. `visual-design 1 …` is rejected because a slot number is only `2` or
 `3`.
 
 ### Validation
@@ -289,8 +293,8 @@ and only **Save** writes the sidecar. Entry thinking stays in the file. `vision 
 Every configured entry is validated against the host registry. An entry whose model is missing,
 outside the scope, unauthenticated, or whose thinking level is unsupported is reported as a warning
 and simply cannot be launched; it never turns delegation into `D:ERR` and never affects the other
-roles. A vision entry whose model does not accept image input is reported the same way: the role keeps
-its place, and the block already says that model cannot see.
+roles. A Visual Design entry whose model does not accept image input is reported the same way: the
+entry keeps its place and serves presentation edits, and the block already says that model cannot see.
 
 ## Advisor reading
 

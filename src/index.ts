@@ -227,6 +227,7 @@ export type CommandAction =
   | { kind: "context-status" }
   | { kind: "context-allow"; token: string; maxLines: number; maxBytes: number }
   | { kind: "role-entry"; key: OptionalRoleEntryKey; values: string[] }
+  | { kind: "legacy-vision" }
   | { kind: "invalid" };
 export const ADVISOR_THREADS_ACTIONS = ["status", "recover", "reset"] as const;
 export type AdvisorThreadsAction = (typeof ADVISOR_THREADS_ACTIONS)[number];
@@ -315,14 +316,11 @@ export function parseCommand(args: string): CommandAction {
     return { kind: "invalid" };
   }
   // Optional-role entries can be set here or from the panel rows; both write the same sidecar.
+  // `vision` is the family image reading used before it merged into Visual Design, so the command
+  // names the merge instead of mapping the value onto an entry whose order the user never chose.
+  if (parts[0] === "vision") return { kind: "legacy-vision" };
   const entryFamily =
-    parts[0] === "vision"
-      ? "vision"
-      : parts[0] === "visual-design"
-        ? "uiDesign"
-        : parts[0] === "writing"
-          ? "writing"
-          : undefined;
+    parts[0] === "visual-design" ? "uiDesign" : parts[0] === "writing" ? "writing" : undefined;
   if (entryFamily) {
     // A bare number names a slot; anything outside 2 and 3 is a mistake, not a model.
     if (parts[1] !== undefined && /^\d+$/.test(parts[1]) && parts[1] !== "2" && parts[1] !== "3")
@@ -357,9 +355,6 @@ export function getArgumentCompletions(prefix: string): AutocompleteItem[] | nul
     ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context ${mode}`),
     ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context global ${mode}`),
     ...Array.from({ length: MAX_ADVISORS }, (_, index) => `advisor ${index + 1} model`),
-    "vision model",
-    "vision 2 model",
-    "vision 3 model",
     "visual-design 2 model",
     "visual-design 3 model",
     "writing model",
@@ -800,7 +795,7 @@ export function launchRoleCodes(state: RuntimeState): LaunchChildRole[] {
   ];
 }
 
-/** Status tokens spell the slot the way the command and the docs do: `ui-design-2`, `vision-2`. */
+/** Status tokens spell the slot the way the command and the docs do: `ui-design-2`, `writing-2`. */
 function entryStatusToken(key: OptionalRoleEntryKey): string {
   const family = OPTIONAL_ROLE_FAMILIES.find((name) => key.startsWith(name)) ?? "vision";
   const slot = key.slice(family.length);
@@ -1057,13 +1052,13 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
     // retained read asks for may come after the task that was refused has ended.
     const retainedVisionReads = new Set<string>();
     /**
-     * The Vision entries this configuration holds, in preference order. An entry counts as usable only
-     * while a launch of it could run: the host registry resolved the model, which is what a launch
+     * The Visual Design entries this configuration holds, in preference order. An entry counts as usable
+     * only while a launch of it could run: the host registry resolved the model, which is what a launch
      * needs, and that model honours the entry's own thinking policy, which is the criterion the launch
      * check applies. A missing status has been validated by nothing and therefore cannot see.
      */
-    const visionEntries = (state: RuntimeState): VisionEntryRef[] =>
-      optionalRoleEntryKeys("vision").flatMap((key) => {
+    const visualEntries = (state: RuntimeState): VisionEntryRef[] =>
+      optionalRoleEntryKeys("uiDesign").flatMap((key) => {
         const reference = state.effective[key];
         if (reference === undefined) return [];
         const status = state.modelStatuses.get(key);
@@ -1078,11 +1073,11 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
         ];
       });
     /**
-     * The refusal an image read gets when a usable Vision entry serves another model: one nudge, said
-     * once per path, that sends the vision work to the entry the user chose. Nothing here may decide
+     * The refusal an image read gets when a usable Visual Design entry serves another model: one nudge,
+     * said once per path, that sends the image work to the entry the user chose. Nothing here may decide
      * wrongly twice: a failure of this advice leaves the read exactly as the host sent it.
      */
-    const retainedVisionRead = (
+    const retainedVisualRead = (
       state: RuntimeState | undefined,
       event: ToolCallEvent,
       facts: ToolCallFacts,
@@ -1099,7 +1094,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           delegationActive: state.effective.intensity !== "off" && !hasRuntimeError(state),
           child,
           mainModel: state.mainModel,
-          entries: visionEntries(state),
+          entries: visualEntries(state),
           retained: retainedVisionReads,
         });
         return decision.action === "pass" ? undefined : { block: true, reason: decision.reason };
@@ -2554,9 +2549,16 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           );
           return;
         }
+        if (action.kind === "legacy-vision") {
+          ctx.ui.notify(
+            "Vision merged into Visual Design. Use /delegate visual-design 2 PROVIDER/MODEL or 3, or the Visual Design rows in /delegate.",
+            "info",
+          );
+          return;
+        }
         if (action.kind === "role-entry") {
           const family =
-            OPTIONAL_ROLE_FAMILIES.find((name) => action.key.startsWith(name)) ?? "vision";
+            OPTIONAL_ROLE_FAMILIES.find((name) => action.key.startsWith(name)) ?? "uiDesign";
           const current = await loadRuntime(ctx);
           if (current.diagnostics.some(({ scope }) => scope === "role-entries")) {
             ctx.ui.notify(
@@ -2870,7 +2872,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           return;
         }
         ctx.ui.notify(
-          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|vision [2|3] PROVIDER/MODEL|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES]",
+          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES]",
           "error",
         );
       },
@@ -3269,10 +3271,10 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       // retained once, so the vision work goes to the entry the user chose. This decides before the
       // reviewer records a head and before a read counts as observed: a retained call is neither a
       // head of the trajectory nor a file this task already read.
-      const visionRead = retainedVisionRead(latestRuntime, event, facts, child, ctx.cwd);
-      if (visionRead) {
+      const visualRead = retainedVisualRead(latestRuntime, event, facts, child, ctx.cwd);
+      if (visualRead) {
         countTaskToolCall(event, undefined, false, true);
-        return visionRead;
+        return visualRead;
       }
       // Every call of a `guard` task with a reviewer is remembered as a head for its trajectory: the
       // tool and the head of its target, never a result. No other level and no session without a

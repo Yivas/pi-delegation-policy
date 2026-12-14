@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.41.0 - 2026-12-14
+
+### Changed
+
+- **Visual Design now covers image reading, so the separate Vision family is gone.** One optional
+  family holds up to three models and answers three kinds of work: analysing screenshots, rendered
+  pages, diagrams and scans, editing presentation, and checking the result against the reference. The
+  mandate decides the modality, and the model's declared input decides whether an entry can inspect an
+  image. A text-only entry still saves and serves presentation edits, and the panel says so. The policy
+  block carries one Visual Design rule instead of one rule per family, one emphasis line per family in
+  the child-brief section, and the image fact now points at Visual Design.
+- **An existing Vision list migrates without losing models.** `delegation-policy.roles.json` is still
+  read when it holds `vision`. A file with only that family supplies the Visual Design list, a file
+  where both lists match keeps one copy, and a file where they differ keeps the current Visual Design
+  list, reports the pending merge in `details=` and drops the old key on the next save. A branch file
+  that only names `vision` supplies that branch's Visual Design list.
+- **`/delegate vision` now explains the merge.** It writes nothing and names the spellings that still
+  work, `/delegate visual-design 2` and `3`. A launch that states `vision`, `vision-2` or `vision-3` as
+  a model is refused by the launch check as an unknown model, and the refusal lists the accepted
+  launches.
+- **The status line and the panel keep one family.** Status prints `ui-design`, `ui-design-2` and
+  `ui-design-3`. The panel offers `Visual Design`, `Visual Design 2` and `Visual Design 3`, plus the
+  Writing rows, and no longer offers Vision rows. Entries that cannot read images no longer produce a
+  save warning about launchability, only the note that image analysis will skip them.
+
+### Migration
+
+- Nothing to edit by hand. Open `/delegate`, review the Visual Design rows and save once to confirm the
+  merged list and remove the old `vision` key from the sidecar.
+- A configuration that only used Vision keeps working and keeps its model, order and thinking level.
+
 ## 0.40.1 - 2026-12-09
 
 ### Fixed

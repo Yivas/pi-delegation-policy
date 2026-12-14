@@ -153,6 +153,48 @@ test("an Apply writes no shared file, whatever row or Advisor step was changed",
   assert.ok(changed >= fields.length, `only ${changed} edits reached an Apply`);
 });
 
+test("a branch that only names the retired vision family supplies Visual Design", () => {
+  const entry = { provider: "example", model: "ui-design-one" };
+  const earlier = {
+    type: "custom",
+    customType: SESSION_OVERRIDES_ENTRY_TYPE,
+    data: { schemaVersion: 1 },
+  };
+  // A branch written before the merge names `vision`; the family it means still resolves.
+  const legacy = sessionOverrides([
+    earlier,
+    {
+      type: "custom",
+      customType: SESSION_OVERRIDES_ENTRY_TYPE,
+      data: { schemaVersion: 1, roleEntries: { vision: [entry] } },
+    },
+  ]);
+  assert.deepEqual(legacy.roleEntries, { uiDesign: [entry] });
+
+  // The branch's own Visual Design list wins, so an entry is never replaced by the retired key.
+  const other = { provider: "example", model: "ui-design-two" };
+  const both = sessionOverrides([
+    earlier,
+    {
+      type: "custom",
+      customType: SESSION_OVERRIDES_ENTRY_TYPE,
+      data: { schemaVersion: 1, roleEntries: { uiDesign: [other], vision: [entry] } },
+    },
+  ]);
+  assert.deepEqual(both.roleEntries, { uiDesign: [other] });
+
+  // An explicit empty list is the conversation's "none", and it is not a list to adopt.
+  const cleared = sessionOverrides([
+    earlier,
+    {
+      type: "custom",
+      customType: SESSION_OVERRIDES_ENTRY_TYPE,
+      data: { schemaVersion: 1, roleEntries: { vision: [] } },
+    },
+  ]);
+  assert.deepEqual(cleared.roleEntries, {});
+});
+
 test("a session override wins over the file and survives a restore from the branch", () => {
   const overrides: SessionOverrides = { ...emptySessionOverrides(), launchCorrection: "block" };
   // The entry an Apply appends is what a reload reads back, whole.
