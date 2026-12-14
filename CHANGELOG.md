@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.41.1 - 2026-12-14
+
+### Security
+
+- **The development dependencies no longer carry known vulnerabilities.** `cross-spawn` moves to 7.1.2,
+  `minimatch` to 11.0.13 and `ws` to 8.23.2, which close the four Dependabot alerts on this repository.
+  `eslint` moves to 10.17.0 and the `overrides` entry pins the patched ranges, so a fresh install does not
+  reopen them. Nothing changes for a consumer of the package: `npm audit` reports no vulnerabilities, the
+  suite still passes, and no runtime or peer dependency was touched.
+
 ## 0.41.0 - 2026-12-14
 
 ### Changed
