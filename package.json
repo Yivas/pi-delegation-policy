@@ -48,15 +48,23 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.1",
     "ajv": "^8.20.0",
-    "eslint": "^10.9.1",
+    "eslint": "^10.17.0",
     "prettier": "^3.0.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.68.0"
   },
   "overrides": {
     "@earendil-works/pi-coding-agent": {
-      "minimatch": "^11.0.1",
+      "cross-spawn": "^7.1.1",
+      "minimatch": "11.0.13",
       "undici": "^8.12.2"
+    },
+    "minimatch": "11.0.13",
+    "eslint": {
+      "minimatch": "11.0.13"
+    },
+    "@eslint/config-array": {
+      "minimatch": "11.0.13"
     }
   },
   "pi": {
