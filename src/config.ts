@@ -89,6 +89,7 @@ export type ConfigDiagnostic = {
     | "advisor"
     | "advisor-extension"
     | "launch-correction"
+    | "image-read-routing"
     | "advisor-reminder"
     | "role-entries"
     | "role-entries-migration"

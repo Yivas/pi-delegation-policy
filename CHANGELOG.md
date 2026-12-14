@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Image read routing is an opt-in global setting and defaults to `off`.** Configuring Visual Design no
+  longer turns on automatic image analysis routing or the `read` nudge by itself. With `off`, the
+  policy offers image analysis only when the agent chooses to delegate it, the main agent may open an
+  image itself, and the first image `read` is not retained. Presentation editing rules, the capability
+  line, the image fact and schema 10 of `delegation-policy.json` stay unchanged. The value lives in
+  `delegation-policy.image-read-routing.json` beside the delegation document. To restore the 0.41.1
+  behavior, select `on` in the **Image read routing** row of `/delegate` and save as defaults, or write
+  `{ "schemaVersion": 1, "mode": "on" }` to that file. A missing or invalid file resolves to `off` and
+  reports a diagnostic in `details=` only when the file is invalid.
+
 ## 0.41.1 - 2026-12-14
 
 ### Security

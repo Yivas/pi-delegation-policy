@@ -39,6 +39,11 @@ setting. Leave a **thinking** row unset to let the main agent choose a level for
 configure one fixed level or an inclusive range. The panel lists only the levels
 that role's model supports, and a configured level is validated locally when the policy is loaded.
 
+**Image read routing** is a global row that starts `off` and lives in
+`delegation-policy.image-read-routing.json`. Configuring Visual Design does not enable it. With `off`,
+the main agent may open an image itself and the first `read` of an image is not retained. Select `on`
+and save as defaults to route image analysis to Visual Design and restore the automatic `read` nudge.
+
 Changes stay in a draft until **Apply to this conversation** (`A`); closing a modified draft asks whether to keep editing
 or discard. For `pi-subagents`, a delegated launch carries the selected base and level as
 `model: "provider/model:LEVEL"`, where `LEVEL` is the fixed level, a level inside the range, or the
@@ -104,6 +109,8 @@ the reader contract, and what one request sends.
 - Advisor settings go to the `delegation-policy.advisor.json` companion next to it, and the main file
   never carries an Advisor mode.
 - Advisors 2 and 3 and launch mode live in `delegation-policy.advisor-extension.json`.
+- Image read routing lives in `delegation-policy.image-read-routing.json` together with its schema
+  version and mode.
 - A branch saves a schema 2 off guard, extension entry, schema-8 companion, then schema-7 commit. A
   failure leaves the guard authoritative, so both features stay off for that branch.
 

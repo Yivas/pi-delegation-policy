@@ -13,6 +13,7 @@
  * paths are spelled differently all decide the same input the same way.
  */
 import { posix } from "node:path";
+import type { ImageReadRoutingMode } from "./image-read-routing-mode.ts";
 
 /** Extensions this reader treats as an image. `.svg` is markup that a text model can read. */
 export const IMAGE_EXTENSIONS: readonly string[] = [
@@ -36,6 +37,7 @@ export const VISION_READ_KEY_LIMIT = 256;
 export type VisionReadPassCode =
   | "child-session"
   | "delegation-off"
+  | "image-read-routing-off"
   | "not-a-read"
   | "no-path"
   | "not-an-image"
@@ -74,6 +76,8 @@ export type VisionReadRequest = Readonly<{
   platform: string;
   /** Delegation is on and its axis is valid: `off` or any `D:ERR` leaves the read alone. */
   delegationActive: boolean;
+  /** The resolved image-read routing setting: `off` leaves every read alone. */
+  mode: ImageReadRoutingMode;
   /** A subagent child received no policy, so nothing here holds its calls. */
   child: boolean;
   /** "provider/id" of the host's main model, or absent when it cannot be named. */
@@ -143,9 +147,9 @@ function entryLaunchName(entry: VisionEntryRef): string {
  */
 function visionReadReason(path: string, entry: VisionEntryRef): string {
   return [
-    "Not an error: this call was not run. Vision role: this image read is retained once.",
+    "Not an error: this call was not run. Visual Design role: this image read is retained once.",
     `Delegate it with the subagent tool to ${entryLaunchName(entry)}, giving it this exact path (${JSON.stringify(path)}) and what to extract from the image.`,
-    "Repeat this same read only if the user asked the main agent to read it or the Vision launch failed; the repeat passes.",
+    "Repeat this same read only if the user asked the main agent to read it or the Visual Design launch failed; the repeat passes.",
   ].join("\n");
 }
 
@@ -156,6 +160,7 @@ function visionReadReason(path: string, entry: VisionEntryRef): string {
 export function decideVisionRead(request: VisionReadRequest): VisionReadDecision {
   if (request.child) return pass("child-session");
   if (!request.delegationActive) return pass("delegation-off");
+  if (request.mode === "off") return pass("image-read-routing-off");
   if (request.toolName.toLowerCase() !== "read") return pass("not-a-read");
   const path = request.path;
   if (path === undefined || path === "") return pass("no-path");

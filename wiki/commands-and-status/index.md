@@ -135,6 +135,12 @@ mode** (`observe` or `enforce`, and it refuses to leave `observe` before a model
 [Advisor nudge configuration](/configuration/#advisor-nudge-level) lists what each row says and when
 a mode can act.
 
+**Image read routing** sits in the same group, after the guard rows and before **Launch correction**.
+It starts `off`, accepts `off (Default)` or `on`, is global only and is written by Save as defaults to
+`delegation-policy.image-read-routing.json`. With `off`, configuring Visual Design does not route image
+analysis to it and the first `read` of an image is not retained. With `on`, both the policy text and
+the `read` nudge treat Visual Design as the image-reading role.
+
 The panel keeps one explicit draft:
 
 - **Apply to this conversation** or `A` changes this conversation only: it appends entries to the current branch
@@ -216,6 +222,7 @@ example:
 ```text
 D:AGG intensity=aggressive (session) | preference=standard (default) | small=provider/example-small (global)
 medium=provider/example-medium (global) | large=provider/example-large (global) | ui-design=provider/example-visual (global)
+image-read-routing=off (visual-design=configured-not-routed)
 advisor-mode=with-delegation (global); A:ON | advisor=provider/example-advisor (global) | advisor-launch=tool (default)
 advisor-level=standard (default) | advisor-context=composed | guard-consult=off (default) | guard-reviewer=off (none) | main-model=provider/example-main
 advisor-1=provider/example-advisor; profile=pi-delegation-policy.advisor; reading=off; filter=off (global)
@@ -225,7 +232,9 @@ context-reader-answer-max-bytes=8192 (default); executor checked only on invocat
 launches=41 (Small 12, Medium 0, Large 4, Visual Design 0, Advisor 25)
 ```
 
-The source is `default`, `global`, or `session`. The optional role tokens `ui-design=` and `advisor=`
+The source is `default`, `global`, or `session`. `image-read-routing=` reports the effective mode and
+whether Visual Design is `routed`, `configured-not-routed` or `not-configured`, so a configured role
+is not confused with one in use for image reading. The optional role tokens `ui-design=` and `advisor=`
 keep their order. `advisor=` repeats the first configured entry while `advisor-N=` reports each entry
 once with its profile and whether that profile reads, so a stored reading flag the slot cannot use is
 reported as `reading=off` instead of claiming a read that never happens, and `thinking-ui-design=`

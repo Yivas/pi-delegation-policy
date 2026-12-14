@@ -64,6 +64,11 @@ import {
   writeLaunchCorrectionMode,
 } from "../src/launch-correction-mode.ts";
 import {
+  getImageReadRoutingPath,
+  readImageReadRoutingMode,
+  writeImageReadRoutingMode,
+} from "../src/image-read-routing-mode.ts";
+import {
   defaultGuardMode,
   getGuardModePath,
   readGuardMode,
@@ -242,6 +247,7 @@ function runtime(
     diagnostics: [],
     modelStatuses: new Map(),
     runtimeErrors: [],
+    imageReadRouting: "off",
   };
 }
 
@@ -789,6 +795,7 @@ test("Visual Design keeps the uiDesign key and participates only when configured
   );
 
   const configured = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+  configured.imageReadRouting = "on";
   validateRuntime(context(), configured);
   const visualPolicy = buildDelegationPolicy(configured) ?? "";
   for (const expected of [
@@ -851,6 +858,7 @@ test("a sidecar entry survives the reload that status and the policy block read"
       `${JSON.stringify({ schemaVersion: 1, uiDesign: [uiDesignImage] }, null, 2)}\n`,
       "utf8",
     );
+    await writeImageReadRoutingMode("on", getImageReadRoutingPath(path));
     // The registry has to report image input, or the entry also earns the text-only warning.
     const designModel = { ...model(uiDesignImage), input: ["text", "image"] } as TestModel;
     const state = await loadRuntime(
@@ -868,6 +876,61 @@ test("a sidecar entry survives the reload that status and the policy block read"
     );
     assert.match(policy, /exact model base: "example\/ui-design-image"/);
   });
+});
+
+test("image read routing switches the Visual Design and Writing text in normal and orchestrator", () => {
+  const writer = { provider: "example", model: "writer" };
+  const visualOff =
+    "Visual Design: these entries are the models the user chose for presentation edits. Use the first entry that fits for presentation edits and for any image analysis you choose to delegate. For image analysis, entries read screenshots, rendered pages, UI captures, diagrams, charts or scanned pages, change nothing, name every image path in the brief, and ask the child to separate what it saw from what it inferred and to say what it could not read. The main agent may open an image itself. Editing applies only when the request asks for a change: restyling, layout, spacing, typography, colour, component styling or matching a mock, and that same brief may compare the target, edit and verify a fresh capture. Name the files to change in every editing brief. Logic, data, tests and behaviour that do not change how something looks stay with an ordinary role. An entry the host reports as text only cannot inspect an image, so that work goes to an entry that can.";
+  for (const intensity of ["normal", "orchestrator"] as const) {
+    for (const mode of ["off", "on"] as const) {
+      const state = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity });
+      state.imageReadRouting = mode;
+      state.roleEntries = { ...emptyRoleEntries(), writing: [writer] };
+      const designModel = { ...model(uiDesign), input: ["text", "image"] } as TestModel;
+      validateRuntime(
+        context({
+          availableModels: [model(small), model(medium), model(large), designModel, model(writer)],
+        }),
+        state,
+      );
+      const policy = buildDelegationPolicy(state) ?? "";
+      const visualParagraph =
+        policy.split("\n\n").find((paragraph) => paragraph.startsWith("Visual Design:")) ?? "";
+      assert.ok(visualParagraph.length > 0, `${mode}/${intensity}: Visual Design block is present`);
+      assert.match(visualParagraph, /Editing applies only when the request asks for a change/);
+      assert.match(policy, /Visual Design and Writing are outside that comparison/);
+      assert.match(
+        visualParagraph,
+        /An entry the host reports as text only cannot inspect an image/,
+      );
+      if (mode === "on") {
+        assert.match(
+          visualParagraph,
+          /these entries are the models the user chose for work whose result is judged by eye or lives in an image\. Use the first entry that fits\. Analysis reads/,
+        );
+        assert.match(
+          policy,
+          /If the text has to be checked against an image, that evidence is Visual Design work\./,
+        );
+      } else {
+        assert.ok(visualParagraph.startsWith(visualOff), `${mode}/${intensity}: off wording`);
+        assert.match(visualParagraph, /presentation edits/);
+        assert.doesNotMatch(visualParagraph, /whose result is judged by eye or lives in an image/);
+        assert.doesNotMatch(visualParagraph, /Analysis reads/);
+        assert.doesNotMatch(policy, /If the text has to be checked against an image/);
+      }
+      assert.match(
+        policy,
+        /Writing: these entries are the models the user chose for text other people will read/,
+      );
+      assert.match(
+        policy,
+        /Eligibility alone never forces delegation|Apply the all-transferable rule/,
+      );
+      assert.match(policy, /- Visual Design: presentation or image evidence/);
+    }
+  }
 });
 
 test("setting a second Visual Design entry writes the document's entry 1, not the shadowed one", async () => {
@@ -2292,6 +2355,8 @@ function createPanelHarness(
     onSaveDefaults?: DelegatePanelOptions["onSaveDefaults"];
     launchCorrection?: DelegatePanelOptions["launchCorrection"];
     onSaveLaunchCorrection?: DelegatePanelOptions["onSaveLaunchCorrection"];
+    imageReadRouting?: DelegatePanelOptions["imageReadRouting"];
+    onSaveImageReadRouting?: DelegatePanelOptions["onSaveImageReadRouting"];
     admissions?: DelegatePanelOptions["admissions"];
     extensionCandidates?: DelegatePanelOptions["extensionCandidates"];
     extensionProviders?: DelegatePanelOptions["extensionProviders"];
@@ -2331,6 +2396,8 @@ function createPanelHarness(
     onSaveDefaults: options.onSaveDefaults ?? (async () => ({ kind: "saved", defaults })),
     launchCorrection: options.launchCorrection,
     onSaveLaunchCorrection: options.onSaveLaunchCorrection,
+    imageReadRouting: options.imageReadRouting,
+    onSaveImageReadRouting: options.onSaveImageReadRouting,
     admissions: options.admissions,
     extensionCandidates: options.extensionCandidates,
     extensionProviders: options.extensionProviders,
@@ -3867,6 +3934,63 @@ test("a guard file in the project directory is never read", async () => {
   });
 });
 
+test("the delegate editor stores image read routing on Save and the status reads it", async () => {
+  await withAgentDirectory(async (directory) => {
+    const configPath = getGlobalConfigPath(directory);
+    await writeConfig(configPath, defaults);
+    const path = getImageReadRoutingPath(configPath);
+    const applyContext = context({
+      runCustom: async (component) => {
+        focusField(component, "imageReadRouting");
+        assert.match(component.render(100).join("\n"), /^> Image read routing\s+off\s*$/m);
+        sendKeys(component, KEY_ENTER);
+        const picker = component.render(100).join("\n");
+        assert.match(picker, /off \(Default\)/);
+        assert.match(picker, /on — route image analysis to Visual Design/);
+        // off is first, so on is the second choice.
+        sendKeys(component, KEY_DOWN, KEY_ENTER);
+        assert.match(component.render(100).join("\n"), /^> Image read routing\s+on\s*$/m);
+        sendKeys(component, KEY_END, KEY_UP, KEY_UP, KEY_ENTER);
+        const dialog = component.render(140).join(" ");
+        assert.match(dialog, /Promotes Image read routing\./);
+        assert.match(dialog, /delegation-policy\.image-read-routing\.json/);
+        sendKeys(component, KEY_CONFIRM);
+        await waitForRenderedText(
+          component,
+          "Saved effective delegation settings as global defaults.",
+        );
+        sendKeys(component, KEY_ESCAPE);
+      },
+    });
+    await openDelegateEditor(applyContext, { appendEntry: () => undefined } as never);
+    assert.deepEqual(await readImageReadRoutingMode(path), { mode: "on" });
+
+    const designModel = { ...model(uiDesign), input: ["text", "image"] } as TestModel;
+    const state = await loadRuntime(
+      context({ availableModels: [model(small), model(medium), model(large), designModel] }),
+    );
+    assert.equal(state.imageReadRouting, "on");
+    const status = statusText(state);
+    assert.match(status, /image-read-routing=on/);
+    assert.match(status, /visual-design=routed/);
+  });
+});
+
+test("the status line separates configured Visual Design from image-read routing when off", () => {
+  const configured = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+  validateRuntime(context(), configured);
+  const text = statusText(configured);
+  assert.match(text, /image-read-routing=off/);
+  assert.match(text, /visual-design=configured-not-routed/);
+
+  const disabled = runtime(
+    { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal", uiDesign: null },
+    { ...defaults, uiDesign: undefined },
+  );
+  validateRuntime(context(), disabled);
+  assert.match(statusText(disabled), /image-read-routing=off \(visual-design=not-configured\)/);
+});
+
 test("cancelling the editor leaves the launch correction file untouched", async () => {
   await withAgentDirectory(async (directory) => {
     await writeConfig(getGlobalConfigPath(directory), defaults);
@@ -4642,6 +4766,7 @@ test("public package contents exclude private planning, tests, archives, and old
     "src/guard-mode.ts",
     "src/guard-reviewer.ts",
     "src/guard-rules.ts",
+    "src/image-read-routing-mode.ts",
     "src/index.ts",
     "src/launch-correction-mode.ts",
     "src/launch-guard.ts",

@@ -27,6 +27,11 @@ import {
   type LaunchCorrectionMode,
 } from "./launch-correction-mode.ts";
 import {
+  getImageReadRoutingPath,
+  readImageReadRoutingMode,
+  type ImageReadRoutingMode,
+} from "./image-read-routing-mode.ts";
+import {
   getAdvisorRemindersPath,
   readAdvisorReminderMode,
   type AdvisorReminderMode,
@@ -98,6 +103,7 @@ export type SidecarFiles = {
   advisorFilters: boolean[];
   guardMode: GuardMode;
   launchCorrection: LaunchCorrectionMode;
+  imageReadRouting: ImageReadRoutingMode;
 };
 
 export type RuntimeState = {
@@ -126,6 +132,8 @@ export type RuntimeState = {
   admissions?: ProviderAdmissions;
   /** How the launch check treats a call it can correct; absent means `correct`. */
   launchCorrection?: LaunchCorrectionMode;
+  /** Whether image analysis is routed to Visual Design; absent means `off`. */
+  imageReadRouting?: ImageReadRoutingMode;
   /** Whether the extension may add its short Advisor reminder; absent means `remind`. */
   advisorReminder?: AdvisorReminderMode;
   /** How hard this session nudges towards a consultation, and which setting decided it. */
@@ -428,6 +436,7 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
   const loaded = await readConfig(path);
   const admissions = await readProviderAdmissions(getProviderAdmissionsPath(path));
   const correction = await readLaunchCorrectionMode(getLaunchCorrectionPath(path));
+  const imageReadRouting = await readImageReadRoutingMode(getImageReadRoutingPath(path));
   const reminder = await readAdvisorReminderMode(getAdvisorRemindersPath(path));
   const level = await readAdvisorLevelFile(path);
   const mainModel = mainModelKey(ctx.model);
@@ -477,6 +486,7 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
       advisorFilters: advisorFilterFile.filters,
       guardMode: guard.mode,
       launchCorrection: correction.mode,
+      imageReadRouting: imageReadRouting.mode,
     },
     advisorRead,
     advisorFilters,
@@ -494,11 +504,13 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
       ...restored.diagnostics,
       ...(admissions.diagnostic ? [admissions.diagnostic] : []),
       ...(correction.diagnostic ? [correction.diagnostic] : []),
+      ...(imageReadRouting.diagnostic ? [imageReadRouting.diagnostic] : []),
       ...(reminder.diagnostic ? [reminder.diagnostic] : []),
       ...(advisorLevelDiagnostic(level.invalid) ? [advisorLevelDiagnostic(level.invalid)!] : []),
     ],
     admissions: admissions.admissions,
     launchCorrection: mergeLaunchCorrection(correction.mode, overrides.launchCorrection),
+    imageReadRouting: imageReadRouting.mode,
     advisorReminder: reminder.mode,
     advisorReminderInvalid: reminder.invalid === true,
     advisorLevelEntry,
@@ -539,6 +551,7 @@ const SIDE_SETTING_SCOPES: ReadonlySet<string> = new Set([
   "advisor-read",
   "advisor-filters",
   "launch-correction",
+  "image-read-routing",
   "advisor-reminder",
   "advisor-level",
   "role-entries",

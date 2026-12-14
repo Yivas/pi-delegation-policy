@@ -811,6 +811,26 @@ function guardConsultEnabled(state: RuntimeState): boolean {
   return state.guardMode?.mode.consultBeforeFirstChange === true;
 }
 
+/** Whether any Visual Design entry is configured, regardless of image read routing. */
+function visualDesignConfigured(state: RuntimeState): boolean {
+  return optionalRoleEntryKeys("uiDesign").some((key) => state.effective[key] !== undefined);
+}
+
+/**
+ * The status token for image read routing: the effective mode, plus whether Visual Design is
+ * configured for presentation only or in use for image analysis.
+ */
+function imageReadRoutingStatus(state: RuntimeState): string {
+  const mode = state.imageReadRouting ?? "off";
+  const configured = visualDesignConfigured(state);
+  const visualDesign = !configured
+    ? "not-configured"
+    : mode === "on"
+      ? "routed"
+      : "configured-not-routed";
+  return `image-read-routing=${mode} (visual-design=${visualDesign})`;
+}
+
 /** The reviewer's stored mode, which says nothing about whether the model can act here. */
 function guardReviewerModeOf(state: RuntimeState): string {
   return state.guardMode?.mode.reviewer.mode ?? "off";
@@ -832,6 +852,7 @@ export function statusText(state: RuntimeState): string {
     `medium=${formatModelRef(effective.medium)} (${effective.source.medium})`,
     `large=${formatModelRef(effective.large)} (${effective.source.large})`,
     `ui-design=${effective.uiDesign ? formatModelRef(effective.uiDesign) : "disabled"} (${effective.source.uiDesign})`,
+    imageReadRoutingStatus(state),
     ...OPTIONAL_ROLE_ENTRY_KEYS.filter(
       (key) => key !== "uiDesign" && effective[key] !== undefined,
     ).map(
@@ -1092,6 +1113,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           cwd,
           platform: process.platform,
           delegationActive: state.effective.intensity !== "off" && !hasRuntimeError(state),
+          mode: state.imageReadRouting ?? "off",
           child,
           mainModel: state.mainModel,
           entries: visualEntries(state),

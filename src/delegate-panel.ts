@@ -40,6 +40,12 @@ import {
   type LaunchCorrectionSaveResult,
 } from "./launch-correction-mode.ts";
 import {
+  DEFAULT_IMAGE_READ_ROUTING_MODE,
+  IMAGE_READ_ROUTING_MODES,
+  type ImageReadRoutingMode,
+  type ImageReadRoutingSaveResult,
+} from "./image-read-routing-mode.ts";
+import {
   type AdvisorLevel,
   type AdvisorLevelSaveResult,
   DEFAULT_ADVISOR_LEVEL,
@@ -127,6 +133,7 @@ const FIELD_IDS = [
   "guardConsult",
   "guardReviewerModel",
   "guardReviewerMode",
+  "imageReadRouting",
   "launchCorrection",
 ] as const;
 type DelegateField = (typeof FIELD_IDS)[number];
@@ -242,6 +249,7 @@ type PanelMode =
   | { kind: "settings" }
   | { kind: "enum"; field: EnumField; selected: number }
   | { kind: "correction"; selected: number }
+  | { kind: "image-read-routing"; selected: number }
   | { kind: "nudge"; selected: number }
   | { kind: "provider"; index: number; selected: number }
   | { kind: "advisor-read"; index: number; selected: number }
@@ -365,6 +373,10 @@ export interface DelegatePanelOptions {
   launchCorrection?: LaunchCorrectionMode;
   /** Stores the file's mode; only Save writes it. */
   onSaveLaunchCorrection?: (mode: LaunchCorrectionMode) => Promise<LaunchCorrectionSaveResult>;
+  /** Image read routing mode as the file holds it; absent means `off`. */
+  imageReadRouting?: ImageReadRoutingMode;
+  /** Stores the file's mode; only Save writes it. */
+  onSaveImageReadRouting?: (mode: ImageReadRoutingMode) => Promise<ImageReadRoutingSaveResult>;
   /** The nudge level this conversation runs: the file, the per-model override, or the default. */
   advisorLevel?: AdvisorLevel;
   /** The level entry this branch wrote; absent means it inherits the level above. */
@@ -475,6 +487,7 @@ const FIELD_LABELS: Record<DelegateField, string> = {
   guardConsult: "Guard consult first",
   guardReviewerModel: "Guard reviewer model",
   guardReviewerMode: "Guard reviewer mode",
+  imageReadRouting: "Image read routing",
   launchCorrection: "Launch correction",
 };
 
@@ -507,7 +520,13 @@ const SETTINGS_SECTIONS: readonly { label: string; fields: readonly DelegateFiel
   },
   {
     label: "Guard",
-    fields: ["guardConsult", "guardReviewerModel", "guardReviewerMode", "launchCorrection"],
+    fields: [
+      "guardConsult",
+      "guardReviewerModel",
+      "guardReviewerMode",
+      "imageReadRouting",
+      "launchCorrection",
+    ],
   },
 ];
 
@@ -563,6 +582,8 @@ const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
     "A second opinion that may refuse one call. It runs no tool, lifts no rule and changes no permission. Choosing a model here starts it observing in this conversation.",
   guardReviewerMode:
     "Observing records what it would refuse. Enforcing refuses that call until an Advisor answer covers it.",
+  imageReadRouting:
+    "Off lets the main agent open images itself. On routes image analysis to Visual Design and retains the first read. Global only, saved to its own file.",
   launchCorrection:
     "Block refuses the launches the check would correct, to measure the original behavior. This conversation only, until you save it as a default.",
 };
@@ -643,6 +664,12 @@ const CORRECTION_CHOICES: Record<LaunchCorrectionMode, string> = {
   correct: "correct — fix the launch and tell the agent what was applied",
   block: "block — refuse those launches and measure the original behavior",
 };
+const IMAGE_READ_ROUTING_DESCRIPTION =
+  "Off is the default and leaves image reads to the main agent. On routes image analysis to Visual Design and retains the first read of each path. The setting is global and lives in its own file.";
+const IMAGE_READ_ROUTING_CHOICES: Record<ImageReadRoutingMode, string> = {
+  off: "off (Default) — no automatic routing and no retained image read",
+  on: "on — route image analysis to Visual Design and retain the first read",
+};
 /** Offered in this order: the default first, so Enter keeps it, and the silent level last. */
 const NUDGE_LEVELS: readonly AdvisorLevel[] = ["standard", "strict", "guard", "off"];
 /** The nudge picker adds inheriting the file above the levels, so this is its first choice. */
@@ -704,6 +731,7 @@ type GlobalStep =
   | "roleEntries"
   | "advisorLevel"
   | "guardMode"
+  | "imageReadRouting"
   | "launchCorrection";
 const GLOBAL_STEP_FILES: Record<GlobalStep, string> = {
   admissions: "delegation-policy.provider-extensions.json",
@@ -712,6 +740,7 @@ const GLOBAL_STEP_FILES: Record<GlobalStep, string> = {
   roleEntries: "delegation-policy.roles.json",
   advisorLevel: "delegation-policy.advisor-level.json",
   guardMode: "delegation-policy.guard.json",
+  imageReadRouting: "delegation-policy.image-read-routing.json",
   launchCorrection: "delegation-policy.launch-correction.json",
 };
 
@@ -719,6 +748,12 @@ function correctionFailureText(result: LaunchCorrectionSaveResult): string {
   return result === "unknown-state"
     ? "Launch correction file is unreadable or invalid; fix or remove delegation-policy.launch-correction.json, then retry."
     : "Could not save the launch correction mode.";
+}
+
+function imageReadRoutingFailureText(result: ImageReadRoutingSaveResult): string {
+  return result === "unknown-state"
+    ? "Image read routing file is unreadable or invalid; fix or remove delegation-policy.image-read-routing.json, then retry."
+    : "Could not save the image read routing mode.";
 }
 
 function advisorReadFailureText(result: AdvisorReadSaveResult): string {
@@ -937,6 +972,10 @@ export class DelegatePanel implements Component, Focusable {
   private readonly onDone: DelegatePanelOptions["onDone"];
   private readonly onSaveAdmissions: DelegatePanelOptions["onSaveAdmissions"];
   private readonly onSaveLaunchCorrection: DelegatePanelOptions["onSaveLaunchCorrection"];
+  private readonly onSaveImageReadRouting: DelegatePanelOptions["onSaveImageReadRouting"];
+  /** The image read routing mode the file holds, and the mode this editor stages for Save. */
+  private imageReadRouting: ImageReadRoutingMode;
+  private draftImageReadRouting: ImageReadRoutingMode;
   private readonly onSaveAdvisorLevel: DelegatePanelOptions["onSaveAdvisorLevel"];
   private readonly onSaveRoleEntries: DelegatePanelOptions["onSaveRoleEntries"];
   private readonly onSaveAdvisorRead: DelegatePanelOptions["onSaveAdvisorRead"];
@@ -1026,6 +1065,7 @@ export class DelegatePanel implements Component, Focusable {
     this.onDone = options.onDone;
     this.onSaveAdmissions = options.onSaveAdmissions;
     this.onSaveLaunchCorrection = options.onSaveLaunchCorrection;
+    this.onSaveImageReadRouting = options.onSaveImageReadRouting;
     this.onSaveRoleEntries = options.onSaveRoleEntries;
     this.onSaveAdvisorRead = options.onSaveAdvisorRead;
     this.onSaveAdvisorFilter = options.onSaveAdvisorFilter;
@@ -1042,6 +1082,8 @@ export class DelegatePanel implements Component, Focusable {
     this.draftAdvisorRead = [...this.advisorRead];
     this.advisorFilter = [...(options.advisorFilter ?? [])];
     this.draftAdvisorFilter = [...this.advisorFilter];
+    this.imageReadRouting = options.imageReadRouting ?? DEFAULT_IMAGE_READ_ROUTING_MODE;
+    this.draftImageReadRouting = this.imageReadRouting;
     this.launchCorrection = options.launchCorrection ?? DEFAULT_LAUNCH_CORRECTION_MODE;
     this.draftLaunchCorrection = mergeLaunchCorrection(
       this.launchCorrection,
@@ -1126,6 +1168,11 @@ export class DelegatePanel implements Component, Focusable {
       !sameSessionOverrides(this.stagedOverrides(), this.originalOverrides) ||
       this.stagedAdvisorLevel() !== this.originalAdvisorLevel
     );
+  }
+
+  /** Any staged value, including a global one that only Save writes. */
+  private hasStagedChange(): boolean {
+    return this.isDirty() || this.imageReadRoutingDirty();
   }
 
   /** The Advisor list this draft resolves, so a flag is keyed by the model the slot runs. */
@@ -1264,6 +1311,11 @@ export class DelegatePanel implements Component, Focusable {
     return !sameAdmissions(this.admissions, this.draftAdmissions);
   }
 
+  /** True while the panel stages an image read routing mode the file does not hold. */
+  private imageReadRoutingDirty(): boolean {
+    return this.draftImageReadRouting !== this.imageReadRouting;
+  }
+
   /** The files a Save would write besides the delegation defaults, in the order it writes them. */
   private promotionSteps(): GlobalStep[] {
     const overrides = this.stagedOverrides();
@@ -1274,6 +1326,7 @@ export class DelegatePanel implements Component, Focusable {
     if (overrides.roleEntries) steps.push("roleEntries");
     if (this.stagedAdvisorLevel() !== undefined) steps.push("advisorLevel");
     if (overrides.guard) steps.push("guardMode");
+    if (this.imageReadRoutingDirty()) steps.push("imageReadRouting");
     if (overrides.launchCorrection) steps.push("launchCorrection");
     return steps;
   }
@@ -1376,6 +1429,7 @@ export class DelegatePanel implements Component, Focusable {
 
     if (this.mode.kind === "settings") this.handleSettingsInput(data);
     else if (this.mode.kind === "enum") this.handleEnumInput(data);
+    else if (this.mode.kind === "image-read-routing") this.handleImageReadRoutingInput(data);
     else if (this.mode.kind === "correction") this.handleCorrectionInput(data);
     else if (this.mode.kind === "nudge") this.handleNudgeInput(data);
     else if (this.mode.kind === "guard-consult") this.handleGuardConsultInput(data);
@@ -1420,6 +1474,7 @@ export class DelegatePanel implements Component, Focusable {
     const mode = this.mode;
     if (mode.kind === "settings") return this.renderSettings(width, budget);
     if (mode.kind === "enum") return this.renderEnum(width, budget, mode);
+    if (mode.kind === "image-read-routing") return this.renderImageReadRouting(width, budget, mode);
     if (mode.kind === "correction") return this.renderCorrection(width, budget, mode);
     if (mode.kind === "nudge") return this.renderNudge(width, budget, mode);
     if (mode.kind === "guard-consult") return this.renderGuardConsult(width, budget, mode);
@@ -1570,7 +1625,7 @@ export class DelegatePanel implements Component, Focusable {
     const action = this.mode.kind === "settings" ? "Esc reviews changes." : "Esc returns.";
     return [
       this.theme.fg("accent", "Delegation policy"),
-      ...(this.isDirty() ? [this.theme.fg("warning", "Modified")] : []),
+      ...(this.hasStagedChange() ? [this.theme.fg("warning", "Modified")] : []),
       "Terminal too small.",
       "Resize to continue editing.",
       action,
@@ -1611,8 +1666,10 @@ export class DelegatePanel implements Component, Focusable {
                               ? `Delegation policy / Advisor ${this.mode.index + 1} profile`
                               : this.mode.kind === "extension"
                                 ? `Delegation policy / Advisor ${this.mode.index + 1} provider extension`
-                                : `Delegation policy / ${FIELD_LABELS[this.mode.field]}`;
-    const status = this.working ?? (this.isDirty() ? "Modified" : "");
+                                : this.mode.kind === "image-read-routing"
+                                  ? "Delegation policy / Image read routing"
+                                  : `Delegation policy / ${FIELD_LABELS[this.mode.field]}`;
+    const status = this.working ?? (this.hasStagedChange() ? "Modified" : "");
     const gap = Math.max(1, width - visibleWidth(modeLabel) - visibleWidth(status));
     const statusText = this.theme.fg("warning", status);
     const lines = [
@@ -1888,6 +1945,7 @@ export class DelegatePanel implements Component, Focusable {
       return `${this.guardReviewerModelValue()}${this.guardFromSession("reviewer") ? SESSION_MARK : ""}`;
     if (field === "guardReviewerMode")
       return `${this.guardReviewerModeValue()}${this.guardFromSession("reviewer") ? SESSION_MARK : ""}`;
+    if (field === "imageReadRouting") return this.draftImageReadRouting;
     if (field === "launchCorrection")
       return `${this.draftLaunchCorrection === "block" ? "block · measurement" : "correct"}${this.stagedOverrides().launchCorrection === undefined ? "" : SESSION_MARK}`;
     if (field === "uiDesign")
@@ -2268,6 +2326,8 @@ export class DelegatePanel implements Component, Focusable {
               : `${this.originalOverrides.guard.reviewer.model} ${this.originalOverrides.guard.reviewer.mode}`;
       return ["built-in off", `global ${global}`, `session ${session}`];
     }
+    if (field === "imageReadRouting")
+      return [`built-in ${DEFAULT_IMAGE_READ_ROUTING_MODE}`, `global ${this.imageReadRouting}`];
     if (field === "launchCorrection")
       return [
         `built-in ${DEFAULT_LAUNCH_CORRECTION_MODE}`,
@@ -2412,6 +2472,20 @@ export class DelegatePanel implements Component, Focusable {
         text: admissionConfirmText(provider, pkg),
         next: admissions,
       };
+    }
+  }
+
+  private handleImageReadRoutingInput(data: string): void {
+    if (this.mode.kind !== "image-read-routing") return;
+    const count = IMAGE_READ_ROUTING_MODES.length;
+    if (matchesKey(data, "up")) this.mode.selected = (this.mode.selected - 1 + count) % count;
+    else if (matchesKey(data, "down")) this.mode.selected = (this.mode.selected + 1) % count;
+    else if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))
+      this.mode = { kind: "settings" };
+    else if (matchesKey(data, "enter") || matchesKey(data, "space")) {
+      this.draftImageReadRouting =
+        IMAGE_READ_ROUTING_MODES[this.mode.selected] ?? this.draftImageReadRouting;
+      this.mode = { kind: "settings" };
     }
   }
 
@@ -2680,6 +2754,25 @@ export class DelegatePanel implements Component, Focusable {
       // The profile is settled and this slot may read, so the reading question comes next here too.
       this.mode = this.stepAfterProvider(index);
     }
+  }
+
+  private renderImageReadRouting(
+    width: number,
+    budget: number,
+    mode: Extract<PanelMode, { kind: "image-read-routing" }>,
+  ): string[] {
+    const blocks = IMAGE_READ_ROUTING_MODES.map((value, index) => [
+      selectedLine(this.theme, IMAGE_READ_ROUTING_CHOICES[value], width, index === mode.selected),
+    ]);
+    // Reserve the choices first, so a wrapped explanation never hides the selection.
+    const description = wrapTextWithAnsi(IMAGE_READ_ROUTING_DESCRIPTION, width).slice(
+      0,
+      Math.max(0, budget - Math.min(blocks.length, budget)),
+    );
+    return [
+      ...description,
+      ...this.renderBlockViewport(blocks, mode.selected, width, budget - description.length),
+    ];
   }
 
   private renderCorrection(
@@ -3334,6 +3427,13 @@ export class DelegatePanel implements Component, Focusable {
       };
       return;
     }
+    if (item === "imageReadRouting") {
+      this.mode = {
+        kind: "image-read-routing",
+        selected: Math.max(0, IMAGE_READ_ROUTING_MODES.indexOf(this.draftImageReadRouting)),
+      };
+      return;
+    }
     if (item === "launchCorrection") {
       this.mode = {
         kind: "correction",
@@ -3358,6 +3458,7 @@ export class DelegatePanel implements Component, Focusable {
     this.draft = { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "off", advisorMode: "off" };
     this.draftAdvisorLevel = this.advisorLevel ?? DEFAULT_ADVISOR_LEVEL;
     this.draftGuardMode = structuredClone(this.guardMode);
+    this.draftImageReadRouting = this.imageReadRouting;
     this.draftLaunchCorrection = this.launchCorrection;
     this.draftRoleEntries = copyRoleEntries(this.roleEntries);
     this.draftAdvisorRead = [...this.advisorRead];
@@ -4122,7 +4223,7 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   private requestClose(): void {
-    if (this.isDirty()) this.mode = { kind: "discard-confirm", selected: 0 };
+    if (this.hasStagedChange()) this.mode = { kind: "discard-confirm", selected: 0 };
     else this.onDone("cancelled");
   }
 
@@ -4139,9 +4240,11 @@ export class DelegatePanel implements Component, Focusable {
       // and is named instead of leaving the operator with a silent "no changes".
       this.message = {
         kind: "info",
-        text: this.admissionsDirty()
-          ? "No changes to apply to this branch. The provider admission was not stored; Save retries it."
-          : "No changes to apply.",
+        text: this.imageReadRoutingDirty()
+          ? "No changes to apply to this branch. Save writes the image read routing mode."
+          : this.admissionsDirty()
+            ? "No changes to apply to this branch. The provider admission was not stored; Save retries it."
+            : "No changes to apply.",
       };
       this.tui.requestRender();
       return;
@@ -4295,6 +4398,27 @@ export class DelegatePanel implements Component, Focusable {
    * The correction mode is a shared file, so only Save writes a changed value. A failure stops that
    * save: an unreadable file is reported instead of overwritten.
    */
+  /**
+   * The image read routing mode is a shared file, so only Save writes a changed value. A failure
+   * stops that save: an unreadable file is reported instead of overwritten.
+   */
+  private async saveImageReadRouting(): Promise<ImageReadRoutingSaveResult> {
+    let result: ImageReadRoutingSaveResult;
+    try {
+      result = (await this.onSaveImageReadRouting?.(this.draftImageReadRouting)) ?? "failed";
+    } catch {
+      result = "failed";
+    }
+    if (result === "saved" || result === "unchanged") {
+      this.imageReadRouting = this.draftImageReadRouting;
+      this.savedGlobals.set(
+        "imageReadRouting",
+        `the image read routing mode (${this.draftImageReadRouting})`,
+      );
+    }
+    return result;
+  }
+
   private async saveLaunchCorrection(): Promise<LaunchCorrectionSaveResult> {
     let result: LaunchCorrectionSaveResult;
     try {
@@ -4406,6 +4530,16 @@ export class DelegatePanel implements Component, Focusable {
         return false;
       }
     }
+    if (steps.includes("imageReadRouting")) {
+      const routing = await this.saveImageReadRouting();
+      if (routing !== "saved" && routing !== "unchanged") {
+        this.message = {
+          kind: "error",
+          text: `${imageReadRoutingFailureText(routing)}${this.globalFailureTail()}`,
+        };
+        return false;
+      }
+    }
     if (!steps.includes("launchCorrection")) return true;
     const result = await this.saveLaunchCorrection();
     if (result === "saved" || result === "unchanged") return true;
@@ -4485,6 +4619,7 @@ export class DelegatePanel implements Component, Focusable {
     if (overrides.advisorFilters) keys.push("the Advisor content-filter flags");
     if (overrides.roleEntries) keys.push("the optional role entries");
     if (overrides.guard) keys.push("the guard settings");
+    if (this.imageReadRoutingDirty()) keys.push(FIELD_LABELS.imageReadRouting);
     if (overrides.launchCorrection) keys.push(FIELD_LABELS.launchCorrection);
     if (this.stagedAdvisorLevel() !== undefined) keys.push(FIELD_LABELS.advisorLevel);
     return keys;

@@ -12,6 +12,7 @@ import { CURRENT_SCHEMA_VERSION } from "./types.ts";
 import { DelegatePanel, type BranchWrite, type DelegatePanelResult } from "./delegate-panel.ts";
 import { getProviderAdmissionsPath, writeProviderAdmissions } from "./provider-admissions.ts";
 import { getLaunchCorrectionPath, writeLaunchCorrectionMode } from "./launch-correction-mode.ts";
+import { getImageReadRoutingPath, writeImageReadRoutingMode } from "./image-read-routing-mode.ts";
 import {
   ADVISOR_LEVEL_ENTRY_TYPE,
   advisorLevelEntry,
@@ -134,6 +135,7 @@ export async function openDelegateEditor(
         advisorRead: state.sidecarFiles?.advisorRead,
         advisorFilter: state.sidecarFiles?.advisorFilters,
         launchCorrection: state.sidecarFiles?.launchCorrection,
+        imageReadRouting: state.sidecarFiles?.imageReadRouting,
         advisorLevel: state.advisorLevelInherited,
         advisorLevelEntry: state.advisorLevelEntry,
         advisorLevelInvalid: state.advisorLevelInvalid,
@@ -194,6 +196,14 @@ export async function openDelegateEditor(
             getLaunchCorrectionPath(getGlobalConfigPath()),
           );
           if (result === "saved" || result === "unchanged") state.launchCorrection = mode;
+          return result;
+        },
+        onSaveImageReadRouting: async (mode) => {
+          const result = await writeImageReadRoutingMode(
+            mode,
+            getImageReadRoutingPath(getGlobalConfigPath()),
+          );
+          if (result === "saved" || result === "unchanged") state.imageReadRouting = mode;
           return result;
         },
         onSaveGuardMode: async (patch) => {
@@ -369,6 +379,7 @@ function adoptRuntime(state: RuntimeState, refreshed: RuntimeState): void {
   state.advisorEntries = refreshed.advisorEntries;
   state.admissions = refreshed.admissions;
   state.launchCorrection = refreshed.launchCorrection;
+  state.imageReadRouting = refreshed.imageReadRouting;
   state.advisorReminder = refreshed.advisorReminder;
   state.advisorReminderInvalid = refreshed.advisorReminderInvalid;
   state.advisorLevel = refreshed.advisorLevel;

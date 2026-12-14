@@ -14,6 +14,7 @@ import {
 import { OPTIONAL_ROLE_FAMILIES, optionalRoleEntryKeys, ROLE_LABELS } from "./types.ts";
 import { advisorFiltered } from "./advisor-filter-mode.ts";
 import type { AdvisorContextMode } from "./advisor-level.ts";
+import type { ImageReadRoutingMode } from "./image-read-routing-mode.ts";
 import type {
   AdvisorLaunch,
   EffectiveDelegateState,
@@ -83,8 +84,29 @@ const LARGE_CAPABLE_POLICY =
 /** One rule per optional role, in the same shape: what it does, when to use it, what the brief carries. */
 const VISUAL_DESIGN_POLICY =
   "Visual Design: these entries are the models the user chose for work whose result is judged by eye or lives in an image. Use the first entry that fits. Analysis reads screenshots, rendered pages, UI captures, diagrams, charts or scanned pages, changes nothing, names every image path in the brief, asks the child to separate what it saw from what it inferred and to say what it could not read. Editing applies only when the request asks for a change: restyling, layout, spacing, typography, colour, component styling or matching a mock, and that same brief may compare the target, edit and verify a fresh capture. Name the files to change in every editing brief. Logic, data, tests and behaviour that do not change how something looks stay with an ordinary role. An entry the host reports as text only cannot inspect an image, so that work goes to an entry that can.";
+/**
+ * The block with image-read routing off: Visual Design still takes presentation edits and any
+ * image analysis the main agent chooses to delegate, but nothing orders the main agent to route
+ * the image through the role, and the main agent may open an image itself.
+ */
+const VISUAL_DESIGN_POLICY_ROUTING_OFF =
+  "Visual Design: these entries are the models the user chose for presentation edits. Use the first entry that fits for presentation edits and for any image analysis you choose to delegate. For image analysis, entries read screenshots, rendered pages, UI captures, diagrams, charts or scanned pages, change nothing, name every image path in the brief, and ask the child to separate what it saw from what it inferred and to say what it could not read. The main agent may open an image itself. Editing applies only when the request asks for a change: restyling, layout, spacing, typography, colour, component styling or matching a mock, and that same brief may compare the target, edit and verify a fresh capture. Name the files to change in every editing brief. Logic, data, tests and behaviour that do not change how something looks stay with an ordinary role. An entry the host reports as text only cannot inspect an image, so that work goes to an entry that can.";
 const WRITING_POLICY =
-  "Writing: these entries are the models the user chose for text other people will read — public prose, articles, announcements, release notes, issues, documentation prose and interface microcopy. Use the first entry that fits when the deliverable is that text. It changes only the words: code, commands, data, identifiers and numbers stay exactly as they are, and prose that carries them keeps them intact. When the same work also changes how something looks, Visual Design owns the presentation and Writing owns the words. If the text has to be checked against an image, that evidence is Visual Design work.";
+  "Writing: these entries are the models the user chose for text other people will read — public prose, articles, announcements, release notes, issues, documentation prose and interface microcopy. Use the first entry that fits when the deliverable is that text. It changes only the words: code, commands, data, identifiers and numbers stay exactly as they are, and prose that carries them keeps them intact. When the same work also changes how something looks, Visual Design owns the presentation and Writing owns the words.";
+const WRITING_IMAGE_EVIDENCE =
+  " If the text has to be checked against an image, that evidence is Visual Design work.";
+
+/**
+ * The optional-role text follows the resolved image-read routing setting: on keeps the 0.41.1
+ * wording, off only offers analysis the main agent chooses to delegate.
+ */
+function visualDesignPolicy(routing: ImageReadRoutingMode): string {
+  return routing === "on" ? VISUAL_DESIGN_POLICY : VISUAL_DESIGN_POLICY_ROUTING_OFF;
+}
+
+function writingPolicy(routing: ImageReadRoutingMode): string {
+  return routing === "on" ? `${WRITING_POLICY}${WRITING_IMAGE_EVIDENCE}` : WRITING_POLICY;
+}
 const OPTIONAL_ROLE_ROUTING_LEGACY =
   "Route interaction behavior, state, validation, semantic HTML, keyboard/ARIA, authentication, permissions, persistence, test infrastructure and behavior tests to an enabled ordinary role that fits, or keep them with the main agent. Eligibility alone never forces delegation.";
 const OPTIONAL_ROLE_ROUTING_ORCHESTRATOR =
@@ -516,6 +538,7 @@ export function buildDelegationPolicy(
   const flagsLine = advisorEnabled ? advisorFlagsLine(state) : "";
   const advisorTool = effective.advisorLaunch === "tool" && advisorEnabled;
   const correction = state.launchCorrection ?? "correct";
+  const imageReadRouting = state.imageReadRouting ?? "off";
 
   if (effective.intensity === "off" || hasRuntimeError(state)) {
     if (!advisorRoleLine) return undefined;
@@ -553,10 +576,10 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   const optionalRules = [
     ...(visualEntries.length
       ? [
-          `${VISUAL_DESIGN_POLICY} ${orchestrator ? OPTIONAL_ROLE_ROUTING_ORCHESTRATOR : OPTIONAL_ROLE_ROUTING_LEGACY}`,
+          `${visualDesignPolicy(imageReadRouting)} ${orchestrator ? OPTIONAL_ROLE_ROUTING_ORCHESTRATOR : OPTIONAL_ROLE_ROUTING_LEGACY}`,
         ]
       : []),
-    ...(writingEntries.length ? [WRITING_POLICY] : []),
+    ...(writingEntries.length ? [writingPolicy(imageReadRouting)] : []),
   ];
   const optional = optionalRules.length ? `\n\n${optionalRules.join("\n\n")}` : "";
   const roleLines = enabled

@@ -10,6 +10,11 @@ import { classifyToolCall } from "../src/state-change.ts";
 import { createPiDelegationPolicy } from "../src/index.ts";
 import { getRoleEntriesPath } from "../src/role-entries.ts";
 import {
+  getImageReadRoutingPath,
+  writeImageReadRoutingMode,
+  type ImageReadRoutingMode,
+} from "../src/image-read-routing-mode.ts";
+import {
   CURRENT_SCHEMA_VERSION,
   type GlobalDefaults,
   type ModelRef,
@@ -50,6 +55,7 @@ function request(overrides: Partial<VisionReadRequest> = {}): VisionReadRequest 
     cwd: "/project",
     platform: "linux",
     delegationActive: true,
+    mode: "on",
     child: false,
     mainModel: "example/small",
     entries: [usableVision],
@@ -66,6 +72,9 @@ test("an image read is retained the first time when the main model is another mo
   assert.equal(decision.key, "/project/shot.png");
   assert.deepEqual([...retained], ["/project/shot.png"]);
   assert.match(decision.reason, /this image read is retained once/);
+  assert.match(decision.reason, /Visual Design role:/);
+  assert.match(decision.reason, /Visual Design launch failed/);
+  assert.doesNotMatch(decision.reason, /Vision role|Vision launch/);
   assert.match(decision.reason, /subagent tool/);
   assert.match(decision.reason, /example\/vision-image:LEVEL/);
   assert.match(decision.reason, /"\/project\/shot\.png"/);
@@ -128,6 +137,15 @@ test("delegation off passes", () => {
     code: "delegation-off",
   });
   assert.deepEqual([...retained], [], "a passed read retains nothing");
+});
+
+test("image read routing off passes before retaining anything", () => {
+  const retained = new Set<string>();
+  assert.deepEqual(decideVisionRead(request({ mode: "off", retained })), {
+    action: "pass",
+    code: "image-read-routing-off",
+  });
+  assert.deepEqual([...retained], [], "a read passed by the setting retains nothing");
 });
 
 test("a session without a Vision entry passes", () => {
@@ -477,6 +495,7 @@ type VisionHarnessOptions = {
   mainModel?: ModelRef;
   withoutWorkspace?: boolean;
   level?: string;
+  mode?: ImageReadRoutingMode;
   entry?: { thinking?: ThinkingPolicy; model?: TestModel };
 };
 
@@ -504,6 +523,7 @@ async function withVisionHarness(
     `${JSON.stringify({ schemaVersion: 1, uiDesign: [entry] }, null, 2)}\n`,
     "utf8",
   );
+  await writeImageReadRoutingMode(options.mode ?? "on", getImageReadRoutingPath(path));
   const harness = createHarness({
     ...(options.mainModel ? { mainModel: options.mainModel } : {}),
     ...(options.withoutWorkspace ? { withoutWorkspace: options.withoutWorkspace } : {}),
@@ -520,6 +540,14 @@ async function withVisionHarness(
 }
 
 const EDIT = (path: string) => ({ path, edits: [{ oldText: "a", newText: "b" }] });
+
+test("the handler leaves an image read alone while the routing setting is off", async () => {
+  await withAgentDirectory(async () => {
+    await withVisionHarness({ mode: "off" }, async (harness) => {
+      assert.equal(await harness.toolCall("read", { path: "shots/shot.png" }), undefined);
+    });
+  });
+});
 
 test("the handler retains an image read once and lets its repeat through", async () => {
   await withAgentDirectory(async () => {
