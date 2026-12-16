@@ -61,6 +61,7 @@ import {
   type ContextShuntSettings,
   CURRENT_SCHEMA_VERSION,
   type EffectiveContextShunt,
+  ADVISOR_SLOT_KEYS,
   type EffectiveDelegateState,
   type GlobalDefaults,
   INTENSITIES,
@@ -126,9 +127,7 @@ const FIELD_IDS = [
   "thinkingUiDesign",
   "advisorMode",
   "advisorLaunch",
-  "advisor",
-  "advisor2",
-  "advisor3",
+  ...ADVISOR_SLOT_KEYS,
   "advisorLevel",
   "guardConsult",
   "guardReviewerModel",
@@ -153,7 +152,7 @@ type ThinkingField = (typeof THINKING_FIELDS)[number];
 /** Roles with a configurable thinking policy; Advisor thinking is chosen per launch. */
 type ThinkingKey = ModelRole | "uiDesign";
 /** Advisor rows follow list order; each row also carries that entry's provider profile. */
-const ADVISOR_FIELDS = ["advisor", "advisor2", "advisor3"] as const;
+const ADVISOR_FIELDS = ADVISOR_SLOT_KEYS;
 type AdvisorField = (typeof ADVISOR_FIELDS)[number];
 /**
  * Optional-role entries are rows of their own. They are global, like the other sidecar settings,
@@ -481,6 +480,7 @@ const FIELD_LABELS: Record<DelegateField, string> = {
   advisor: "Advisor 1",
   advisor2: "Advisor 2",
   advisor3: "Advisor 3",
+  advisor4: "Advisor 4",
   advisorLaunch: "Advisor launch",
   advisorMode: "Advisor mode",
   advisorLevel: "Advisor nudge",
@@ -516,7 +516,7 @@ const SETTINGS_SECTIONS: readonly { label: string; fields: readonly DelegateFiel
   },
   {
     label: "Advisors",
-    fields: ["advisorMode", "advisorLaunch", "advisor", "advisor2", "advisor3", "advisorLevel"],
+    fields: ["advisorMode", "advisorLaunch", ...ADVISOR_FIELDS, "advisorLevel"],
   },
   {
     label: "Guard",
@@ -571,8 +571,8 @@ const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
     "First advice model; executes no work. Anthropic models also ask for the profile. Thinking is automatic. Removing it removes every advisor.",
   advisor2:
     "Optional model consulted alongside Advisor 1. Disable removes it; any later advisor moves up.",
-  advisor3:
-    "Optional model consulted alongside the others; each advisor adds a consultation at every checkpoint.",
+  advisor3: "Optional model consulted alongside the others. Removing it moves Advisor 4 up.",
+  advisor4: "Optional fourth model. Each consultation sends it the same context as the others.",
   advisorLaunch:
     "Role asks the main agent to launch; tool uses explicit consult_advisor. Neither launches from hooks.",
   advisorLevel: NUDGE_DESCRIPTION,

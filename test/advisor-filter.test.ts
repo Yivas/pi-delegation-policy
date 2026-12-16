@@ -20,7 +20,7 @@ test("the filter file is strict and a missing one means no Advisor is flagged", 
   assert.equal(parseAdvisorFilters({ schemaVersion: 2, cyber: [true] }), undefined);
   assert.equal(parseAdvisorFilters({ schemaVersion: 1, cyber: [true, "yes"] }), undefined);
   assert.equal(
-    parseAdvisorFilters({ schemaVersion: 1, cyber: [true, true, true, true] }),
+    parseAdvisorFilters({ schemaVersion: 1, cyber: [true, true, true, true, true] }),
     undefined,
   );
   assert.equal(parseAdvisorFilters({ schemaVersion: 1, read: [true] }), undefined);
@@ -49,6 +49,9 @@ test("writing drops trailing offs, refuses an unreadable file and round-trips", 
 
     await rm(file, { force: true });
     assert.equal(await writeAdvisorFilters([false, false], path), "unchanged");
+    const four = [true, false, false, true];
+    assert.equal(await writeAdvisorFilters(four, path), "saved");
+    assert.deepEqual((await readAdvisorFilters(path)).filters, four);
     assert.equal(await writeAdvisorFilters([true, false], path), "saved");
     assert.deepEqual((await readAdvisorFilters(path)).filters, [true]);
     assert.equal(await writeAdvisorFilters([true, false], path), "unchanged");

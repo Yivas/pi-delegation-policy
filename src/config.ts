@@ -20,6 +20,7 @@ import {
   type GlobalDefaults,
   INTENSITIES,
   type Intensity,
+  ADVISOR_SLOT_KEYS,
   MAX_ADVISORS,
   MODEL_ROLES,
   type ModelConfigKey,
@@ -607,13 +608,14 @@ export function getAdvisorExtensionPath(path: string): string {
 function advisorExtension(state: GlobalDefaults | SessionDelegateState) {
   if (hasProviderExtension(state))
     return { schemaVersion: 2, base: schema8Projection(state), state };
-  const [, second, third] = configuredAdvisors(state) ?? [];
+  const [, second, third, fourth] = configuredAdvisors(state) ?? [];
   return {
     schemaVersion: 1,
     base: schema8Projection(state),
     ...(second ? { advisor2: second } : {}),
     // 0.23 and earlier reject this key and fall back to Advisor 1 only.
     ...(third ? { advisor3: third } : {}),
+    ...(fourth ? { advisor4: fourth } : {}),
     ...(state.advisorLaunch ? { advisorLaunch: state.advisorLaunch } : {}),
   };
 }
@@ -650,7 +652,7 @@ function applyAdvisorExtension<T extends GlobalDefaults | SessionDelegateState>(
   if (
     !isRecord(value) ||
     value.schemaVersion !== 1 ||
-    !only(value, ["schemaVersion", "base", "advisor2", "advisor3", "advisorLaunch"])
+    !only(value, ["schemaVersion", "base", ...ADVISOR_SLOT_KEYS.slice(1), "advisorLaunch"])
   )
     return undefined;
   const base = parseSessionState(value.base);
@@ -661,16 +663,17 @@ function applyAdvisorExtension<T extends GlobalDefaults | SessionDelegateState>(
     !ADVISOR_LAUNCH_MODES.includes(value.advisorLaunch as AdvisorLaunch)
   )
     return undefined;
-  const second = value.advisor2 === undefined ? undefined : parseAdvisors([value.advisor2])?.[0];
-  const third = value.advisor3 === undefined ? undefined : parseAdvisors([value.advisor3])?.[0];
-  if ((value.advisor2 !== undefined && !second) || (value.advisor3 !== undefined && !third))
-    return undefined;
-  const advisors = configuredAdvisors(state);
-  // The list has no gaps: Advisor 3 needs Advisor 2, which needs Advisor 1.
-  if ((second && !advisors?.length) || (third && !second)) return undefined;
+  const advisors = configuredAdvisors(state) ?? [];
+  for (const [index, key] of ADVISOR_SLOT_KEYS.entries()) {
+    if (index === 0 || value[key] === undefined) continue;
+    if (advisors.length !== index) return undefined;
+    const entry = parseAdvisors([value[key]])?.[0];
+    if (!entry) return undefined;
+    advisors.push(entry);
+  }
   const extended = { ...state };
-  if (second) {
-    extended.advisors = [...advisors!, second, ...(third ? [third] : [])];
+  if (advisors.length > 1) {
+    extended.advisors = advisors;
     delete extended.advisor;
   }
   if (value.advisorLaunch) extended.advisorLaunch = value.advisorLaunch as AdvisorLaunch;

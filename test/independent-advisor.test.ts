@@ -473,6 +473,7 @@ test("Advisor commands and request hooks independently update and remove the own
       "advisor 1 model",
       "advisor 2 model",
       "advisor 3 model",
+      "advisor 4 model",
     ],
   );
   assert.deepEqual(parseCommand("advisor level strict"), {
@@ -539,7 +540,7 @@ test("Advisor commands and request hooks independently update and remove the own
     assert.deepEqual(parseCommand(input), { kind: "invalid" }, input);
   }
   assert.deepEqual(parseCommand("advisor 2 thinking high"), { kind: "advisor-thinking" });
-  assert.deepEqual(parseCommand("advisor 4 model example/advisor"), { kind: "invalid" });
+  assert.deepEqual(parseCommand("advisor 5 model example/advisor"), { kind: "invalid" });
 });
 
 test("Advisor mode supports keyboard selection, inheritance, bounded render and reset", () => {
@@ -952,6 +953,7 @@ test("Advisors 2 and 3 appear in order, pick reading with the model and stage on
   send(enter, down, down, down, down, enter, enter);
   assert.deepEqual(panel.getDraft().advisors, [advisor, ordinary]);
   focus("advisor3");
+  assert.ok(!panel.visibleFields().includes("advisor4"));
   assert.match(view(), /^> Advisor 3\s+not configured\s*$/m);
   send(enter, down, down, enter);
   assert.match(view(), /Advisor 3 reading/);
@@ -961,13 +963,17 @@ test("Advisors 2 and 3 appear in order, pick reading with the model and stage on
   send(down, enter);
   assert.deepEqual(panel.getDraft().advisors, [advisor, ordinary, claude]);
   assert.match(view(), /^> Advisor 3\s+anthropic\/claude · reads files/m);
+  focus("advisor4");
+  assert.match(view(), /^> Advisor 4\s+not configured\s*$/m);
+  send(enter, down, down, down, down, enter, enter);
+  assert.deepEqual(panel.getDraft().advisors, [advisor, ordinary, claude, ordinary]);
   // Removing Advisor 2 moves Advisor 3 up together with its reading flag. The selector opens on the
   // current model: clamping the selection at the top and stepping once reaches `Disable for this
   // session`, whatever the number of pinned actions.
   focus("advisor2");
   const up = String.fromCharCode(27) + "[A";
   send(enter, ...Array.from({ length: 8 }, () => up), down, enter);
-  assert.deepEqual(panel.getDraft().advisors, [advisor, claude]);
+  assert.deepEqual(panel.getDraft().advisors, [advisor, claude, ordinary]);
   assert.match(view(), /^> Advisor 2\s+anthropic\/claude · reads files/m);
   focus("advisorLaunch");
   send(enter, down, down, enter);

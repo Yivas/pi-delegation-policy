@@ -2,8 +2,14 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 
 export const CURRENT_SCHEMA_VERSION = 10 as const;
 export const ADVISOR_LAUNCH_MODES = ["role", "tool"] as const;
-/** Advisors consulted together; the reader can run alongside them, so at most four children. */
-export const MAX_ADVISORS = 3;
+/** Four Advisors can run alongside the independent reader, for up to five children. */
+export const MAX_ADVISORS = 4;
+export const ADVISOR_SLOT_KEYS = [
+  "advisor",
+  "advisor2",
+  "advisor3",
+  "advisor4",
+] as const satisfies readonly string[] & { length: typeof MAX_ADVISORS };
 export type AdvisorLaunch = (typeof ADVISOR_LAUNCH_MODES)[number];
 
 export const INTENSITIES = ["off", "normal", "aggressive", "orchestrator"] as const;

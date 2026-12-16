@@ -66,7 +66,14 @@ import {
   restoreSessionStateWithDiagnostics,
   writeConfig,
 } from "../src/config.ts";
-import { advisorUnavailableText, createPiDelegationPolicy } from "../src/index.ts";
+import {
+  advisorUnavailableText,
+  createPiDelegationPolicy,
+  getArgumentCompletions,
+  parseCommand,
+} from "../src/index.ts";
+import { ADVISOR_SLOT_KEYS, MAX_ADVISORS } from "../src/types.ts";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import {
   advisorStatusLabel,
   loadRuntime,
@@ -580,7 +587,44 @@ test("Advisor thinking commands explain that thinking is automatic without writi
   }
 });
 
-test("Advisor 3 model commands fill the list in order and removing Advisor 2 moves Advisor 3 up", async () => {
+test("four Advisors round-trip across both extension formats and reject gaps", async () => {
+  const advisors = [first, second, { ...first, model: "third" }, { ...first, model: "fourth" }];
+  const schema = JSON.parse(await readFile("schema/delegation-policy.schema.json", "utf8"));
+  const accepts = new Ajv2020({ strict: false }).compile(schema);
+  assert.equal(ADVISOR_SLOT_KEYS.length, MAX_ADVISORS);
+  assert.equal(schema.properties.advisors.maxItems, MAX_ADVISORS);
+  for (const list of [advisors, [...advisors, first]]) {
+    const value = { ...base, advisors: list };
+    assert.equal(accepts(value), list.length === 4);
+    assert.equal(Boolean(parseConfig(value)), list.length === 4);
+  }
+  const run = await harness({ ...base, advisors });
+  try {
+    const file = getAdvisorExtensionPath(run.path);
+    const extension = JSON.parse(await readFile(file, "utf8"));
+    assert.equal(extension.schemaVersion, 1);
+    assert.deepEqual(extension.advisor4, advisors[3]);
+    assert.deepEqual((await readConfig(run.path)).defaults.advisors, advisors);
+    delete extension.advisor3;
+    await writeFile(file, JSON.stringify(extension));
+    const fallback = await readConfig(run.path);
+    assert.deepEqual(configuredAdvisors(fallback.defaults), [first]);
+    assert.equal(fallback.diagnostics[0]?.scope, "advisor-extension");
+    const mixed = [
+      ...advisors.slice(0, 3),
+      { provider: "anthropic", model: "fourth", providerExtension: "anthropic-auth" as const },
+    ];
+    assert.equal(await writeConfig(run.path, { ...base, advisors: mixed }), "saved");
+    assert.equal(JSON.parse(await readFile(file, "utf8")).schemaVersion, 2);
+    assert.deepEqual((await readConfig(run.path)).defaults.advisors, mixed);
+    await writeConfig(run.path, { ...base, advisors: advisors.slice(0, 3) });
+    assert.equal(Object.hasOwn(JSON.parse(await readFile(file, "utf8")), "advisor4"), false);
+  } finally {
+    await run.close();
+  }
+});
+
+test("Advisor 4 commands fill the list in order and removing Advisor 2 moves later entries up", async () => {
   const third = { provider: "example", model: "third" };
   const run = await harness({ ...base, advisors: [first] });
   try {
@@ -589,14 +633,25 @@ test("Advisor 3 model commands fill the list in order and removing Advisor 2 mov
     assert.deepEqual(run.branch, before, "Advisor 3 needs Advisor 2");
     assert.match(run.notifications.at(-1)?.message ?? "", /Configure Advisor 2 first/);
     await run.command("advisor 2 model example/second");
+    await run.command("advisor 4 model example/fourth");
+    assert.match(run.notifications.at(-1)?.message ?? "", /Configure Advisor 3 first/);
+    assert.equal(parseCommand("advisor 5 model example/fifth").kind, "invalid");
+    assert.equal(getArgumentCompletions("advisor 4")?.[0]?.value, "advisor 4 model");
     await run.command("advisor 3 model example/third");
     assert.deepEqual((await loadRuntime(run.ctx as never)).effective.advisors, [
       first,
       second,
       third,
     ]);
+    const fourth = { ...first, model: "fourth" };
+    await run.command("advisor 4 model example/fourth");
+    assert.deepEqual(restoreSessionState(run.branch).advisors, [first, second, third, fourth]);
     await run.command("advisor 2 model remove");
-    assert.deepEqual((await loadRuntime(run.ctx as never)).effective.advisors, [first, third]);
+    assert.deepEqual((await loadRuntime(run.ctx as never)).effective.advisors, [
+      first,
+      third,
+      fourth,
+    ]);
   } finally {
     await run.close();
   }
@@ -781,7 +836,7 @@ test("three advisors round-trip, 0.23.3 falls back to Advisor 1, and its saves w
 test("schema 9 preserves the first advisor on downgrade and isolates stale extension state", async () => {
   for (const bad of [
     [],
-    [first, second, first, second],
+    [first, second, first, second, first],
     [{ ...first, extra: true }],
     [{ ...first, thinking: { min: "high", max: "low" } }],
   ]) {
@@ -2577,7 +2632,7 @@ class RpcHost {
   answer: (slot: number) => string | undefined = (slot) => `answer-${slot}`;
   state: (slot: number) => "complete" | "running" | "failed" = () => "complete";
   model: (slot: number) => string = (slot) =>
-    `example/${["first", "second", "third"][slot] ?? "first"}`;
+    `example/${["first", "second", "third", "fourth"][slot] ?? "first"}`;
   /** The receipt the host returns for a revival; a test can drop it or make it unusable. */
   receipt: (slot: number, runId: string) => Payload = (_slot, runId) => ({ runId });
   /** Runs the session holds besides the ones this fake launched, for an absence proof. */
@@ -2798,6 +2853,79 @@ test("a turn without a usable answer closes its thread once the host proves it",
       0,
       "no thread stays blocked once the host proved the turn terminal",
     );
+  } finally {
+    await run.close();
+  }
+});
+
+test("role policy keeps Advisor 4 in position when an earlier model is unavailable", async () => {
+  const advisors = [first, second, { ...first, model: "third" }, { ...first, model: "fourth" }];
+  const available = advisors.map(({ model }) => ({ ...models[0]!, id: model, name: model }));
+  for (const missing of [false, true]) {
+    const run = await harness(
+      { ...base, advisorLaunch: "role", advisors },
+      available.filter((_, i) => !missing || i !== 1),
+    );
+    try {
+      const payload = (await run.hook("before_provider_request", {
+        payload: { model: "example", stream: true, store: false, instructions: "host" },
+      })) as { instructions: string };
+      assert.match(
+        payload.instructions,
+        /Advisor 4 \(optional\): exact model base: "example\/fourth"/,
+      );
+      assert.equal(payload.instructions.includes("Advisor 2 (optional)"), !missing);
+      assert.equal(run.statuses.at(-1), missing ? "D:OFF A:PART" : "D:OFF A:ON");
+    } finally {
+      await run.close();
+    }
+  }
+});
+
+test("invalid and repeated positions block before any host request", async () => {
+  const run = await harness();
+  try {
+    for (const positions of [[4], [-1], [1.5], [0, 0]]) {
+      const outcome = await run.executor.execute(
+        {
+          slots: positions.map((slot) => ({
+            kind: "unavailable",
+            slot,
+            model: "example/first",
+            cause: "offline",
+          })),
+          consult: { question: "test" },
+          task: { parentKey: digest, taskToken: digest },
+        },
+        run.ctx as never,
+        undefined,
+        () => assert.fail("unexpected launch"),
+      );
+      assert.equal(outcome.summary, "blocked");
+      assert.equal(outcome.slots[0]?.code, "invalid-slot");
+    }
+    assert.equal(run.bus.requests.length, 0);
+  } finally {
+    await run.close();
+  }
+});
+
+test("four simultaneous launches resume four separate threads", async () => {
+  const advisors = [first, second, { ...first, model: "third" }, { ...first, model: "fourth" }];
+  const available = advisors.map(({ model }) => ({ ...models[0]!, id: model, name: model }));
+  const run = await harness({ ...base, advisors }, available);
+  const rpc = new RpcHost(run.bus);
+  try {
+    const pending = run.call();
+    await until(() => run.bus.requests.length === 4);
+    for (const request of [...run.bus.requests].reverse()) run.bus.finish(request);
+    assert.match(await pending, /Consultation complete: 4 of 4 advisors answered/);
+    assert.match(
+      await run.call({ question: "next" }),
+      /Consultation complete: 4 of 4 advisors answered/,
+    );
+    assert.equal(new Set(rpc.resumes.map((entry) => entry.output)).size, 4);
+    assert.deepEqual((await answeredSlots()).map((entry) => entry.slot).sort(), [0, 1, 2, 3]);
   } finally {
     await run.close();
   }

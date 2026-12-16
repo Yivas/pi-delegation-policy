@@ -31,7 +31,10 @@ test("the reading file is strict and a missing one means no Advisor reads", asyn
   assert.deepEqual(parseAdvisorRead({ schemaVersion: 1, read: [true, false] }), [true, false]);
   assert.equal(parseAdvisorRead({ schemaVersion: 2, read: [true] }), undefined);
   assert.equal(parseAdvisorRead({ schemaVersion: 1, read: [true, "yes"] }), undefined);
-  assert.equal(parseAdvisorRead({ schemaVersion: 1, read: [true, true, true, true] }), undefined);
+  assert.equal(
+    parseAdvisorRead({ schemaVersion: 1, read: [true, true, true, true, true] }),
+    undefined,
+  );
   assert.equal(parseAdvisorRead({ schemaVersion: 1, extra: true }), undefined);
 
   const directory = await mkdtemp(join(tmpdir(), "pi-delegation-advisor-read-"));
@@ -57,6 +60,9 @@ test("writing drops trailing offs, refuses an unreadable file and round-trips", 
 
     await rm(file, { force: true });
     assert.equal(await writeAdvisorRead([false, false], path), "unchanged");
+    const four = [true, false, false, true];
+    assert.equal(await writeAdvisorRead(four, path), "saved");
+    assert.deepEqual((await readAdvisorRead(path)).read, four);
     assert.equal(await writeAdvisorRead([true, false], path), "saved");
     assert.deepEqual((await readAdvisorRead(path)).read, [true]);
     assert.equal(await writeAdvisorRead([true, false], path), "unchanged");

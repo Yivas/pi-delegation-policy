@@ -129,6 +129,7 @@ export type AdvisorGroupOutcome = Readonly<{
 
 /** Closed causes for anything that is not a launch failure with its own renderer. */
 export type AdvisorContinuityCode =
+  | "invalid-slot"
   | "unresolved"
   | "busy"
   | "journal-busy"
@@ -167,6 +168,8 @@ const JOURNAL_REPAIR =
  */
 export function advisorContinuityText(code: AdvisorContinuityCode): string {
   switch (code) {
+    case "invalid-slot":
+      return "Advisor position is outside the configured range or repeated. No consultation started.";
     case "unresolved":
       return `Advisor continuity is blocked: an earlier turn may still be running, so no new turn was started. ${RECOVERY}`;
     case "busy":
@@ -527,7 +530,7 @@ export type AdvisorExecutorDependencies = AgentLaunchDependencies & {
 /**
  * One pending call per tool: an advisor group runs one turn per configured slot, in the slot's
  * original position. The independent reader may hold its own pending call, so together they can own
- * four children.
+ * five children.
  *
  * The group holds the journal lock for its whole duration. That is what makes a continuation safe
  * across processes: a second instance cannot resume a thread the first one still owns.
@@ -590,6 +593,12 @@ export class AdvisorExecutor {
     record: (attempt: ConsultationAttempt) => void,
   ): Promise<AdvisorGroupOutcome> {
     if (this.pending) return this.blockedGroup(input.slots, "busy");
+    const positions = new Set<number>();
+    for (const { slot } of input.slots) {
+      if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_ADVISORS || positions.has(slot))
+        return this.blockedGroup(input.slots, "invalid-slot");
+      positions.add(slot);
+    }
     this.pending = true;
     const generation = this.generation;
     try {
@@ -1129,7 +1138,7 @@ export class AdvisorExecutor {
         : plan.request.providerExtension === "admitted"
           ? this.admittedLaunches
           : this.launches;
-    return list[plan.slot % MAX_ADVISORS]!;
+    return list[plan.slot]!;
   }
 
   private blocked(
