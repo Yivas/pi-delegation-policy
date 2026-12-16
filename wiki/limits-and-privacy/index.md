@@ -264,7 +264,7 @@ lives in the `pi-subagents` configuration, which the extension does not read, so
 matters to you.
 
 One pending call per tool: an advisor group launches one child per configured valid advisor, while the
-independent reader can run alongside it (at most four children). Abort, branch change, shutdown and
+independent reader can run alongside up to four Advisors (at most five children). Abort, branch change, shutdown and
 detected authorization changes cancel the tool group. Partial results preserve a successful answer.
 Local timeouts and cancellation do not cap external generation, retries or cost.
 

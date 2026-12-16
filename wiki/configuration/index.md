@@ -404,7 +404,7 @@ What the rule asks for, and what it does not do:
 
 Advisor is optional, outside the ordinary-role minimum, and has no model until you configure one. Its
 mode defaults to `with-delegation`, so a configured Advisor is consulted while delegation is active.
-Configure **Advisor 1** and optional **Advisor 2** and **Advisor 3**, each with an exact model. Advisor thinking is not a
+Configure **Advisor 1** through **Advisor 4** in order, one exact model per entry. Advisor thinking is not a
 setting: role launch lets the main agent choose it per run, and tool launch picks it automatically.
 Every valid advisor gets the same question, so each extra advisor adds a consultation at every
 checkpoint. Weigh disagreements; agreement is not proof. The role-launch profiles
@@ -1285,12 +1285,17 @@ What it costs and what it does not:
   `remind`). Read only as a fallback when the level file does not exist. Older versions ignore it.
 - Legacy companion: `delegation-policy.advisor.json`, envelope 1 with schema 8 state for Advisor 1.
   Versions `0.17–0.20` see its mode and model in role mode; `0.16` sees delegation without Advisor.
-  None of those versions sees Advisor 2, Advisor 3 or tool launch.
+  None of those versions sees later Advisors or tool launch.
 - Advisor extension: `delegation-policy.advisor-extension.json`, envelope 1 with normalized schema-8
-  `base`, optional `advisor2`, optional `advisor3`, and `advisorLaunch`. Missing, invalid, unreadable
+  `base`, optional `advisor2`, `advisor3`, `advisor4` in order, and `advisorLaunch`. Missing, invalid, unreadable
   or mismatched state falls back to Advisor 1 and `tool` launch with a diagnostic, not `A:ERR` for a
   valid first advisor. Older versions ignore it, and `0.21`–`0.23` fall back to Advisor 1 when it
   holds `advisor3`. A save from one of those versions then drops Advisors 2 and 3.
+  With four entries, `0.42.0` falls back to Advisor 1 and the inherited launch mode. If an entry
+  uses `providerExtension`, envelope 2 carries the full state and `0.42.0` leaves all Advisors off.
+  Back up your settings before downgrading. Saving defaults there can discard Advisors 2 through 4.
+  That version also rejects four flags in either the reading or filter file and rejects a hand-written
+  main policy with four Advisors in `advisors`.
 - Provider admissions: `delegation-policy.provider-extensions.json`, schema 1 with `providers`, one
   package and version per admitted provider. An invalid file is ignored with a diagnostic and leaves
   the other Advisors running.
@@ -1304,7 +1309,7 @@ What it costs and what it does not:
   `pi-delegation-policy:advisor-level`. Versions up to 0.38.0 ignore the overrides entry, so after
   a downgrade those values come from the shared files again.
 
-Schema 9 accepts ordered `advisors: [{provider, model}]` with 1–3 entries and inherited
+Schemas 9 and 10 accept ordered `advisors: [{provider, model}]` with 1–4 entries and inherited
 `advisorLaunch: role|tool`. An omitted list inherits; a list replaces every entry; session
 `advisors: null` disables. Legacy `advisor` and `thinking.advisor` are single-advisor shorthand,
 not combinable with `advisors`. A per-entry `thinking`, or a `thinking.advisor` saved by an earlier

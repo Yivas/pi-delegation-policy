@@ -96,7 +96,7 @@ anything you publish.
 
 Advisor has no model by default. Its mode defaults to `with-delegation`, so once an Advisor is
 configured it is consulted while delegation is active. `on` enables consultation with delegation off,
-and `off` silences it while keeping the saved models. One to three entries validate independently, and
+and `off` silences it while keeping the saved models. One to four entries validate independently, and
 an unusable entry disables only its own consultation.
 
 `consult_advisor` launches one child per configured valid advisor through the public `pi-subagents`
@@ -155,7 +155,7 @@ tool still exists and nothing on the Pi side disables it. On 2026-11-28, against
 `reader-antigravity-acp` created a file with `write_to_file`, and the same child, given this rule,
 refused that step and wrote nothing, verified on disk.
 
-One pending call per tool: three Advisors plus the reader, at most four children. Abort, branch
+One pending call per tool: four Advisors plus the reader, at most five children. Abort, branch
 changes, shutdown, and detected settings changes cancel the extension-owned group, never host-owned
 role subagents. No retry is issued automatically: a failed consultation reports a closed reason and
 waits for the main agent. Local timeouts do not cap external generation or cost. Partial results keep

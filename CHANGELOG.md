@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Configure an optional fourth Advisor in `/delegate` or with `/delegate advisor 4 model PROVIDER/MODEL`.
+  Each consultation sends the same context to one more model when that entry is valid. The two tools
+  can now run up to five children together: four Advisors and the ContextShunt reader.
+- Back up settings before downgrading. With four entries, `0.42.0` sees only Advisor 1 or leaves
+  Advisors off if any entry uses `providerExtension`. Saving there can discard the other entries.
+  A hand-written main policy containing four Advisors fails validation on `0.42.0`.
+
 ## 0.42.0 - 2026-12-15
 
 ### Changed

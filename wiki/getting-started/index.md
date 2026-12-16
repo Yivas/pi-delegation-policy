@@ -67,7 +67,7 @@ diagnose it.
 
 ## 4. Enable the Advisor when you want it
 
-Configure **Advisor 1** and optional **Advisor 2** and **Advisor 3** in `/delegate`, then select
+Configure **Advisor 1** in `/delegate`, add up to three more Advisors if needed, then select
 **Advisor mode**. The default mode is `with-delegation`, so a configured Advisor is consulted while
 delegation is active. Selecting `on` keeps consultation with delegation `off`, which shows as
 `D:OFF A:ON`.

@@ -62,12 +62,12 @@ Advisor configuration also works without the panel:
 /delegate advisor level model off|standard|strict|guard|default
 /delegate advisor context composed|manual|default
 /delegate advisor context global composed|manual|default
-/delegate advisor 1|2|3 model PROVIDER/MODEL
-/delegate advisor 1|2|3 model remove
-/delegate advisor 1|2|3 model inherit
+/delegate advisor 1|2|3|4 model PROVIDER/MODEL
+/delegate advisor 1|2|3|4 model remove
+/delegate advisor 1|2|3|4 model inherit
 ```
 
-Entries fill in order: configure entry 1 before entry 2, and entry 2 before entry 3. Removing entry 1
+Configure entries in order from 1 to 4, without gaps. Removing entry 1
 removes all; removing a later entry moves the next one up with its profile. `model inherit` returns
 the whole list to global inheritance; an explicit list replaces every entry. Advisor thinking has no
 command: `/delegate advisor N thinking` only reports that it is automatic.
@@ -123,7 +123,7 @@ launch** (`role` or `tool`), **Advisor nudge** (`standard`, `strict`, `guard` or
 **Advisor nudge** reads for example `Advisor nudge  standard`, `Advisor nudge  strict · session` when
 this conversation set it, or `Invalid · standard` when its file cannot be read, because the level then
 falls back to `standard` and stays active. **Advisor 2** appears once Advisor 1 exists and
-**Advisor 3** once Advisor 2 exists. Choosing an `anthropic` model in one of them asks for its
+each subsequent row appears after you configure the preceding one, up to **Advisor 4**. Choosing an `anthropic` model in one of them asks for its
 profile, **Standard** or **Anthropic auth**, and the row shows `· Anthropic auth` when the opt-in
 is set. A model whose provider an extension supplies asks for its provider extension instead, and
 the row shows `· <package> <version>` once admitted. Advisor thinking has no row: role launch lets the main agent choose it per run, and tool

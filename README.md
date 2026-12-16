@@ -62,7 +62,7 @@ Thinking is unset by default, or a fixed level, or an inclusive range. Advisor t
 
 ## Advisor
 
-Advisor is optional and has no model until you configure one. Its mode defaults to `with-delegation`, `on` keeps consultation with delegation off, and `off` silences it while keeping the saved models. Each of the three slots takes an exact model, and every valid entry gets the same context.
+Advisor is optional and has no model until you configure one. Its mode defaults to `with-delegation`, `on` keeps consultation with delegation off, and `off` silences it while keeping the saved models. Each of the four slots takes an exact model, and every valid entry gets the same context.
 
 - **`tool` launch** (the default): `consult_advisor()` needs no arguments, because the host writes the context from what it observed, and launches one child per advisor in parallel. It needs a stable `pi-subagents` SemVer `>=0.76.1`.
 - **`role` launch**: the main agent launches every valid advisor in one background subagent call,
@@ -91,9 +91,9 @@ ContextShunt is a separate opt-in layer, off by default. `observe` records what 
 /delegate advisor level model off|standard|strict|guard|default  Set the level for this main model
 /delegate advisor context composed|manual|default  Set the context mode for this branch
 /delegate advisor context global composed|manual|default  Set it for every session
-/delegate advisor 1|2|3 model PROVIDER/MODEL   Configure an entry
-/delegate advisor 1|2|3 model inherit          Return every entry to inheritance
-/delegate advisor 1|2|3 model remove           Remove an entry
+/delegate advisor 1|2|3|4 model PROVIDER/MODEL   Configure an entry
+/delegate advisor 1|2|3|4 model inherit          Return every entry to inheritance
+/delegate advisor 1|2|3|4 model remove           Remove an entry
 /delegate advisor threads status|recover|reset  Inspect, recover or reset threads
 /delegate visual-design 2|3 PROVIDER/MODEL    Add a Visual Design entry
 /delegate writing [2|3] PROVIDER/MODEL        Add a Writing entry
