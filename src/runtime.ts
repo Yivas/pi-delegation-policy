@@ -86,7 +86,9 @@ import {
 import {
   type AdvisorSetting,
   MODEL_ROLES,
-  OPTIONAL_ROLE_ENTRY_KEYS,
+  LAUNCH_ENTRY_KEYS,
+  optionalRoleEntryKeys,
+  VISUAL_SPECIALIST_FAMILIES,
   ROLE_LABELS,
   type EffectiveDelegateState,
   type GlobalDefaults,
@@ -300,6 +302,9 @@ export function thinkingSatisfiable(
  */
 export function isOptionalEntryModelUsable(state: RuntimeState, key: ModelConfigKey): boolean {
   const status = state.modelStatuses.get(key);
+  if (key.startsWith("imageAnalysis"))
+    return status?.kind === "available" && status.model.input?.includes("image") === true;
+  if (key.startsWith("design3d")) return status?.kind === "available";
   return status === undefined || status.kind === "available";
 }
 
@@ -311,9 +316,11 @@ export function isOptionalEntryModelUsable(state: RuntimeState, key: ModelConfig
  */
 export function isAdvertisedOptionalEntry(state: RuntimeState, key: ModelConfigKey): boolean {
   const status = state.modelStatuses.get(key);
-  if (status === undefined) return true;
+  if (!isOptionalEntryModelUsable(state, key)) return false;
   return (
-    status.kind === "available" && thinkingSatisfiable(status.model, state.effective.thinking[key])
+    status === undefined ||
+    (status.kind === "available" &&
+      thinkingSatisfiable(status.model, state.effective.thinking[key]))
   );
 }
 
@@ -595,6 +602,19 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
     state.roleEntries,
     state.legacyVision,
   );
+  for (const family of VISUAL_SPECIALIST_FAMILIES) {
+    const setting = state.visualSpecialists?.[family];
+    if (!setting?.enabled) continue;
+    for (const [index, key] of optionalRoleEntryKeys(family).entries()) {
+      const entry = setting.entries[index];
+      if (!entry) continue;
+      state.effective[key] = { provider: entry.provider, model: entry.model };
+      if (entry.thinking) state.effective.thinking[key] = entry.thinking;
+      state.effective.source.thinking[key] = state.visualSpecialistsOverrides?.[family]?.entries
+        ? "session"
+        : "global";
+    }
+  }
   state.modelStatuses.clear();
   // A version read in an earlier pass describes an install that may be gone: the status line must
   // report this pass or nothing, never a stale number beside a real error.
@@ -684,7 +704,7 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
       `${ROLE_LABELS[repeated.key]} entry ${repeated.index} repeats ${repeated.provider}/${repeated.model} and was ignored.`,
     );
   }
-  for (const key of OPTIONAL_ROLE_ENTRY_KEYS) {
+  for (const key of LAUNCH_ENTRY_KEYS) {
     const reference = state.effective[key];
     if (!reference) continue;
     const status = validateModelReference(ctx, reference);
@@ -704,6 +724,13 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
     }
     // Image analysis needs a model that can see. A text-only entry still serves presentation edits,
     // so this is a warning about that half of the role, never a refusal.
+    if (
+      key.startsWith("imageAnalysis") &&
+      status.kind === "available" &&
+      !status.model.input?.includes("image")
+    ) {
+      state.roleWarnings.push(`${ROLE_LABELS[key]} requires confirmed image input.`);
+    }
     if (key.startsWith("uiDesign") && status.kind === "available") {
       const input = status.model.input as readonly string[] | undefined;
       if (Array.isArray(input) && !input.includes("image")) {
@@ -714,6 +741,16 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
     }
   }
 
+  for (const family of VISUAL_SPECIALIST_FAMILIES) {
+    if (
+      state.visualSpecialists?.[family].enabled &&
+      !optionalRoleEntryKeys(family).some(
+        (key) => state.effective[key] && isAdvertisedOptionalEntry(state, key),
+      )
+    ) {
+      state.roleWarnings.push(`${ROLE_LABELS[family]} is on but has no usable model.`);
+    }
+  }
   const readerDiagnostic = readerRoleDiagnostic(state);
   if (readerDiagnostic) state.runtimeErrors.push(readerDiagnostic);
 }
@@ -733,7 +770,7 @@ function resolveProviderProfiles(ctx: ExtensionContext, state: RuntimeState): vo
       configured: true,
     });
     if (located.ok) continue;
-    const roles = [...MODEL_ROLES, ...OPTIONAL_ROLE_ENTRY_KEYS]
+    const roles = [...MODEL_ROLES, ...LAUNCH_ENTRY_KEYS]
       .filter((key) => state.effective[key]?.provider === reviewed.provider)
       .map((key) => ROLE_LABELS[key]);
     if (roles.length)

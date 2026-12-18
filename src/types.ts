@@ -74,7 +74,7 @@ export function optionalRoleEntryKeys(
     return VISUAL_SPECIALIST_ENTRY_KEYS.filter((key) => key.startsWith(family));
   return OPTIONAL_ROLE_ENTRY_KEYS.filter((key) => key.startsWith(family));
 }
-export type ModelConfigKey = ModelRole | OptionalRoleEntryKey | "advisor";
+export type ModelConfigKey = ModelRole | LaunchEntryKey | "advisor";
 export const ROLE_LABELS: Record<ModelConfigKey | VisualSpecialistEntryKey, string> = {
   small: "Small",
   medium: "Medium",
@@ -208,7 +208,7 @@ export type EffectiveContextShunt = {
   suspended: boolean;
   source: Record<keyof Required<ContextShuntSettings>, ValueSource>;
 };
-export type EffectiveDelegateState = {
+export type EffectiveDelegateState = Partial<Record<VisualSpecialistEntryKey, ModelRef>> & {
   intensity: Intensity;
   preference: Preference;
   small?: OrdinaryRoleSetting;
