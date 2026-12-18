@@ -11,7 +11,13 @@ import {
   isRoleDisabled,
   type RuntimeState,
 } from "./runtime.ts";
-import { OPTIONAL_ROLE_FAMILIES, optionalRoleEntryKeys, ROLE_LABELS } from "./types.ts";
+import {
+  OPTIONAL_ROLE_FAMILIES,
+  VISUAL_SPECIALIST_FAMILIES,
+  LAUNCH_ENTRY_KEYS,
+  optionalRoleEntryKeys,
+  ROLE_LABELS,
+} from "./types.ts";
 import { advisorFiltered } from "./advisor-filter-mode.ts";
 import type { AdvisorContextMode } from "./advisor-level.ts";
 import type { ImageReadRoutingMode } from "./image-read-routing-mode.ts";
@@ -21,8 +27,8 @@ import type {
   ModelConfigKey,
   ModelRef,
   ModelRole,
-  OptionalRoleEntryKey,
-  OptionalRoleFamily,
+  LaunchEntryKey,
+  RoleFamily,
   Preference,
   ThinkingPolicy,
 } from "./types.ts";
@@ -115,7 +121,9 @@ const OPTIONAL_ROLE_ROUTING_ORCHESTRATOR =
 const CHILD_BRIEF_POLICY = `Write each child's brief before launching it: bounded outcome and owner; decided context and invariants; scope, permissions and exclusions; verification and acceptance; return format and destination; stop and ask conditions. An unresolved decision stays a question the child may answer, never a settled invariant. Forbid edits during a review or search, implementation during a plan, and changes outside the scope. Tests establish named expected behaviors, not a coverage count. Apply this to host workers and reviewers: an agent name does not stand in for the model role or grant permission. A child sees only the brief: if the answer depends on a file or an image, name its path, because nothing you did not write travels with the launch. A missing heading alone never blocks a launch; ask only when a material decision or authorization cannot be inferred from the session.`;
 
 /** One short emphasis and example per role family; only enabled roles are rendered. */
-const BRIEF_ROLE_EMPHASIS: Record<ModelRole | OptionalRoleFamily | "advisor", string> = {
+const BRIEF_ROLE_EMPHASIS: Record<ModelRole | RoleFamily | "advisor", string> = {
+  imageAnalysis: `image analysis only. "Read shots/home.png, list clipped controls and note what you cannot verify. Do not edit files."`,
+  design3d: `3D objects and scenes. "Adjust the key light in studio.blend and check a new render. Leave the geometry unchanged."`,
   small: `defined execution. "Add SameSite=Lax in session.ts; keep expiry; return the patch and the attribute test; stop if expiry must change."`,
   medium: `the open question the child must resolve. "Compare the three stores and recommend one; return the trade-offs and the files each step touches; do not change the public API."`,
   large: `unconverged work: failure evidence, hypotheses tested, stop condition. "Diagnose the contradictory failures in both modules; return the cause and the smallest fix; stop before editing."`,
@@ -126,22 +134,27 @@ const BRIEF_ROLE_EMPHASIS: Record<ModelRole | OptionalRoleFamily | "advisor", st
 
 function childBriefPolicy(
   enabled: readonly ModelRole[],
-  optional: readonly OptionalRoleEntryKey[],
+  optional: readonly LaunchEntryKey[],
   advisor: boolean,
+  separateAnalysis: boolean,
 ): string {
   // One line per family: the entries of a family share their brief, so three entries do not print
   // the same emphasis three times.
-  const families = OPTIONAL_ROLE_FAMILIES.filter((family) =>
+  const families = [...OPTIONAL_ROLE_FAMILIES, ...VISUAL_SPECIALIST_FAMILIES].filter((family) =>
     optional.some((key) => key.startsWith(family)),
   );
-  const keys: Array<ModelRole | OptionalRoleFamily | "advisor"> = [
+  const keys: Array<ModelRole | RoleFamily | "advisor"> = [
     ...enabled,
     ...families,
     ...(advisor ? (["advisor"] as const) : []),
   ];
   return [
     CHILD_BRIEF_POLICY,
-    ...keys.map((key) => `- ${ROLE_LABELS[key]}: ${BRIEF_ROLE_EMPHASIS[key]}`),
+    ...keys.map((key) =>
+      key === "uiDesign" && separateAnalysis
+        ? `- Visual Design: presentation edits. Name the files and the target appearance. Verify only the requested changes.`
+        : `- ${ROLE_LABELS[key]}: ${BRIEF_ROLE_EMPHASIS[key]}`,
+    ),
   ].join("\n");
 }
 
@@ -176,8 +189,7 @@ function advisorCapabilityText(state: RuntimeState, slot: number): string {
 function noImageCapableRoleEverywhere(state: RuntimeState, advisorEnabled: boolean): boolean {
   const keys: ModelConfigKey[] = [
     ...enabledOrdinaryRoles(state.effective),
-    ...optionalRoleEntryKeys("uiDesign").filter((key) => state.effective[key] !== undefined),
-    ...optionalRoleEntryKeys("writing").filter((key) => state.effective[key] !== undefined),
+    ...LAUNCH_ENTRY_KEYS.filter((key) => state.effective[key] !== undefined),
   ];
   const readings = keys.map((key) => capabilityText(state, key));
   if (advisorEnabled)
@@ -567,19 +579,45 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   const restrictions = advisorEnabled ? USER_RESTRICTIONS : DELEGATION_RESTRICTIONS;
   // One paragraph and one line per configured entry; an unconfigured family leaves no trace, and an
   // entry whose model is not available is left out because the launch check refuses it.
-  const entryKeys = (family: OptionalRoleFamily) =>
+  const entryKeys = (family: RoleFamily) =>
     optionalRoleEntryKeys(family).filter(
       (key) => effective[key] !== undefined && isAdvertisedOptionalEntry(state, key),
     );
   const visualEntries = entryKeys("uiDesign");
   const writingEntries = entryKeys("writing");
+  const visionEntries = entryKeys("imageAnalysis");
+  const sceneEntries = entryKeys("design3d");
+  const separateAnalysis = state.visualSpecialists?.imageAnalysis.enabled === true;
+  const optionalEntries = [...visualEntries, ...visionEntries, ...sceneEntries, ...writingEntries];
+  const designRule = separateAnalysis
+    ? "Visual Design: use the first suitable model for presentation edits, including layout, typography and styling. Name the files to edit. It can compare a reference and verify its own edits only with confirmed image input. It does not own standalone image analysis."
+    : visualDesignPolicy(imageReadRouting);
   const optionalRules = [
     ...(visualEntries.length
       ? [
-          `${visualDesignPolicy(imageReadRouting)} ${orchestrator ? OPTIONAL_ROLE_ROUTING_ORCHESTRATOR : OPTIONAL_ROLE_ROUTING_LEGACY}`,
+          `${designRule} ${orchestrator ? OPTIONAL_ROLE_ROUTING_ORCHESTRATOR : OPTIONAL_ROLE_ROUTING_LEGACY}`,
         ]
       : []),
-    ...(writingEntries.length ? [writingPolicy(imageReadRouting)] : []),
+    ...(separateAnalysis
+      ? [
+          visionEntries.length
+            ? `Vision: ${imageReadRouting === "on" ? "Route standalone image analysis to the first suitable Vision entry." : "The main agent may open an image itself. Use the first suitable Vision entry for any standalone image analysis you delegate."} Name every image path, including renders. Ask for observations separately from inferences and unreadable details. Do not edit files.`
+            : "Standalone image analysis has no usable specialist. Inspect images yourself only if you can see them, otherwise report the limitation. Do not substitute another role.",
+        ]
+      : []),
+    ...(sceneEntries.length
+      ? [
+          "3D Design: use the first suitable entry to create or edit 3D geometry, materials, lighting or scene composition. Name the permitted files, required tools and verification. A reference image or checking the resulting render stays part of that job. Require confirmed image input for those steps. Report missing capabilities before delegating. This choice grants no extra permissions.",
+        ]
+      : []),
+    ...(visionEntries.length || sceneEntries.length
+      ? [
+          "Choose specialists by the requested result, not by price. Use the role and slot name when several roles share a model.",
+        ]
+      : []),
+    ...(writingEntries.length
+      ? [separateAnalysis ? WRITING_POLICY : writingPolicy(imageReadRouting)]
+      : []),
   ];
   const optional = optionalRules.length ? `\n\n${optionalRules.join("\n\n")}` : "";
   const roleLines = enabled
@@ -587,7 +625,7 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
       roleLine(roleName(role), effective[role] as ModelRef, roleThinking(effective.thinking[role])),
     )
     .join("\n");
-  const optionalRoleLines = [...visualEntries, ...writingEntries]
+  const optionalRoleLines = optionalEntries
     .map(
       (key) =>
         `\n${roleLine(ROLE_LABELS[key], effective[key] as ModelRef, roleThinking(effective.thinking[key]))}`,
@@ -597,11 +635,14 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   // that sees and one that does not is decidable at a glance and says nothing it cannot prove. It
   // lists every model the configuration holds, including an entry this policy would not launch: the
   // line is a fact about the models, not about one launch.
-  const entryKeysOf = (family: OptionalRoleFamily) =>
+  const entryKeysOf = (family: RoleFamily) =>
     optionalRoleEntryKeys(family).filter((key) => effective[key] !== undefined);
   const capabilityLine = `Model input (as the host registry reports it): ${[
     ...enabled.map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
     ...entryKeysOf("uiDesign").map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
+    ...[...visionEntries, ...sceneEntries].map(
+      (key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`,
+    ),
     ...entryKeysOf("writing").map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
     ...(advisorEnabled
       ? effective.advisors.map(
@@ -612,11 +653,11 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   // A fact, not a step: with nothing that can open an image, no rule could fix it, and it must be said
   // even when no optional role is configured at all.
   const imageFact = noImageCapableRoleEverywhere(state, advisorEnabled)
-    ? `\n\nNo configured role accepts image input, so image work cannot be delegated until you configure Visual Design with a model that reads images.`
+    ? `\n\nNo configured role accepts image input, so image work cannot be delegated until you configure ${separateAnalysis ? "Vision" : "Visual Design"} with a model that reads images.`
     : "";
   const enabledLine = `Enabled ordinary roles: ${enabled.map(roleName).join(", ")}.${disabled.length ? ` Disabled ordinary roles: ${disabled.map(roleName).join(", ")}.` : ""}`;
-  const optionalLine = [...visualEntries, ...writingEntries].length
-    ? `Optional roles: ${[...visualEntries, ...writingEntries].map((key) => ROLE_LABELS[key]).join(", ")}.`
+  const optionalLine = optionalEntries.length
+    ? `Optional roles: ${optionalEntries.map((key) => ROLE_LABELS[key]).join(", ")}.`
     : "";
 
   return `<delegation_policy>
@@ -633,7 +674,7 @@ Model preference: ${effective.preference}. ${preferenceGuidance(effective.prefer
 ${capabilityLine}${optional}${imageFact}
 
 Child briefs:
-${childBriefPolicy(enabled, [...visualEntries, ...writingEntries], advisorEnabled)}
+${childBriefPolicy(enabled, optionalEntries, advisorEnabled, separateAnalysis)}
 
 Launch:
 ${launchPolicy(correction)}

@@ -878,6 +878,39 @@ test("a sidecar entry survives the reload that status and the policy block read"
   });
 });
 
+test("visual roles follow the deliverable and an unavailable Vision never redirects analysis", () => {
+  const mesh = { provider: "example", model: "mesh" };
+  const eye = { ...model(uiDesignImage), input: ["text", "image"] } as TestModel;
+  const ctx = context({
+    availableModels: [model(small), model(medium), model(large), model(uiDesign), eye, model(mesh)],
+  });
+  for (const enabled of [false, true])
+    for (const scene of [false, true])
+      for (const mode of ["on", "off"] as const) {
+        const state = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+        state.imageReadRouting = mode;
+        state.visualSpecialists = {
+          imageAnalysis: { enabled, entries: [mesh, small, uiDesignImage] },
+          design3d: { enabled: scene, entries: [mesh] },
+        };
+        validateRuntime(ctx, state);
+        const text = buildDelegationPolicy(state) ?? "";
+        assert.equal(text.includes("Vision 3: exact model"), enabled);
+        assert.equal(text.includes("3D Design: exact model"), scene);
+        assert.equal(text.includes("3D geometry"), scene);
+        assert.equal(text.includes("does not own standalone image analysis"), enabled);
+        assert.equal(text.includes("Route standalone image analysis"), enabled && mode === "on");
+        assert.doesNotMatch(text, /Vision: exact model/);
+        state.visualSpecialists.imageAnalysis.entries = [];
+        validateRuntime(ctx, state);
+        assert.equal(
+          (buildDelegationPolicy(state) ?? "").includes("no usable specialist"),
+          enabled,
+        );
+        assert.equal(statusText(state).includes("vision-mode=on (no usable model)"), enabled);
+      }
+});
+
 test("image read routing switches the Visual Design and Writing text in normal and orchestrator", () => {
   const writer = { provider: "example", model: "writer" };
   const visualOff =
@@ -1336,7 +1369,7 @@ test("an entry command refuses a branch override instead of writing it to the si
   });
 });
 
-test("the retired vision command names the merge and writes nothing", async () => {
+test("specialist commands preserve three independent slots and never change legacy roles", async () => {
   await withAgentDirectory(async (directory) => {
     const path = getGlobalConfigPath(directory);
     await writeConfig(path, { ...defaults, intensity: "normal" });
@@ -1356,20 +1389,50 @@ test("the retired vision command names the merge and writes nothing", async () =
       appendEntry: () => undefined,
     };
     piDelegationPolicy(pi as never);
-    // The command is refused at the parse: it is not a family any more, so it cannot be an entry.
-    assert.deepEqual(parseCommand("vision 2 eyes/vision-two"), { kind: "legacy-vision" });
+    assert.deepEqual(parseCommand("vision 2 eyes/vision-two"), {
+      kind: "specialist-entry",
+      family: "imageAnalysis",
+      index: 1,
+      value: "eyes/vision-two",
+    });
     const notices: string[] = [];
     const commandContext = context();
     commandContext.ui.notify = (message: string) => notices.push(message);
 
     await commands.get("delegate")!.handler("vision 2 eyes/vision-two", commandContext);
 
-    assert.match(notices.join("\n"), /Vision merged into Visual Design/);
-    assert.doesNotMatch(notices.join("\n"), /set to eyes\/vision-two/);
+    assert.match(notices.join("\n"), /in order/);
+    const run = (args: string) => commands.get("delegate")!.handler(args, commandContext);
+    for (const name of ["vision", "3d-design"]) {
+      await run(`${name} eyes/Model low`);
+      await run(`${name} 2 eyes/second low..high`);
+      await run(`${name} 3 eyes/third`);
+      assert.equal(parseCommand(`${name} 4 eyes/fourth`).kind, "invalid");
+      assert.equal(parseCommand(`${name} 2 eyes/other high..low`).kind, "invalid");
+      await run(`${name} 3 eyes/Model`);
+      assert.match(notices.at(-1) ?? "", /already configured/);
+      await run(name);
+      assert.ok(notices.at(-1)?.includes(`${name}-mode=off`));
+      await run(`${name} on`);
+      assert.ok(notices.at(-1)?.includes(`${name}-mode=on`));
+      await run(`${name} off`);
+      assert.ok(notices.at(-1)?.includes(`${name}-3=eyes/third`));
+    }
+    const loaded = await loadRuntime(commandContext);
+    for (const family of ["imageAnalysis", "design3d"] as const) {
+      assert.deepEqual(loaded.visualSpecialists?.[family], {
+        enabled: false,
+        entries: [
+          { provider: "eyes", model: "Model", thinking: { level: "low" } },
+          { provider: "eyes", model: "second", thinking: { min: "low", max: "high" } },
+          { provider: "eyes", model: "third" },
+        ],
+      });
+    }
     assert.equal(
       await readFile(getRoleEntriesPath(path), "utf8").catch(() => "absent"),
       "absent",
-      "the sidecar is never written by a command that names no family",
+      "specialist commands leave the older roles file alone",
     );
   });
 });
@@ -4782,6 +4845,7 @@ test("public package contents exclude private planning, tests, archives, and old
     "src/types.ts",
     "src/ui.ts",
     "src/vision-read.ts",
+    "src/visual-specialists.ts",
   ].sort();
   assert.deepEqual(files, expected);
 
