@@ -52,11 +52,9 @@ While delegation is active, every ordinary role needs an explicit decision: an e
 
 The policy weighs task fit and then picks the least costly enabled role that can meet the acceptance criteria. When none can, the work stays with the main agent. Preference (`efficient`, `standard`, `intensive`) only breaks ties between Small and Medium, and does nothing when either is disabled.
 
-Visual Design and Writing are optional, hold up to three models each, and stay outside the cheapest-role comparison. Visual Design covers image analysis, presentation edits and the visual check of a result, so the mandate decides whether the child reads or edits and the model's declared input decides whether it can see. A configured role adds a rule per family and a line per entry, and the block states which models the host reports as able to read images.
+Visual Design and Writing each take up to three models. The development version adds two independent lists of three in the **Visual** section of `/delegate`. Enable **Vision** to analyze images without editing them, or **3D Design** to model objects and edit scenes. Both start off. Turning either off keeps its models and thinking levels. Visual Design still handles presentation edits and checks its own results.
 
-Image read routing is a global setting, `off` by default, stored in `delegation-policy.image-read-routing.json` beside the delegation document. Configuring Visual Design does not enable it. With `off`, the policy offers image analysis only when the agent chooses to delegate it, the main agent may open an image itself, and the `read` nudge below does not fire. Select `on` in the **Image read routing** row of `/delegate` and save as defaults to route image analysis to Visual Design and restore the automatic nudge.
-
-With image read routing `on`, an image the main agent opens itself with `read` is retained once while delegation is active and a usable Visual Design entry serves another model: the refusal names the first usable entry as `provider/model:LEVEL` and asks for a subagent call that hands it this exact path and what to extract. It is a nudge, not a barrier: only the `read` tool, only the extensions `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.tif` and `.tiff` (never `.svg`), one nudge per path per session, and the repeat passes when you asked the main agent to read it yourself or the Visual Design launch failed. Images that arrive any other way (pasted into the conversation, opened by a child, or through a tool this extension does not classify) are outside it.
+**Image read routing** is a separate global setting, `off` by default. Turn it on and save as defaults for a one-time `read` prompt per image path. It suggests Vision when enabled, otherwise Visual Design. If Vision has no usable image reader, the read passes without a substitute. See [image reads and settings](https://yivas.github.io/pi-delegation-policy/configuration/#image-reads-by-the-main-agent).
 
 Thinking is unset by default, or a fixed level, or an inclusive range. Advisor thinking is not a setting, and the level chosen for one run is never stored. The [configuration reference](https://yivas.github.io/pi-delegation-policy/configuration/#roles-and-validation) covers entries, sidecars, and validation.
 
@@ -96,6 +94,8 @@ ContextShunt is a separate opt-in layer, off by default. `observe` records what 
 /delegate advisor 1|2|3|4 model remove           Remove an entry
 /delegate advisor threads status|recover|reset  Inspect, recover or reset threads
 /delegate visual-design 2|3 PROVIDER/MODEL    Add a Visual Design entry
+/delegate vision [2|3] PROVIDER/MODEL        Set an image reader (development version)
+/delegate 3d-design [2|3] PROVIDER/MODEL     Set a 3D modeler (development version)
 /delegate writing [2|3] PROVIDER/MODEL        Add a Writing entry
 /delegate context off|observe|enforce|status   Set or inspect ContextShunt
 /delegate context allow TOKEN LINES BYTES     Approve the next blocked read once
@@ -107,7 +107,7 @@ Panel changes stay in a draft until **Apply to this conversation** (`A`), which 
 
 State lives under `~/.pi/agent`. The extension stores no credentials and no prompts.
 
-`delegation-policy.json` (schema 7) holds the intensity, the preference, the three ordinary roles, `uiDesign`, the thinking policies, and the ContextShunt configuration. Companions sit beside it: the Advisor pair, optional entries, provider admissions, launch correction, image read routing in `delegation-policy.image-read-routing.json`, and the private threads journal. Content-free events go to `delegation-policy.events.jsonl`.
+`delegation-policy.json` (schema 7 on disk) holds the intensity, the preference, the three ordinary roles, `uiDesign`, the thinking policies, and the ContextShunt configuration. Companions sit beside it: the Advisor pair, optional entries, Vision and 3D Design in `delegation-policy.visual-specialists.json`, provider admissions, launch correction, image read routing in `delegation-policy.image-read-routing.json`, and the private threads journal. Content-free events go to `delegation-policy.events.jsonl`.
 
 Loading never rewrites a file. [Persistence](https://yivas.github.io/pi-delegation-policy/configuration/#persistence-and-compatibility) lists the schemas each version reads and the downgrade steps.
 

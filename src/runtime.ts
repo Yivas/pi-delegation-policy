@@ -130,6 +130,7 @@ export type RuntimeState = {
   visualSpecialistsOverrides?: SessionVisualSpecialists;
   /** The visual-specialists sidecar was unreadable or invalid and was left in place. */
   visualSpecialistsInvalid?: boolean;
+  visualSpecialistsPresent?: boolean;
   /** A retired `vision` list the file still holds, kept so the merge survives re-validation. */
   legacyVision?: RoleEntry[];
   /** The branch snapshot that decides every session-scoped value; absent means none was written. */
@@ -297,8 +298,9 @@ export function thinkingSatisfiable(
 }
 
 /**
- * Whether an optional entry's model resolved to a usable status. An absent status means no validation
- * has run, so the entry is unverified rather than refused; a known non-available status cannot launch.
+ * Whether an optional entry's model resolved to a usable status. Vision and 3D Design require an
+ * available status. Vision also requires image input. The other families tolerate
+ * an absent status because no validation has run, though a known non-available status cannot launch.
  */
 export function isOptionalEntryModelUsable(state: RuntimeState, key: ModelConfigKey): boolean {
   const status = state.modelStatuses.get(key);
@@ -311,8 +313,9 @@ export function isOptionalEntryModelUsable(state: RuntimeState, key: ModelConfig
 /**
  * An optional entry is offered only while it could launch: a model that resolved to a non-available
  * status is refused by the launch check, and so is an entry whose own thinking policy its model cannot
- * honour, so the policy block and the allowed list must not name either as an exact launch. An absent
- * status means no validation has run, and the entry stays listed as unverified.
+ * honour, so the policy block and the allowed list must not name either as an exact launch. Vision
+ * and 3D Design require an available model. Vision also requires image input. Other families
+ * stay listed as unverified until validation runs.
  */
 export function isAdvertisedOptionalEntry(state: RuntimeState, key: ModelConfigKey): boolean {
   const status = state.modelStatuses.get(key);
@@ -508,6 +511,7 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
     visualSpecialists,
     visualSpecialistsOverrides,
     visualSpecialistsInvalid: visualSpecialistsFile.invalid,
+    visualSpecialistsPresent: visualSpecialistsFile.present,
     legacyVision: roleFiles.legacyVision,
     sessionOverrides: overrides,
     sidecarFiles: {

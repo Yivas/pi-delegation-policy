@@ -3667,7 +3667,14 @@ export class DelegatePanel implements Component, Focusable {
     const policy = isEntryField(field)
       ? this.entryList(field)?.thinking
       : this.thinkingSetting(this.draft, THINKING_FIELD_KEYS[field]);
-    if (policy === undefined) return 0;
+    if (policy === undefined) {
+      if (!isEntryField(field)) return 0;
+      const family = entryFamilyOf(field);
+      const fromSession = isSpecialist(family)
+        ? this.stagedSpecialists[family]?.entries
+        : this.stagedOverrides().roleEntries?.[family];
+      return fromSession ? 1 : 0;
+    }
     if (!policy) return 1;
     const choices = this.thinkingChoices(field);
     const wanted: ThinkingAction = "level" in policy ? "fixed" : "range";

@@ -429,6 +429,7 @@ function adoptRuntime(state: RuntimeState, refreshed: RuntimeState): void {
   state.visualSpecialists = refreshed.visualSpecialists;
   state.visualSpecialistsOverrides = refreshed.visualSpecialistsOverrides;
   state.visualSpecialistsInvalid = refreshed.visualSpecialistsInvalid;
+  state.visualSpecialistsPresent = refreshed.visualSpecialistsPresent;
   state.roleWarnings = refreshed.roleWarnings;
   state.sessionOverrides = refreshed.sessionOverrides;
   state.sidecarFiles = refreshed.sidecarFiles;

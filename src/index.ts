@@ -921,9 +921,11 @@ function specialistStatus(state: RuntimeState, family: VisualSpecialistFamily): 
   const source =
     local?.enabled !== undefined
       ? "session"
-      : state.sidecarFiles?.visualSpecialists[family].enabled
-        ? "global"
-        : "default";
+      : state.visualSpecialistsInvalid
+        ? "invalid"
+        : state.visualSpecialistsPresent
+          ? "global"
+          : "default";
   const slots =
     setting?.entries.map(
       (entry, i) =>
@@ -1216,14 +1218,15 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       cwd: string,
     ): { block: true; reason: string } | undefined => {
       try {
-        if (state === undefined) return undefined;
+        if (!state || state.imageReadRouting !== "on" || child || facts.kind !== "read")
+          return undefined;
         const decision = decideVisionRead({
           toolName: event.toolName,
-          path: facts.kind === "read" ? facts.path : undefined,
+          path: facts.path,
           cwd,
           platform: process.platform,
           delegationActive: state.effective.intensity !== "off" && !hasRuntimeError(state),
-          mode: state.imageReadRouting ?? "off",
+          mode: state.imageReadRouting,
           child,
           mainModel: state.mainModel,
           entries: visualEntries(state),

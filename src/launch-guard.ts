@@ -513,11 +513,23 @@ function correctModel(state: RuntimeState, stated: string): ModelCorrection {
   if (alias && "role" in alias) {
     const role = alias.role;
     const setting = state.effective[role];
-    if (!isRoleEnabled(setting))
+    if (!isRoleEnabled(setting)) {
+      const family = role.startsWith("imageAnalysis")
+        ? ("imageAnalysis" as const)
+        : role.startsWith("design3d")
+          ? ("design3d" as const)
+          : undefined;
       return {
         kind: "refused",
-        refusal: { code: "wrong-model", message: `role "${base}" is disabled` },
+        refusal: {
+          code: "wrong-model",
+          message:
+            family && state.visualSpecialists?.[family].enabled
+              ? `role "${base}" has no configured model`
+              : `role "${base}" is disabled`,
+        },
       };
+    }
     const status = state.modelStatuses.get(role);
     if (status?.kind !== "available" || !isOptionalEntryModelUsable(state, role))
       return {

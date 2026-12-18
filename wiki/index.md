@@ -32,7 +32,7 @@ The extension injects guidance only while an active configuration is valid. It c
 
 ## Start here
 
-These pages describe Version **0.43.0**.
+These pages describe Version **0.43.0**. Sections marked as development features cover the next release, including the separate Vision and 3D Design roles.
 
 - Requires Pi `0.87.1` or later (`>=0.87.1`).
 - Version `0.14.1` supports Pi `0.84.3` or later.

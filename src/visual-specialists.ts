@@ -18,8 +18,8 @@ import {
 
 /**
  * Vision and 3D Design live in their own versioned sidecar, with a switch and up to three ordered
- * entries each. The policy document keeps schema 10 and the roles sidecar keeps version 1, so a
- * 0.43.0 reader still parses its files and a save of theirs leaves this file untouched.
+ * entries each. The delegation file still uses schema 7 on disk and the roles file stays at
+ * version 1. Saving defaults with 0.43.0 leaves these settings untouched.
  */
 export const VISUAL_SPECIALISTS_SCHEMA_VERSION = 1;
 export const VISUAL_SPECIALISTS_SCOPE = "visual-specialists";
@@ -174,7 +174,7 @@ export type VisualSpecialistsSaveResult = "saved" | "unchanged" | "unknown-state
 
 /**
  * Write the switch and lists atomically. A state this reader cannot parse is preserved instead of
- * overwritten; a candidate it would reject is refused before touching the file. Turning a switch
+ * overwritten. Invalid settings are refused before writing the file. Turning a switch
  * off keeps its entries, and the empty default is represented by the absent file.
  */
 export async function writeVisualSpecialists(

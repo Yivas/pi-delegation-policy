@@ -82,6 +82,7 @@ import {
 } from "../src/advisor-level.ts";
 import {
   SESSION_OVERRIDES_ENTRY_TYPE,
+  SESSION_OVERRIDES_SCHEMA_VERSION,
   VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
 } from "../src/session-overrides.ts";
 import { readProviderAdmissions, writeProviderAdmissions } from "../src/provider-admissions.ts";
@@ -1436,7 +1437,7 @@ test("specialist commands preserve three independent slots and never change lega
       await run(`${name} 3 eyes/Model`);
       assert.match(notices.at(-1) ?? "", /already configured/);
       await run(name);
-      assert.ok(notices.at(-1)?.includes(`${name}-mode=off`));
+      assert.ok(notices.at(-1)?.includes(`${name}-mode=off (global)`));
       await run(`${name} on`);
       assert.ok(notices.at(-1)?.includes(`${name}-mode=on`));
       await run(`${name} off`);
@@ -2452,6 +2453,7 @@ function createPanelHarness(
     onRecoverContinuity?: DelegatePanelOptions["onRecoverContinuity"];
     onResetContinuity?: DelegatePanelOptions["onResetContinuity"];
     roleEntries?: DelegatePanelOptions["roleEntries"];
+    overrides?: DelegatePanelOptions["overrides"];
     onSaveRoleEntries?: DelegatePanelOptions["onSaveRoleEntries"];
     advisorRead?: DelegatePanelOptions["advisorRead"];
     onSaveAdvisorRead?: DelegatePanelOptions["onSaveAdvisorRead"];
@@ -2493,6 +2495,7 @@ function createPanelHarness(
     onRecoverContinuity: options.onRecoverContinuity,
     onResetContinuity: options.onResetContinuity,
     roleEntries: options.roleEntries,
+    overrides: options.overrides,
     onSaveRoleEntries: options.onSaveRoleEntries,
     advisorRead: options.advisorRead,
     onSaveAdvisorRead: options.onSaveAdvisorRead,
@@ -7423,6 +7426,48 @@ test("changing an entry model keeps that entry's thinking policy", () => {
       resolve();
     }),
   );
+});
+
+test("an entry slot overridden on the branch without a level opens on Unset and keeps it", async () => {
+  const writes: BranchWrite[] = [];
+  const harness = createPanelHarness({
+    rows: 30,
+    roleEntries: {
+      uiDesign: [],
+      writing: [{ provider: "example", model: "writing-one", thinking: { level: "low" } }],
+    },
+    overrides: {
+      schemaVersion: SESSION_OVERRIDES_SCHEMA_VERSION,
+      roleEntries: { writing: [{ provider: "example", model: "writing-one" }] },
+    },
+    onApply: async (write) => {
+      writes.push(write);
+      return { kind: "applied" };
+    },
+  });
+  focusField(harness.panel, "writing");
+  sendKeys(harness.panel, "t");
+  const choices = harness.panel.render(120).join("\n");
+  assert.match(choices, /^> Unset for this session \(no policy\)/m);
+  assert.doesNotMatch(choices, /^> Use global default/m);
+  sendKeys(harness.panel, KEY_ENTER);
+  const row = harness.panel.render(120).join("\n");
+  assert.match(row, /^> Writing\s+example\/writing-one\b/m);
+  assert.doesNotMatch(row, /Writing\s+example\/writing-one · low/);
+
+  sendKeys(harness.panel, "t");
+  const reopened = harness.panel.render(120).join("\n");
+  assert.match(reopened, /^> Unset for this session \(no policy\)/m);
+  sendKeys(harness.panel, KEY_ENTER);
+  // A model change makes the draft dirty. Apply must not receive the global level either.
+  focusField(harness.panel, "writing");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, "a");
+  await new Promise((resolve) => setImmediate(resolve));
+  const entry = writes[0]?.overrides?.roleEntries?.writing?.[0];
+  assert.ok(entry);
+  assert.equal(entry.model !== "writing-one", true, "the model edit reached Apply");
+  assert.equal("thinking" in entry, false, "Apply left the slot without a level");
 });
 
 test("an Advisor on an admitted provider shows the reading flag it actually has", () => {

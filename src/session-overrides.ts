@@ -56,7 +56,7 @@ export type SessionOverrides = {
 /**
  * Vision and 3D Design branch state is its own versioned entry type. Adding these fields to
  * `SessionOverrides` schema 1 would make a 0.43.0 reader reject that whole entry and lose its
- * guard, launch and entry overrides; an unknown custom type is skipped instead.
+ * guard, launch and entry overrides. Older readers skip an unknown custom type instead.
  */
 export const VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE = "pi-delegation-policy:visual-specialists";
 export const VISUAL_SPECIALISTS_SESSION_SCHEMA_VERSION = 1;

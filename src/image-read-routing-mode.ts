@@ -7,13 +7,9 @@ import {
 } from "./config.ts";
 
 /**
- * Whether the policy and the image-read nudge route image analysis to Visual Design. `off` is the
- * default: the main agent may open an image itself and no read is retained. `on` restores the
- * routing the extension shipped in 0.41.1.
- *
- * The setting lives in its own versioned file because the schema-10 policy document rejects unknown
- * keys, so a new key there would need a schema bump for a global switch the panel edits. The
- * default stays off so configuring Visual Design is not enough to turn automatic routing on.
+ * This global switch controls the first-read prompt independently of the selected image reader.
+ * Vision handles analysis when enabled. Otherwise Visual Design retains its original role.
+ * Keeping the switch in its own file lets older versions read their existing preferences.
  */
 export const IMAGE_READ_ROUTING_MODES = ["off", "on"] as const;
 export type ImageReadRoutingMode = (typeof IMAGE_READ_ROUTING_MODES)[number];

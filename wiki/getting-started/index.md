@@ -9,7 +9,7 @@ description: Install pi-delegation-policy and reach a valid delegation status sa
 
 - Version `0.43.0` requires Pi `0.87.1` or later (`>=0.87.1`) and re-applies its marked policy block in the final provider payload.
 - Version `0.14.1` supports Pi `0.84.3` or later (`>=0.84.3`).
-- An authenticated Pi model in the current scope for every ordinary role you enable. Visual Design, Writing and Advisor are optional.
+- An authenticated Pi model in the current scope for every ordinary role you enable. Visual Design, Vision, 3D Design, Writing and Advisor are optional.
 
 ## 1. Install and reload
 
@@ -39,10 +39,11 @@ setting. Leave a **thinking** row unset to let the main agent choose a level for
 configure one fixed level or an inclusive range. The panel lists only the levels
 that role's model supports, and a configured level is validated locally when the policy is loaded.
 
-**Image read routing** is a global row that starts `off` and lives in
-`delegation-policy.image-read-routing.json`. Configuring Visual Design does not enable it. With `off`,
-the main agent may open an image itself and the first `read` of an image is not retained. Select `on`
-and save as defaults to route image analysis to Visual Design and restore the automatic `read` nudge.
+In the development version, open **Visual** in `/delegate`. Choose a model with image input for **Vision** or a model for **3D Design**. Fill the slots in order, up to three per role. **Extras** keeps the three Visual Design slots. Press `T` on a configured entry to set its thinking level, or use **Visual Design thinking** for the first Visual Design slot.
+
+Toggle **Enable Vision** or **Enable 3D Design** with Enter. Both start off and keep their lists when off. Apply to this conversation or save as defaults. Run `/delegate status` to check the selected models.
+
+**Image read routing** is independent and starts `off`. With `off`, the main agent can open images directly. To get a prompt on the first `read` of each image, choose `on` under **Guard** and save as defaults. This suggests Vision if enabled and Visual Design otherwise. The setting lives in `delegation-policy.image-read-routing.json`.
 
 Changes stay in a draft until **Apply to this conversation** (`A`); closing a modified draft asks whether to keep editing
 or discard. For `pi-subagents`, a delegated launch carries the selected base and level as

@@ -215,29 +215,24 @@ Advisor-only sessions carry no brief guidance.
 
 ## Visual Design and Writing
 
-Two optional specialists, neither of them an execution tier, and each holds up to three exact models
-called entries. Visual Design covers work whose result is judged by eye or lives in an image: image
-analysis of screenshots, rendered pages, UI captures, diagrams, charts and scanned pages, plus
-restyling, layout, spacing, typography, colour, component styling and matching a mock or a screenshot.
-The mandate decides the modality: analysis changes nothing, and editing applies only when the request
-asks for a change, may compare the target, and verifies a fresh capture. Writing exists for text other
-people will read: public prose, announcements, release notes, issues, documentation prose and
-interface microcopy, and it changes only the words. An image that has to be checked while editing is
-Visual Design work, not Writing work.
+Visual Design changes layout, spacing, typography and styling. Writing edits the words. Both accept up to three exact models each. Visual Design can compare an interface against a screenshot and check the result after editing.
 
-Neither family takes part in the cheapest-role comparison, which covers Small, Medium, and Large only:
-an entry is the model you chose, not a price to beat. With no entries a family leaves no trace in the
-injected block. With entries, the block carries one rule per family, one line per entry with its exact
+**Vision and 3D Design (development version)** each have three more slots. Choose by what you want back:
+
+- To identify defects in an existing render, use Vision. It reports what it sees without editing files.
+- To match a page to a screenshot, use Visual Design.
+- To edit geometry, materials or lighting and verify the resulting render, use 3D Design. The model needs the appropriate tools and image input if it must inspect a reference or render.
+
+Both switches start off. Filling a slot leaves its switch alone. Turning it off keeps the models and levels. A missing image reader with Vision enabled leaves analysis to the main agent if it can see the image. Visual Design handles standalone analysis only while Vision is off.
+
+The cheapest-role comparison applies only to Small, Medium and Large. With entries, the block carries one rule per family, one line per entry with its exact
 model and thinking policy, and one line stating what the host registry reports for each configured
 model: `text+image`, `text only`, or `unverified`. When nothing configured can read an image the block
 says so as a fact, so image work is not handed to a model that cannot see it.
 
 ### Image reads by the main agent
 
-While delegation is active and a usable Visual Design entry serves another model, the first `read` of
-an image by the main agent is refused once, and the refusal names the first usable entry as
-`provider/model:LEVEL`, this exact path and what to extract from it, so the read becomes a Visual
-Design launch. The name carries the entry's own thinking policy (a fixed level, or `LEVEL in min..max`
+**Image read routing** starts off. Turn it on separately to retain the first `read` of an image while delegation is active. The prompt names the first usable image reader in Vision if enabled, otherwise in Visual Design. It gives the model as `provider/model:LEVEL` and names the path. Only an explicit subagent call starts a child. The name carries the entry's own thinking policy (a fixed level, or `LEVEL in min..max`
 for a range) because it is the form a launch of that entry states. The second read of the same path
 passes.
 
@@ -252,19 +247,19 @@ It is a nudge, not a barrier, and it says what it does not cover:
   same image as `shots/a.png`), and no case on Windows, so `offset` and `limit` never make a second
   nudge. A branch move or a new session forgets the paths.
 - Only when it could do something: an entry counts when the host registry resolved it, its own
-  thinking policy is one its model can honour, the main model is not one of the configured Visual
-  Design entries, and delegation is on with its axis valid. Otherwise the read passes untouched, and so it
+  thinking policy is one its model can honour, its input includes images, the main model is outside the chosen list and delegation is valid and active. Otherwise the read passes untouched, and so it
   does when the decision itself fails.
 
-Repeat the same read when you asked the main agent to read the image yourself, or when the Visual
-Design launch failed: the repeat passes, because this is one nudge and not a rule of the guard.
+Repeat the same read if you asked the main agent to inspect it directly or the suggested launch failed.
 
 ### Entries
 
 Entries fill in order and never leave a gap, and [commands and status](/commands-and-status/) lists the
 exact forms.
 
-Entries are stored in `delegation-policy.roles.json` next to the delegation defaults, one ordered list
+Vision and 3D Design use `delegation-policy.visual-specialists.json` (version 1). Each family (`imageAnalysis`, `design3d`) has an `enabled` switch and an ordered `entries` list. A branch can override either field independently. An empty list means no models on that branch. Older versions ignore this file. The legacy `vision` key still feeds Visual Design only. It never turns Vision on.
+
+Visual Design and Writing use `delegation-policy.roles.json` next to the delegation defaults, one ordered list
 per family (`uiDesign`, `writing`), each entry an exact `provider`/`model` plus an optional
 thinking policy. A file written before Visual Design absorbed image reading still carries a `vision`
 list: it is read once, it supplies the family while that family holds nothing, and the next save writes
@@ -285,7 +280,8 @@ which also offers a row per entry (`Visual Design 2`, `Visual Design 3`, `Writin
 `Writing 3`). Each family's first row is always offered, so a family can be started from the
 panel, and the rest follow the one before them. In the panel those rows behave like every other row:
 **Apply** sets the family's whole list for this conversation only, **Use global default** drops it,
-and only **Save** writes the sidecar. Entry thinking stays in the file. `visual-design 1 …` is rejected because a slot number is only `2` or
+and only **Save** writes the sidecar. Press `T` on a configured entry to edit its thinking policy.
+**Apply** keeps that policy with the branch's list, and **Save** writes it to the sidecar. `visual-design 1 …` is rejected because a slot number is only `2` or
 `3`.
 
 ### Validation
@@ -735,10 +731,10 @@ before.
 While delegation is active, or while an Advisor is enabled, the launch check corrects three
 unambiguous cases instead of refusing them, and tells the agent what it applied. The three cases, and
 the refusals that remain, are listed under [launch check](/limits-and-privacy/#launch-check). Accepted
-role names are `small`, `medium`, `large`, `visual-design`, `ui-design`, `uidesign`, `advisor`,
-`advisor-1`, `advisor-2` and `advisor-3`, case-insensitive. The added level is the role's fixed level,
+role names are `small`, `medium`, `large`, `visual-design`, `ui-design`, `uidesign`, `writing`, `advisor`,
+`advisor-1`, `advisor-2` and `advisor-3`, case-insensitive, plus the development-version aliases `vision` and `3d-design`. The added level is the role's fixed level,
 the lowest supported level inside its range, or `medium` clamped to what the model supports when the
-role has no policy.
+role has no policy. Append `-2` or `-3` to `visual-design`, `ui-design` or `writing` to select another slot. `vision-2`, `vision-3`, `3d-design-2` and `3d-design-3` are the development-version slot aliases. If an exact model and level match several roles including a new specialist, use a role name such as `vision-2`.
 
 A test mode refuses those cases instead, which keeps the pre-correction behaviour for measurement.
 Set it in `/delegate`, on the **Launch correction** row. `correct` is the default, and `block` is the

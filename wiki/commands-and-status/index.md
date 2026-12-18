@@ -35,23 +35,22 @@ available. The editor requires TUI mode, while these arguments also work in othe
 | `/delegate visual-design 2\|3 PROVIDER/MODEL`                          | Set Visual Design entry 2 or 3; `remove` clears it.                       |
 | `/delegate writing [2\|3] PROVIDER/MODEL`                              | Set a Writing entry; `remove` clears it.                                  |
 
-Optional-role entries fill in order too, and the first Visual Design entry is edited in the panel
-because it shares the legacy `uiDesign` key in the delegation document. `/delegate vision` answers with
-the merge into Visual Design and writes nothing.
+**Vision and 3D Design (development version).** Each command below changes global defaults except a bare role name, which shows its effective settings. Replace the example references with models in your registry.
 
-The panel offers a row per entry too: `Visual Design 2`, `Visual Design 3`, `Writing`, `Writing 2` and
-`Writing 3`. Each row appears only once the entry before it is configured, resolves its model with the
-same searchable selector, and offers **Remove entry (global)** as its first choice, which closes the
-gap so the entry behind it moves up. These rows are global, not session settings, because the entry
-lists live in `delegation-policy.roles.json`; entry thinking is still edited in that file. Choosing a
-model the host reports as unable to read images still saves, and the panel says so at the moment of
-choosing: that entry serves presentation edits only. A slot number is only `2` or
-`3`, so `visual-design 1 …` is rejected: entry 1 is written without a number, and
-for Visual Design it is the panel's row. While the branch owns a family's first slot
-(`session.uiDesign`), every entry command for that family is refused rather than
-saved: the command writes the shared file, and a branch value would otherwise be persisted as the
-global default. `remove` clears the named entry and closes the gap, so the next entry moves up into
-that slot with its own thinking policy.
+```text
+/delegate vision example/reader low
+/delegate vision 2 example/second low..high
+/delegate vision 3 example/third
+/delegate vision on
+/delegate vision
+/delegate 3d-design example/modeler
+/delegate 3d-design on
+/delegate 3d-design off
+```
+
+Both commands accept the same forms. Omit the number for slot 1. Fill slots 2 and 3 in order. A model takes an optional fixed level or inclusive range. Omitting the level on replacement clears the old policy. Use `remove` instead of a model to close a gap. For example, `/delegate vision 2 remove` moves the third model and its level to slot 2. Turning a family off preserves the list. A session override takes precedence over a global command.
+
+In the panel, configure Visual Design under **Extras** and Vision and 3D Design under **Visual**. Press `T` on a configured entry to edit its level. The first Visual Design slot uses **Visual Design thinking** instead. **Apply** sets a list on this branch, **Use global default** restores the inherited list and **Save as defaults** promotes it. Visual Design slot 1 uses `uiDesign` in the main document. Its entry commands refuse to copy a session-only first model to global defaults.
 
 Advisor configuration also works without the panel:
 
@@ -89,10 +88,9 @@ write the session branch directly. **Reset to off** only changes the draft until
 
 ## 2. Edit the panel
 
-The settings are grouped in six sections, shown one at a time so the panel stays short: **Delegation**
+The panel shows seven sections one at a time: **Delegation**
 (intensity, preference and the three ordinary roles), **Extras** (Visual Design and Writing),
-**Context**, **Thinking**, **Advisors** and **Guard**. The line under the title names every section and
-brackets the current one. Under it, one line summarizes the effective intensity, the preference
+**Context**, **Thinking**, **Advisors**, **Visual** and **Guard**. The line under the title brackets the current section. Narrow terminals show just that section name. Under it, one line summarizes the effective intensity, the preference
 behavior and which ordinary roles are enabled. Each setting occupies one row with its effective value,
 the four actions sit on one bar under the list, and a single hint block explains the focused row or
 action and reports its built-in, global, and session sources.
@@ -139,7 +137,7 @@ a mode can act.
 It starts `off`, accepts `off (Default)` or `on`, is global only and is written by Save as defaults to
 `delegation-policy.image-read-routing.json`. With `off`, configuring Visual Design does not route image
 analysis to it and the first `read` of an image is not retained. With `on`, both the policy text and
-the `read` nudge treat Visual Design as the image-reading role.
+the `read` prompt select Vision if enabled and Visual Design otherwise. With Vision enabled but unavailable, the read passes and `/delegate status` explains why.
 
 The panel keeps one explicit draft:
 
@@ -233,7 +231,7 @@ launches=41 (Small 12, Medium 0, Large 4, Visual Design 0, Advisor 25)
 ```
 
 The source is `default`, `global`, or `session`. `image-read-routing=` reports the effective mode and
-whether Visual Design is `routed`, `configured-not-routed` or `not-configured`, so a configured role
+the selected family. `vision-mode=` and `3d-design-mode=` show whether each specialist is off, on or missing a usable model. With Vision off, Visual Design is `routed`, `configured-not-routed` or `not-configured`, so a configured role
 is not confused with one in use for image reading. The optional role tokens `ui-design=` and `advisor=`
 keep their order. `advisor=` repeats the first configured entry while `advisor-N=` reports each entry
 once with its profile and whether that profile reads, so a stored reading flag the slot cannot use is

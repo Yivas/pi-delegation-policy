@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Configure up to three Vision models and three 3D Design models independently of Visual Design
+- Switch either specialist off without losing its models or thinking levels
+- Press `T` on a configured specialist entry to choose a fixed level or range
+
+### Changed
+
+- Use `/delegate vision` to inspect Vision and `/delegate vision on` to enable it
+- Route standalone image analysis to Vision when enabled and keep Visual Design for presentation edits
+
 ## 0.43.0 - 2026-12-16
 
 ### Added

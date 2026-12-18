@@ -123,6 +123,51 @@ test("visual aliases bind a particular slot even when all families share a model
   assert.equal(inspectSubagentLaunch({ model: "vision-3" }, runtime).refusal?.code, "wrong-model");
 });
 
+test("a vision or 3D Design alias tells a missing slot from a disabled family", () => {
+  const on = state();
+  on.visualSpecialists = {
+    imageAnalysis: { enabled: true, entries: [] },
+    design3d: { enabled: true, entries: [] },
+  };
+  for (const alias of ["vision", "3d-design"] as const) {
+    const refused = inspectSubagentLaunch({ model: alias }, on);
+    assert.equal(refused.refusal?.code, "wrong-model", alias);
+    assert.match(refused.refusal?.message ?? "", /has no configured model/, alias);
+  }
+
+  const secondMissing = state();
+  secondMissing.visualSpecialists = {
+    imageAnalysis: { enabled: true, entries: [small] },
+    design3d: { enabled: true, entries: [large] },
+  };
+  secondMissing.effective.imageAnalysis = small;
+  secondMissing.effective.design3d = large;
+  secondMissing.modelStatuses.set("imageAnalysis", {
+    kind: "available",
+    model: { ...model(small), input: ["text", "image"] } as never,
+  });
+  secondMissing.modelStatuses.set("design3d", {
+    kind: "available",
+    model: model(large) as never,
+  });
+  for (const alias of ["vision-2", "3d-design-2"] as const) {
+    const refused = inspectSubagentLaunch({ model: alias }, secondMissing);
+    assert.equal(refused.refusal?.code, "wrong-model", alias);
+    assert.match(refused.refusal?.message ?? "", /has no configured model/, alias);
+  }
+
+  const off = state();
+  off.visualSpecialists = {
+    imageAnalysis: { enabled: false, entries: [] },
+    design3d: { enabled: false, entries: [] },
+  };
+  for (const alias of ["vision", "vision-2", "3d-design", "3d-design-2"] as const) {
+    const refused = inspectSubagentLaunch({ model: alias }, off);
+    assert.equal(refused.refusal?.code, "wrong-model", alias);
+    assert.match(refused.refusal?.message ?? "", /is disabled/, alias);
+  }
+});
+
 test("an Advisor child is refused when the call asks the host to branch the session", () => {
   // The Advisor answers from the brief the extension writes; a forked child would send the whole
   // conversation to its provider, so the promise that this never happens is enforced here.
