@@ -2948,6 +2948,7 @@ test("the delegate panel is responsive and exposes values with all sources", () 
         // The other groups are tabs: their names stay on screen while their rows wait.
         "Extras",
         "Advisors",
+        "Visual",
         "Guard",
       ]) {
         assert.match(rendered, new RegExp(label));
@@ -3114,7 +3115,7 @@ test("the delegate panel explains fields, enum choices, previews, and selected m
   sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN);
   assert.match(
     panel.render(100).join("\n"),
-    /Design, assets, and visual checks; reads images and edits presentation only/,
+    /Presentation edits and visual checks\. Handles standalone analysis when Vision is off\./,
   );
   sendKeys(panel, KEY_HOME);
   assert.match(panel.render(100).join("\n"), /When delegation is worth considering/);
@@ -4009,7 +4010,7 @@ test("the delegate editor stores image read routing on Save and the status reads
         sendKeys(component, KEY_ENTER);
         const picker = component.render(100).join("\n");
         assert.match(picker, /off \(Default\)/);
-        assert.match(picker, /on — route image analysis to Visual Design/);
+        assert.match(picker, /suggest Vision when enabled, otherwise Visual Design/);
         // off is first, so on is the second choice.
         sendKeys(component, KEY_DOWN, KEY_ENTER);
         assert.match(component.render(100).join("\n"), /^> Image read routing\s+on\s*$/m);
@@ -6392,9 +6393,80 @@ test("the panel shows one row per optional entry and hides the ones without thei
   assert.ok(fields().includes("writing"), "the Writing family is startable");
   assert.ok(!fields().includes("writing2"), "entry 2 waits for entry 1");
   assert.ok(!fields().includes("writing3"), "entry 3 waits for entry 2");
-  // Image reading merged into Visual Design, so no row of its own survives the merge.
-  for (const gone of ["vision", "vision2", "vision3"])
-    assert.ok(!fields().includes(gone), `no ${gone} row`);
+  for (const family of ["imageAnalysis", "design3d"]) {
+    assert.ok(fields().includes(family));
+    assert.ok(!fields().includes(`${family}2`));
+    assert.ok(!fields().includes(`${family}3`));
+  }
+});
+
+test("the editor applies all nine visual slots, promotes them and keeps models when switched off", async () => {
+  await withAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, { ...defaults, intensity: "normal" });
+    const branch: unknown[] = [];
+    const pi = {
+      appendEntry: (customType: string, data: unknown) =>
+        branch.push({ type: "custom", customType, data }),
+    } as never;
+    const availableModels = [small, medium, large, uiDesign].map((ref) => ({
+      ...model(ref),
+      input: ["text", "image"],
+    }));
+    const open = (runCustom: (panel: InteractiveComponent) => Promise<void>) =>
+      openDelegateEditor(context({ branch, availableModels, runCustom }), pi);
+    await open(async (panel) => {
+      for (const field of ["visionEnabled", "design3dEnabled"]) {
+        focusField(panel, field);
+        assert.match(panel.render(120).join("\n"), /^> Enable .*\s+off/m);
+        sendKeys(panel, KEY_ENTER);
+      }
+      for (const family of ["imageAnalysis", "design3d", "uiDesign"]) {
+        for (const [index, suffix] of ["", "2", "3"].entries()) {
+          if (family === "uiDesign" && !index) continue;
+          focusField(panel, family + suffix);
+          sendKeys(
+            panel,
+            KEY_ENTER,
+            KEY_HOME,
+            ...Array<string>(index + 2).fill(KEY_DOWN),
+            KEY_ENTER,
+          );
+          assert.match(panel.render(130).join("\n"), /^> .*example\//m);
+        }
+        sendKeys(panel, "t", KEY_HOME, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_HOME, KEY_ENTER);
+      }
+      sendKeys(panel, "a");
+    });
+    const global = await loadRuntime(context({ availableModels }));
+    assert.equal(global.visualSpecialists?.imageAnalysis.enabled, false);
+    const local = await loadRuntime(context({ availableModels, branch }));
+    for (const key of ["imageAnalysis3", "design3d3", "uiDesign3"] as const) {
+      assert.ok(local.effective[key], key);
+      assert.deepEqual(local.effective.thinking[key], { level: "off" });
+    }
+    await open(async (panel) => {
+      focusField(panel, "visionEnabled");
+      assert.match(panel.render(130).join("\n"), /Enable Vision\s+on/);
+      saveAsDefaults(panel);
+      await waitForRenderedText(panel, "Saved effective delegation settings as global defaults.");
+      sendKeys(panel, KEY_ESCAPE);
+    });
+    const saved = await loadRuntime(context({ availableModels }));
+    assert.deepEqual(saved.visualSpecialists, local.visualSpecialists);
+    assert.deepEqual(saved.effective.uiDesign3, local.effective.uiDesign3);
+    await open(async (panel) => {
+      focusField(panel, "visionEnabled");
+      sendKeys(panel, KEY_ENTER, "a");
+    });
+    const disabled = await loadRuntime(context({ availableModels, branch }));
+    assert.equal(disabled.effective.imageAnalysis3, undefined);
+    assert.deepEqual(
+      disabled.visualSpecialists?.imageAnalysis.entries,
+      saved.visualSpecialists?.imageAnalysis.entries,
+    );
+    assert.ok(disabled.effective.design3d3);
+  });
 });
 
 test("an entry row stages an override for the branch and Save writes the sidecar", async () => {

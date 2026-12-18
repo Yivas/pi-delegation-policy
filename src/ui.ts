@@ -29,11 +29,17 @@ import {
 } from "./advisor-filter-mode.ts";
 import {
   emptySessionOverrides,
+  emptySessionVisualSpecialists,
+  isEmptySessionVisualSpecialists,
+  mergeVisualSpecialists,
+  VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+  sessionVisualSpecialistsEntry,
   mergeGuardMode,
   mergeRoleEntries,
   SESSION_OVERRIDES_ENTRY_TYPE,
   sessionOverridesEntry,
 } from "./session-overrides.ts";
+import { readVisualSpecialists, writeVisualSpecialists } from "./visual-specialists.ts";
 import { listProviderExtensionCandidates } from "./provider-package.ts";
 import {
   hasRuntimeError,
@@ -132,6 +138,22 @@ export async function openDelegateEditor(
         // Every field is the file's own value: the branch snapshot is passed apart, so a row can show
         // what this conversation runs and still state what it inherits.
         roleEntries: state.sidecarFiles?.roleEntries,
+        specialists: state.sidecarFiles?.visualSpecialists,
+        specialistOverrides: state.visualSpecialistsOverrides,
+        onSaveSpecialists: async (patch) => {
+          const fresh = await readVisualSpecialists();
+          if (fresh.invalid) return "unknown-state";
+          const next = mergeVisualSpecialists(fresh.specialists, patch);
+          const result = await writeVisualSpecialists(next);
+          if (result === "saved" || result === "unchanged") {
+            if (state.sidecarFiles) state.sidecarFiles.visualSpecialists = next;
+            state.visualSpecialists = mergeVisualSpecialists(
+              next,
+              state.visualSpecialistsOverrides,
+            );
+          }
+          return result;
+        },
         advisorRead: state.sidecarFiles?.advisorRead,
         advisorFilter: state.sidecarFiles?.advisorFilters,
         launchCorrection: state.sidecarFiles?.launchCorrection,
@@ -292,6 +314,26 @@ export async function openDelegateEditor(
           // The files hold what this conversation ran, so the branch returns to inheriting them. The
           // values are equal either way, so a failed append cannot change what the next run reads.
           appendInherit(pi);
+          if (
+            state.visualSpecialistsOverrides &&
+            !isEmptySessionVisualSpecialists(state.visualSpecialistsOverrides)
+          ) {
+            try {
+              pi.appendEntry(
+                VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+                emptySessionVisualSpecialists(),
+              );
+            } catch {
+              return {
+                kind: "partial",
+                defaults,
+                diagnostics: [
+                  "Defaults saved. Could not clear the visual specialist overrides for this branch.",
+                ],
+              };
+            }
+            state.visualSpecialistsOverrides = emptySessionVisualSpecialists();
+          }
           return { kind: "saved", defaults };
         },
         onDone: done,
@@ -312,7 +354,8 @@ function sameBranchGroups(committed: BranchWrite, write: BranchWrite): boolean {
   return (
     (write.session === undefined || committed.session !== undefined) &&
     (write.advisorLevel === undefined || committed.advisorLevel !== undefined) &&
-    (write.overrides === undefined || committed.overrides !== undefined)
+    (write.overrides === undefined || committed.overrides !== undefined) &&
+    (write.specialists === undefined || committed.specialists !== undefined)
   );
 }
 
@@ -339,6 +382,17 @@ function appendBranch(pi: ExtensionAPI, write: BranchWrite): BranchWrite {
     try {
       pi.appendEntry(SESSION_OVERRIDES_ENTRY_TYPE, sessionOverridesEntry(write.overrides));
       committed.overrides = write.overrides;
+    } catch {
+      return committed;
+    }
+  }
+  if (write.specialists) {
+    try {
+      pi.appendEntry(
+        VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+        sessionVisualSpecialistsEntry(write.specialists),
+      );
+      committed.specialists = write.specialists;
     } catch {
       return committed;
     }
@@ -371,6 +425,9 @@ function adoptRuntime(state: RuntimeState, refreshed: RuntimeState): void {
   state.advisorErrors = refreshed.advisorErrors;
   state.advisorWarnings = refreshed.advisorWarnings;
   state.roleEntries = refreshed.roleEntries;
+  state.visualSpecialists = refreshed.visualSpecialists;
+  state.visualSpecialistsOverrides = refreshed.visualSpecialistsOverrides;
+  state.visualSpecialistsInvalid = refreshed.visualSpecialistsInvalid;
   state.roleWarnings = refreshed.roleWarnings;
   state.sessionOverrides = refreshed.sessionOverrides;
   state.sidecarFiles = refreshed.sidecarFiles;

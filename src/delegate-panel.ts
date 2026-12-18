@@ -25,6 +25,12 @@ import {
   type SessionGuardOverrides,
   type SessionOverrides,
   sameSessionOverrides,
+  copySessionVisualSpecialists,
+  emptySessionVisualSpecialists,
+  isEmptySessionVisualSpecialists,
+  mergeVisualSpecialists,
+  sameSessionVisualSpecialists,
+  type SessionVisualSpecialists,
 } from "./session-overrides.ts";
 import {
   admissionFor,
@@ -70,7 +76,10 @@ import {
   type ModelConfigKey,
   type ModelRef,
   type ModelRole,
-  type OptionalRoleEntryKey,
+  type RoleFamily,
+  type VisualSpecialistFamily,
+  VISUAL_SPECIALIST_FAMILIES,
+  VISUAL_SPECIALIST_ENTRY_KEYS,
   optionalRoleEntryKeys,
   type OptionalRoleFamily,
   OPTIONAL_ROLE_FAMILIES,
@@ -85,6 +94,13 @@ import {
   type ThinkingLevelName,
   type ThinkingPolicy,
 } from "./types.ts";
+import { thinkingSatisfiable } from "./runtime.ts";
+import {
+  copyVisualSpecialists,
+  emptyVisualSpecialists,
+  type VisualSpecialists,
+  type VisualSpecialistsSaveResult,
+} from "./visual-specialists.ts";
 import { copyRoleEntries, type RoleEntriesSaveResult } from "./role-entries.ts";
 import { trimAdvisorRead, type AdvisorReadSaveResult } from "./advisor-read-mode.ts";
 import { trimAdvisorFilter, type AdvisorFilterSaveResult } from "./advisor-filter-mode.ts";
@@ -129,6 +145,14 @@ const FIELD_IDS = [
   "advisorLaunch",
   ...ADVISOR_SLOT_KEYS,
   "advisorLevel",
+  "visionEnabled",
+  "imageAnalysis",
+  "imageAnalysis2",
+  "imageAnalysis3",
+  "design3dEnabled",
+  "design3d",
+  "design3d2",
+  "design3d3",
   "guardConsult",
   "guardReviewerModel",
   "guardReviewerMode",
@@ -155,10 +179,16 @@ type ThinkingKey = ModelRole | "uiDesign";
 const ADVISOR_FIELDS = ADVISOR_SLOT_KEYS;
 type AdvisorField = (typeof ADVISOR_FIELDS)[number];
 /**
- * Optional-role entries are rows of their own. They are global, like the other sidecar settings,
- * because the entry lists live in `delegation-policy.roles.json` rather than in the session.
+ * Apply keeps a family's list on this branch. Save promotes the list to its file.
  */
-const ENTRY_FIELDS = ["uiDesign2", "uiDesign3", "writing", "writing2", "writing3"] as const;
+const ENTRY_FIELDS = [
+  "uiDesign2",
+  "uiDesign3",
+  "writing",
+  "writing2",
+  "writing3",
+  ...VISUAL_SPECIALIST_ENTRY_KEYS,
+] as const;
 type EntryField = (typeof ENTRY_FIELDS)[number];
 type ModelField = ThinkingKey | AdvisorField | EntryField;
 /**
@@ -166,21 +196,21 @@ type ModelField = ThinkingKey | AdvisorField | EntryField;
  * guard companion, in user scope, like the two rows around it.
  */
 type PanelModelField = ModelField | "guardReviewerModel";
-const ENTRY_FIELD_KEYS: Record<EntryField, OptionalRoleEntryKey> = {
-  uiDesign2: "uiDesign2",
-  uiDesign3: "uiDesign3",
-  writing: "writing",
-  writing2: "writing2",
-  writing3: "writing3",
-};
+type LevelField = ThinkingField | EntryField;
+function specialistSwitch(field: "visionEnabled" | "design3dEnabled"): VisualSpecialistFamily {
+  return field === "visionEnabled" ? "imageAnalysis" : "design3d";
+}
 function isEntryField(field: string): field is EntryField {
   return (ENTRY_FIELDS as readonly string[]).includes(field);
 }
-function entryKeyOf(field: EntryField): OptionalRoleEntryKey {
-  return ENTRY_FIELD_KEYS[field];
+function entryFamilyOf(key: EntryField): RoleFamily {
+  return (
+    VISUAL_SPECIALIST_FAMILIES.find((family) => key.startsWith(family)) ??
+    (key.startsWith("writing") ? "writing" : "uiDesign")
+  );
 }
-function entryFamilyOf(key: OptionalRoleEntryKey): OptionalRoleFamily {
-  return OPTIONAL_ROLE_FAMILIES.find((family) => key.startsWith(family)) ?? "uiDesign";
+function isSpecialist(family: RoleFamily): family is VisualSpecialistFamily {
+  return family === "imageAnalysis" || family === "design3d";
 }
 /**
  * The row that must already be configured before this one can appear. `writing` has none: the family
@@ -189,6 +219,12 @@ function entryFamilyOf(key: OptionalRoleEntryKey): OptionalRoleFamily {
 const ENTRY_FIELD_PARENT: Record<EntryField, EntryField | "uiDesign" | "always"> = {
   uiDesign2: "uiDesign",
   uiDesign3: "uiDesign2",
+  imageAnalysis: "always",
+  imageAnalysis2: "imageAnalysis",
+  imageAnalysis3: "imageAnalysis2",
+  design3d: "always",
+  design3d2: "design3d",
+  design3d3: "design3d2",
   writing: "always",
   writing2: "writing",
   writing3: "writing2",
@@ -258,10 +294,10 @@ type PanelMode =
   | { kind: "advanced-reader-enabled"; selected: number }
   | { kind: "advanced-reader-role"; selected: number }
   | { kind: "advanced-input"; field: EditableAdvancedField }
-  | { kind: "thinking"; field: ThinkingField; selected: number }
+  | { kind: "thinking"; field: LevelField; selected: number }
   | {
       kind: "thinking-level";
-      field: ThinkingField;
+      field: LevelField;
       target: "fixed" | "min" | "max";
       selected: number;
       minimum?: ThinkingLevelName;
@@ -310,6 +346,7 @@ export type BranchWrite = {
   advisorLevel?: AdvisorLevel | null;
   /** The full session-overrides snapshot; an empty snapshot is how every override is cleared. */
   overrides?: SessionOverrides;
+  specialists?: SessionVisualSpecialists;
 };
 
 /**
@@ -364,6 +401,9 @@ export interface DelegatePanelOptions {
   ) => Promise<AdvisorFilterSaveResult>;
   /** Optional-role entry lists as the file holds them; absent means none configured. */
   roleEntries?: RoleEntries;
+  specialists?: VisualSpecialists;
+  specialistOverrides?: SessionVisualSpecialists;
+  onSaveSpecialists?: (patch: SessionVisualSpecialists) => Promise<VisualSpecialistsSaveResult>;
   /** Stores the families this save changes; a family left out keeps the list the file holds. */
   onSaveRoleEntries?: (
     entries: Partial<Record<OptionalRoleFamily, RoleEntry[]>>,
@@ -462,6 +502,14 @@ const FIELD_LABELS: Record<DelegateField, string> = {
   small: "Small model",
   medium: "Medium model",
   large: "Large model",
+  visionEnabled: "Enable Vision",
+  design3dEnabled: "Enable 3D Design",
+  imageAnalysis: ROLE_LABELS.imageAnalysis,
+  imageAnalysis2: ROLE_LABELS.imageAnalysis2,
+  imageAnalysis3: ROLE_LABELS.imageAnalysis3,
+  design3d: ROLE_LABELS.design3d,
+  design3d2: ROLE_LABELS.design3d2,
+  design3d3: ROLE_LABELS.design3d3,
   uiDesign: "Visual Design",
   // Every row above the actions is a value of this conversation: it is applied to the branch, and
   // Save is what turns it into a shared default. The row value marks the ones already written to
@@ -519,6 +567,19 @@ const SETTINGS_SECTIONS: readonly { label: string; fields: readonly DelegateFiel
     fields: ["advisorMode", "advisorLaunch", ...ADVISOR_FIELDS, "advisorLevel"],
   },
   {
+    label: "Visual",
+    fields: [
+      "visionEnabled",
+      "imageAnalysis",
+      "imageAnalysis2",
+      "imageAnalysis3",
+      "design3dEnabled",
+      "design3d",
+      "design3d2",
+      "design3d3",
+    ],
+  },
+  {
     label: "Guard",
     fields: [
       "guardConsult",
@@ -548,9 +609,20 @@ const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
   small: "Bounded, planned, and verifiable execution.",
   medium: "Planning, ambiguity, synthesis, and coordination.",
   large: "Exceptional unblocker for persistent hard problems.",
-  uiDesign: "Design, assets, and visual checks; reads images and edits presentation only.",
-  uiDesign2: "Second model for the same work; this conversation until you save it as a default.",
-  uiDesign3: "Third model for the same work; this conversation until you save it as a default.",
+  visionEnabled:
+    "Enter toggles standalone image analysis. Off keeps the list and lets Visual Design handle analysis.",
+  design3dEnabled: "Enter toggles 3D work without removing the models.",
+  imageAnalysis:
+    "Analyze images without editing. Choose a model with image input. T edits thinking.",
+  imageAnalysis2: "Second image reader. T edits thinking.",
+  imageAnalysis3: "Third image reader. T edits thinking.",
+  design3d:
+    "Model objects, materials and scenes. Image references need image input. T edits thinking.",
+  design3d2: "Second model for 3D work. T edits thinking.",
+  design3d3: "Third model for 3D work. T edits thinking.",
+  uiDesign: "Presentation edits and visual checks. Handles standalone analysis when Vision is off.",
+  uiDesign2: "Second presentation model. T edits thinking.",
+  uiDesign3: "Third presentation model. T edits thinking.",
   writing: "Models the user chose for text other people read; public prose and microcopy only.",
   writing2: "Second Writing entry; this conversation until you save it as a default.",
   writing3: "Third Writing entry; this conversation until you save it as a default.",
@@ -583,7 +655,7 @@ const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
   guardReviewerMode:
     "Observing records what it would refuse. Enforcing refuses that call until an Advisor answer covers it.",
   imageReadRouting:
-    "Off lets the main agent open images itself. On routes image analysis to Visual Design and retains the first read. Global only, saved to its own file.",
+    "On suggests Vision, or Visual Design when Vision is off, on the first image read. Save changes this global setting.",
   launchCorrection:
     "Block refuses the launches the check would correct, to measure the original behavior. This conversation only, until you save it as a default.",
 };
@@ -665,10 +737,10 @@ const CORRECTION_CHOICES: Record<LaunchCorrectionMode, string> = {
   block: "block — refuse those launches and measure the original behavior",
 };
 const IMAGE_READ_ROUTING_DESCRIPTION =
-  "Off is the default and leaves image reads to the main agent. On routes image analysis to Visual Design and retains the first read of each path. The setting is global and lives in its own file.";
+  "Off lets the main agent open images directly. On retains the first read of each path for Vision or, when off, Visual Design. Save changes this global setting.";
 const IMAGE_READ_ROUTING_CHOICES: Record<ImageReadRoutingMode, string> = {
   off: "off (Default) — no automatic routing and no retained image read",
-  on: "on — route image analysis to Visual Design and retain the first read",
+  on: "on (suggest Vision when enabled, otherwise Visual Design)",
 };
 /** Offered in this order: the default first, so Enter keeps it, and the silent level last. */
 const NUDGE_LEVELS: readonly AdvisorLevel[] = ["standard", "strict", "guard", "off"];
@@ -729,6 +801,7 @@ type GlobalStep =
   | "advisorRead"
   | "advisorFilter"
   | "roleEntries"
+  | "specialists"
   | "advisorLevel"
   | "guardMode"
   | "imageReadRouting"
@@ -738,6 +811,7 @@ const GLOBAL_STEP_FILES: Record<GlobalStep, string> = {
   advisorRead: "delegation-policy.advisor-read.json",
   advisorFilter: "delegation-policy.advisor-filters.json",
   roleEntries: "delegation-policy.roles.json",
+  specialists: "delegation-policy.visual-specialists.json",
   advisorLevel: "delegation-policy.advisor-level.json",
   guardMode: "delegation-policy.guard.json",
   imageReadRouting: "delegation-policy.image-read-routing.json",
@@ -1015,6 +1089,10 @@ export class DelegatePanel implements Component, Focusable {
   /** Optional-role entries as the file holds them, and the lists this conversation runs. */
   private roleEntries: RoleEntries;
   private draftRoleEntries: RoleEntries;
+  private specialists: VisualSpecialists;
+  private originalSpecialists: SessionVisualSpecialists;
+  private stagedSpecialists: SessionVisualSpecialists;
+  private readonly onSaveSpecialists: DelegatePanelOptions["onSaveSpecialists"];
   /** The state the branch holds now: an appended Apply moves it, so only new edits stay dirty. */
   private original: SessionDelegateState;
   /** The overrides snapshot the branch holds, so Apply writes only what changed. */
@@ -1067,6 +1145,12 @@ export class DelegatePanel implements Component, Focusable {
     this.onSaveLaunchCorrection = options.onSaveLaunchCorrection;
     this.onSaveImageReadRouting = options.onSaveImageReadRouting;
     this.onSaveRoleEntries = options.onSaveRoleEntries;
+    this.onSaveSpecialists = options.onSaveSpecialists;
+    this.specialists = copyVisualSpecialists(options.specialists ?? emptyVisualSpecialists());
+    this.originalSpecialists = copySessionVisualSpecialists(
+      options.specialistOverrides ?? emptySessionVisualSpecialists(),
+    );
+    this.stagedSpecialists = copySessionVisualSpecialists(this.originalSpecialists);
     this.onSaveAdvisorRead = options.onSaveAdvisorRead;
     this.onSaveAdvisorFilter = options.onSaveAdvisorFilter;
     this.extensionCandidates = options.extensionCandidates ?? [];
@@ -1166,6 +1250,7 @@ export class DelegatePanel implements Component, Focusable {
     return (
       !sameSessionState(this.original, this.draft) ||
       !sameSessionOverrides(this.stagedOverrides(), this.originalOverrides) ||
+      !sameSessionVisualSpecialists(this.stagedSpecialists, this.originalSpecialists) ||
       this.stagedAdvisorLevel() !== this.originalAdvisorLevel
     );
   }
@@ -1324,6 +1409,7 @@ export class DelegatePanel implements Component, Focusable {
     if (overrides.advisorRead) steps.push("advisorRead");
     if (overrides.advisorFilters) steps.push("advisorFilter");
     if (overrides.roleEntries) steps.push("roleEntries");
+    if (!isEmptySessionVisualSpecialists(this.stagedSpecialists)) steps.push("specialists");
     if (this.stagedAdvisorLevel() !== undefined) steps.push("advisorLevel");
     if (overrides.guard) steps.push("guardMode");
     if (this.imageReadRoutingDirty()) steps.push("imageReadRouting");
@@ -1781,7 +1867,11 @@ export class DelegatePanel implements Component, Focusable {
           : this.theme.fg("dim", section.label);
       },
     );
-    return truncateToWidth(tabs.join("  "), width, "…");
+    const full = tabs.join("  ");
+    if (visibleWidth(full) <= width) return full;
+    const compact = tabs.join(" ");
+    if (visibleWidth(compact) <= width) return compact;
+    return truncateToWidth(tabs[current] ?? compact, width, "…");
   }
 
   /** The four actions on one line; the focused one is marked with `>` as well as by colour. */
@@ -1887,10 +1977,28 @@ export class DelegatePanel implements Component, Focusable {
   ): string {
     if (isThinkingField(field)) return this.thinkingValue(field);
     if (isEntryField(field)) {
-      const current = this.entryList(entryKeyOf(field));
-      // The marker follows the draft, so the row says what this conversation will run after Apply.
-      const fromSession = this.stagedOverrides().roleEntries?.[entryFamilyOf(entryKeyOf(field))];
-      return `${current ? modelText(current) : "disabled"}${fromSession ? SESSION_MARK : ""}`;
+      const current = this.entryList(field);
+      const family = entryFamilyOf(field);
+      const fromSession = isSpecialist(family)
+        ? this.stagedSpecialists[family]?.entries
+        : this.stagedOverrides().roleEntries?.[family];
+      const level = current?.thinking ? ` · ${thinkingSummary(current.thinking)}` : "";
+      return `${current ? modelText(current) : "disabled"}${level}${fromSession ? SESSION_MARK : ""}`;
+    }
+    if (field === "visionEnabled" || field === "design3dEnabled") {
+      const family = specialistSwitch(field);
+      const staged = this.stagedSpecialists[family]?.enabled;
+      const enabled = staged ?? this.specialists[family].enabled;
+      const usable = this.entriesFor(family).some((entry) =>
+        this.candidates.some(
+          (model) =>
+            model.id === entry.model &&
+            model.provider === entry.provider &&
+            (family !== "imageAnalysis" || model.input?.includes("image")) &&
+            thinkingSatisfiable(model, entry.thinking),
+        ),
+      );
+      return `${enabled ? (usable ? "on" : "on · no usable model") : "off"}${staged !== undefined ? SESSION_MARK : ""}`;
     }
     if (isAdvisorField(field)) {
       const entry = effective.advisors[advisorIndex(field)];
@@ -2030,15 +2138,32 @@ export class DelegatePanel implements Component, Focusable {
 
   /** The list the roles file holds for this row's family, as the picker states it. */
   private fileEntryList(field: EntryField): string {
-    const list = this.roleEntries[entryFamilyOf(entryKeyOf(field))];
+    const list = this.entriesFor(entryFamilyOf(field), true);
     return list.length ? list.map((entry) => modelText(entry)).join(", ") : "none";
   }
 
   /** The sidecar list this panel is editing, so an entry row never touches the session draft. */
-  private entryList(key: OptionalRoleEntryKey): ModelRef | undefined {
+  private entriesFor(family: RoleFamily, global = false): RoleEntry[] {
+    if (!isSpecialist(family)) return (global ? this.roleEntries : this.draftRoleEntries)[family];
+    return (
+      (!global ? this.stagedSpecialists[family]?.entries : undefined) ??
+      this.specialists[family].entries
+    );
+  }
+  private stageEntries(family: RoleFamily, entries?: RoleEntry[]): void {
+    if (!isSpecialist(family)) {
+      this.draftRoleEntries[family] = entries ?? copyRoleEntries(this.roleEntries)[family];
+      return;
+    }
+    const patch = { ...this.stagedSpecialists[family] };
+    if (entries) patch.entries = entries;
+    else delete patch.entries;
+    if (Object.keys(patch).length) this.stagedSpecialists[family] = patch;
+    else delete this.stagedSpecialists[family];
+  }
+  private entryList(key: EntryField, global = false): RoleEntry | undefined {
     const family = entryFamilyOf(key);
-    const entry = this.draftRoleEntries[family][optionalRoleEntryKeys(family).indexOf(key)];
-    return entry ? { provider: entry.provider, model: entry.model } : undefined;
+    return this.entriesFor(family, global)[optionalRoleEntryKeys(family).indexOf(key)];
   }
 
   /**
@@ -2076,7 +2201,7 @@ export class DelegatePanel implements Component, Focusable {
     const parent = ENTRY_FIELD_PARENT[field];
     if (parent === "always") return true;
     if (parent === "uiDesign") return effective.uiDesign !== undefined;
-    return effective[entryKeyOf(parent)] !== undefined;
+    return this.entryList(parent) !== undefined;
   }
 
   private thinkingSetting(
@@ -2095,15 +2220,15 @@ export class DelegatePanel implements Component, Focusable {
 
   /** The selectable thinking levels come from the role's resolved model only. */
   private thinkingAvailability(
-    field: ThinkingField,
+    field: LevelField,
   ): { levels: ThinkingLevelName[] } | { reason: string } {
-    const key = THINKING_FIELD_KEYS[field];
+    const key = isEntryField(field) ? field : THINKING_FIELD_KEYS[field];
     const state = resolveDelegateState(this.global, this.draft);
-    if (this.modelSetting(this.draft, key) === null)
+    if (!isEntryField(key) && this.modelSetting(this.draft, key) === null)
       return {
         reason: `${ROLE_LABELS[key]} is disabled for this session; levels cannot be listed.`,
       };
-    const reference = state[key];
+    const reference = isEntryField(key) ? this.entryList(key) : state[key];
     if (reference === null)
       return {
         reason: `${ROLE_LABELS[key]} is disabled; levels cannot be listed.`,
@@ -2124,14 +2249,17 @@ export class DelegatePanel implements Component, Focusable {
     };
   }
 
-  private thinkingChoices(field: ThinkingField): ThinkingChoice[] {
-    const key = THINKING_FIELD_KEYS[field];
-    const global = this.thinkingSetting(this.global, key);
+  private thinkingChoices(field: LevelField): ThinkingChoice[] {
+    const global = isEntryField(field)
+      ? this.entryList(field, true)?.thinking
+      : this.thinkingSetting(this.global, THINKING_FIELD_KEYS[field]);
     const availability = this.thinkingAvailability(field);
     return [
       {
         label: `${USE_GLOBAL_DEFAULT} (${global ? thinkingSummary(global) : "none"})`,
-        description: "Drop this session override and keep the global policy, if any.",
+        description: isEntryField(field)
+          ? "Copy the global level for this slot, if any."
+          : "Drop this session override and keep the global policy, if any.",
         action: "inherit",
       },
       {
@@ -2352,13 +2480,23 @@ export class DelegatePanel implements Component, Focusable {
       ];
     }
     if (isEntryField(field)) {
-      const key = entryKeyOf(field);
-      const family = entryFamilyOf(key);
-      const file = this.roleEntries[family].map((entry) => modelText(entry)).join(", ");
+      const family = entryFamilyOf(field);
+      const local = isSpecialist(family)
+        ? this.stagedSpecialists[family]?.entries
+        : this.stagedOverrides().roleEntries?.[family];
       return [
         "built-in disabled",
-        `global ${file || "—"}`,
-        `session ${this.originalOverrides.roleEntries?.[family] ? "set" : "inherit"}`,
+        `global ${this.fileEntryList(field)}`,
+        `session ${local ? "set" : "inherit"}`,
+      ];
+    }
+    if (field === "visionEnabled" || field === "design3dEnabled") {
+      const family = specialistSwitch(field);
+      const local = this.stagedSpecialists[family]?.enabled;
+      return [
+        "built-in off",
+        `global ${this.specialists[family].enabled ? "on" : "off"}`,
+        `session ${local === undefined ? "inherit" : local ? "on" : "off"}`,
       ];
     }
     return [
@@ -3324,7 +3462,11 @@ export class DelegatePanel implements Component, Focusable {
     else if (matchesKey(data, "enter") || matchesKey(data, "space")) this.activateSettingsItem();
     else if (matchesKey(data, "left")) this.moveSection(-1);
     else if (matchesKey(data, "right")) this.moveSection(1);
-    else if (data.toLowerCase() === "a") void this.applyDraft();
+    else if (data.toLowerCase() === "t") {
+      const field = this.settingsItems()[this.settingsIndex];
+      if (field && isEntryField(field) && this.entryList(field))
+        this.mode = { kind: "thinking", field, selected: this.thinkingSelection(field) };
+    } else if (data.toLowerCase() === "a") void this.applyDraft();
     // Save still asks for its own Y, so this key only opens the question.
     else if (data.toLowerCase() === "s") void this.saveDefaults();
     // Advisor continuity is one extra row of the same panel, not a second interface.
@@ -3349,6 +3491,17 @@ export class DelegatePanel implements Component, Focusable {
   private activateSettingsItem(): void {
     const item = this.settingsItems()[this.settingsIndex];
     if (!item) return;
+    if (item === "visionEnabled" || item === "design3dEnabled") {
+      const family = specialistSwitch(item);
+      const patch = { ...this.stagedSpecialists[family] };
+      const inherited = this.specialists[family].enabled;
+      const next = !(patch.enabled ?? inherited);
+      if (next === inherited) delete patch.enabled;
+      else patch.enabled = next;
+      if (Object.keys(patch).length) this.stagedSpecialists[family] = patch;
+      else delete this.stagedSpecialists[family];
+      return;
+    }
     if (item === "contextAdvanced") {
       this.mode = { kind: "advanced", selected: 0 };
       return;
@@ -3461,6 +3614,7 @@ export class DelegatePanel implements Component, Focusable {
     this.draftImageReadRouting = this.imageReadRouting;
     this.draftLaunchCorrection = this.launchCorrection;
     this.draftRoleEntries = copyRoleEntries(this.roleEntries);
+    this.stagedSpecialists = emptySessionVisualSpecialists();
     this.draftAdvisorRead = [...this.advisorRead];
     this.draftAdvisorFilter = [...this.advisorFilter];
   }
@@ -3508,9 +3662,10 @@ export class DelegatePanel implements Component, Focusable {
     }
   }
 
-  private thinkingSelection(field: ThinkingField): number {
-    const key = THINKING_FIELD_KEYS[field];
-    const policy = this.thinkingSetting(this.draft, key);
+  private thinkingSelection(field: LevelField): number {
+    const policy = isEntryField(field)
+      ? this.entryList(field)?.thinking
+      : this.thinkingSetting(this.draft, THINKING_FIELD_KEYS[field]);
     if (policy === undefined) return 0;
     if (!policy) return 1;
     const choices = this.thinkingChoices(field);
@@ -3555,12 +3710,14 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   private thinkingLevelSelection(
-    field: ThinkingField,
+    field: LevelField,
     target: "fixed" | "min" | "max",
     minimum?: ThinkingLevelName,
   ): number {
-    const key = THINKING_FIELD_KEYS[field];
-    const policy = this.thinkingSetting(this.draft, key) ?? this.thinkingSetting(this.global, key);
+    const policy = isEntryField(field)
+      ? this.entryList(field)?.thinking
+      : (this.thinkingSetting(this.draft, THINKING_FIELD_KEYS[field]) ??
+        this.thinkingSetting(this.global, THINKING_FIELD_KEYS[field]));
     const levels = this.availableThinkingLevels({
       kind: "thinking-level",
       field,
@@ -3630,7 +3787,18 @@ export class DelegatePanel implements Component, Focusable {
     this.mode = { kind: "settings" };
   }
 
-  private setThinkingPolicy(field: ThinkingField, policy: ThinkingPolicy | null | undefined): void {
+  private setThinkingPolicy(field: LevelField, policy: ThinkingPolicy | null | undefined): void {
+    if (isEntryField(field)) {
+      const family = entryFamilyOf(field);
+      const entries = structuredClone(this.entriesFor(family));
+      const entry = entries[optionalRoleEntryKeys(family).indexOf(field)];
+      if (!entry) return;
+      const next = policy === undefined ? this.entryList(field, true)?.thinking : policy;
+      if (next) entry.thinking = next;
+      else delete entry.thinking;
+      this.stageEntries(family, entries);
+      return;
+    }
     const key = THINKING_FIELD_KEYS[field];
     const thinking: SessionThinkingSettings = { ...(this.draft.thinking ?? {}) };
     if (policy === undefined) delete thinking[key];
@@ -3842,7 +4010,7 @@ export class DelegatePanel implements Component, Focusable {
       field === "guardReviewerModel"
         ? this.reviewerReference()
         : isEntryField(field)
-          ? (this.entryList(entryKeyOf(field)) ?? null)
+          ? (this.entryList(field) ?? null)
           : this.modelSetting(this.draft, field);
     let selected = 0;
     if (current === null) selected = choices.findIndex((choice) => choice.kind === "disabled");
@@ -4007,12 +4175,12 @@ export class DelegatePanel implements Component, Focusable {
       return;
     }
     if (isEntryField(field)) {
-      const key = entryKeyOf(field);
+      const key = field;
       const family = entryFamilyOf(key);
       // The snapshot replaces a family's list whole, so dropping the override is the same answer for
       // every slot of it and the rows show the file again.
       if (choice.kind === "global") {
-        this.draftRoleEntries[family] = copyRoleEntries(this.roleEntries)[family];
+        this.stageEntries(family);
         this.mode = { kind: "settings" };
         return;
       }
@@ -4020,8 +4188,11 @@ export class DelegatePanel implements Component, Focusable {
       // Seed from what this editor has staged, so two edits in one session build on each other, and
       // mirror the document's Visual Design entry 1 in because the sidecar may not hold it yet. An
       // entry row is a value of this conversation now, so nothing is written here.
-      const entries = copyRoleEntries(this.draftRoleEntries)[family];
-      const documentEntry = family === "uiDesign" ? this.global.uiDesign : undefined;
+      const entries = structuredClone(this.entriesFor(family));
+      const documentEntry =
+        family === "uiDesign"
+          ? resolveDelegateState(this.global, this.draft, this.draftRoleEntries).uiDesign
+          : undefined;
       if (documentEntry) {
         const first = entries[0];
         if (
@@ -4064,7 +4235,9 @@ export class DelegatePanel implements Component, Focusable {
           return;
         }
       } else if (index < entries.length) entries.splice(index, 1);
-      this.draftRoleEntries[family] = entries;
+      this.stageEntries(family, entries);
+      if (family === "imageAnalysis" && this.entriesWithoutImageInput(entries))
+        this.message = { kind: "info", text: "Vision skips models without image input." };
       // Say it as soon as the model is chosen, not only after a save: the panel is the moment the
       // user can still pick a model that reads images.
       const blind = family === "uiDesign" ? this.entriesWithoutImageInput(entries) : undefined;
@@ -4101,7 +4274,7 @@ export class DelegatePanel implements Component, Focusable {
     if (field === "guardReviewerModel") return this.reviewerChoices(query);
     // An entry has no session state and no inherited default: it is either a model or nothing, so the
     // only pinned choice is the removal that closes the family's gap.
-    const entry = isEntryField(field) ? this.entryList(entryKeyOf(field)) : undefined;
+    const entry = isEntryField(field) ? this.entryList(field) : undefined;
     const global = isEntryField(field) ? entry : this.modelSetting(this.global, field);
     const globalDescription =
       field === "uiDesign" || isAdvisorField(field) || isEntryField(field)
@@ -4258,6 +4431,8 @@ export class DelegatePanel implements Component, Focusable {
     if (!sameSessionState(this.original, this.draft)) write.session = cloneSession(this.draft);
     const overrides = this.stagedOverrides();
     if (!sameSessionOverrides(overrides, this.originalOverrides)) write.overrides = overrides;
+    if (!sameSessionVisualSpecialists(this.stagedSpecialists, this.originalSpecialists))
+      write.specialists = copySessionVisualSpecialists(this.stagedSpecialists);
     const level = this.stagedAdvisorLevel();
     if (level !== this.originalAdvisorLevel) write.advisorLevel = level ?? null;
     return write;
@@ -4298,6 +4473,8 @@ export class DelegatePanel implements Component, Focusable {
   private rememberBranch(write: BranchWrite): void {
     if (write.session) this.original = cloneSession(this.draft);
     if (write.overrides) this.originalOverrides = copySessionOverrides(write.overrides);
+    if (write.specialists)
+      this.originalSpecialists = copySessionVisualSpecialists(write.specialists);
     if (write.advisorLevel !== undefined)
       this.originalAdvisorLevel = write.advisorLevel ?? undefined;
     this.branchApplied = true;
@@ -4372,6 +4549,8 @@ export class DelegatePanel implements Component, Focusable {
     this.draft = { schemaVersion: CURRENT_SCHEMA_VERSION };
     this.original = cloneSession(this.draft);
     this.originalOverrides = emptySessionOverrides();
+    this.originalSpecialists = emptySessionVisualSpecialists();
+    this.stagedSpecialists = emptySessionVisualSpecialists();
     this.originalAdvisorLevel = undefined;
   }
 
@@ -4510,6 +4689,20 @@ export class DelegatePanel implements Component, Focusable {
         return false;
       }
     }
+    if (steps.includes("specialists")) {
+      const result = await this.onSaveSpecialists?.(
+        copySessionVisualSpecialists(this.stagedSpecialists),
+      );
+      if (result !== "saved" && result !== "unchanged") {
+        this.message = {
+          kind: "error",
+          text: `Could not save delegation-policy.visual-specialists.json. Check the file before retrying.${this.globalFailureTail()}`,
+        };
+        return false;
+      }
+      this.specialists = mergeVisualSpecialists(this.specialists, this.stagedSpecialists);
+      this.savedGlobals.set("specialists", "the Vision and 3D Design settings");
+    }
     if (steps.includes("advisorLevel")) {
       const result = await this.saveAdvisorLevel();
       if (result !== "saved" && result !== "unchanged") {
@@ -4618,6 +4811,8 @@ export class DelegatePanel implements Component, Focusable {
     if (overrides.advisorRead) keys.push("the Advisor reading flags");
     if (overrides.advisorFilters) keys.push("the Advisor content-filter flags");
     if (overrides.roleEntries) keys.push("the optional role entries");
+    for (const family of VISUAL_SPECIALIST_FAMILIES)
+      if (this.stagedSpecialists[family]) keys.push(ROLE_LABELS[family]);
     if (overrides.guard) keys.push("the guard settings");
     if (this.imageReadRoutingDirty()) keys.push(FIELD_LABELS.imageReadRouting);
     if (overrides.launchCorrection) keys.push(FIELD_LABELS.launchCorrection);
