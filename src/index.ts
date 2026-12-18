@@ -874,6 +874,10 @@ function visualDesignConfigured(state: RuntimeState): boolean {
 function imageReadRoutingStatus(state: RuntimeState): string {
   const mode = state.imageReadRouting ?? "off";
   if (state.visualSpecialists?.imageAnalysis.enabled) {
+    // Delegation off resolves no entry status, so "unavailable" would blame a model that was never
+    // checked: the switch that stops the launch is what the token has to name.
+    if (state.effective.intensity === "off")
+      return `image-read-routing=${mode} (vision=delegation-off)`;
     const usable = optionalRoleEntryKeys("imageAnalysis").some(
       (key) => state.effective[key] && isAdvertisedOptionalEntry(state, key),
     );

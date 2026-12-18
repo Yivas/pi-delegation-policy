@@ -640,7 +640,7 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   const capabilityLine = `Model input (as the host registry reports it): ${[
     ...enabled.map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
     ...entryKeysOf("uiDesign").map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
-    ...[...visionEntries, ...sceneEntries].map(
+    ...[...entryKeysOf("imageAnalysis"), ...entryKeysOf("design3d")].map(
       (key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`,
     ),
     ...entryKeysOf("writing").map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
