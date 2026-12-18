@@ -166,7 +166,7 @@ import {
   loadRuntime,
   type RuntimeState,
   statusLabel,
-  thinkingSatisfiable,
+  isAdvertisedOptionalEntry,
   validateModelReference,
 } from "./runtime.ts";
 import {
@@ -182,6 +182,8 @@ import {
   INTENSITIES,
   type Intensity,
   MAX_ADVISORS,
+  VISUAL_SPECIALIST_FAMILIES,
+  type VisualSpecialistFamily,
   optionalRoleEntryKeys,
   OPTIONAL_ROLE_ENTRY_KEYS,
   OPTIONAL_ROLE_FAMILIES,
@@ -192,6 +194,13 @@ import {
   type ThinkingPolicy,
 } from "./types.ts";
 import { openDelegateEditor, type ContinuityActions } from "./ui.ts";
+import { copyVisualSpecialists, writeVisualSpecialists } from "./visual-specialists.ts";
+import {
+  emptySessionVisualSpecialists,
+  isEmptySessionVisualSpecialists,
+  sessionVisualSpecialists,
+  VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+} from "./session-overrides.ts";
 
 const STATUS_KEY = "pi-delegation-policy";
 /** The nested call `pi-subagents` makes before a workflow starts one of its children. */
@@ -227,7 +236,14 @@ export type CommandAction =
   | { kind: "context-status" }
   | { kind: "context-allow"; token: string; maxLines: number; maxBytes: number }
   | { kind: "role-entry"; key: OptionalRoleEntryKey; values: string[] }
-  | { kind: "legacy-vision" }
+  | { kind: "specialist"; family: VisualSpecialistFamily; action: "status" | "on" | "off" }
+  | {
+      kind: "specialist-entry";
+      family: VisualSpecialistFamily;
+      index: number;
+      value: string;
+      thinking?: ThinkingPolicy;
+    }
   | { kind: "invalid" };
 export const ADVISOR_THREADS_ACTIONS = ["status", "recover", "reset"] as const;
 export type AdvisorThreadsAction = (typeof ADVISOR_THREADS_ACTIONS)[number];
@@ -315,10 +331,41 @@ export function parseCommand(args: string): CommandAction {
       };
     return { kind: "invalid" };
   }
-  // Optional-role entries can be set here or from the panel rows; both write the same sidecar.
-  // `vision` is the family image reading used before it merged into Visual Design, so the command
-  // names the merge instead of mapping the value onto an entry whose order the user never chose.
-  if (parts[0] === "vision") return { kind: "legacy-vision" };
+  if (parts[0] === "vision" || parts[0] === "3d-design") {
+    const family = parts[0] === "vision" ? "imageAnalysis" : "design3d";
+    if (parts.length === 1) return { kind: "specialist", family, action: "status" };
+    if (parts.length === 2 && (parts[1] === "on" || parts[1] === "off"))
+      return { kind: "specialist", family, action: parts[1] };
+    const index = parts[1] === "2" ? 1 : parts[1] === "3" ? 2 : 0;
+    const [value, level, extra] = args
+      .trim()
+      .split(/\s+/)
+      .slice(index ? 2 : 1);
+    if (
+      !value ||
+      extra ||
+      (value === "remove" ? level !== undefined : !/^[^/\s]+\/\S+$/.test(value))
+    )
+      return { kind: "invalid" };
+    const entry = {
+      kind: "specialist-entry" as const,
+      family: family as VisualSpecialistFamily,
+      index,
+      value,
+    };
+    if (!level) return entry;
+    const [from, to, rest] = level.split("..");
+    const min = THINKING_LEVEL_NAMES.find((name) => name === from);
+    const max = THINKING_LEVEL_NAMES.find((name) => name === (to ?? from));
+    if (
+      rest !== undefined ||
+      !min ||
+      !max ||
+      THINKING_LEVEL_NAMES.indexOf(min) > THINKING_LEVEL_NAMES.indexOf(max)
+    )
+      return { kind: "invalid" };
+    return { ...entry, thinking: min === max ? { level: min } : { min, max } };
+  }
   const entryFamily =
     parts[0] === "visual-design" ? "uiDesign" : parts[0] === "writing" ? "writing" : undefined;
   if (entryFamily) {
@@ -355,6 +402,10 @@ export function getArgumentCompletions(prefix: string): AutocompleteItem[] | nul
     ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context ${mode}`),
     ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context global ${mode}`),
     ...Array.from({ length: MAX_ADVISORS }, (_, index) => `advisor ${index + 1} model`),
+    ...["vision", "3d-design"].flatMap((name) => [
+      name,
+      ...["on", "off", "model", "2 model", "3 model"].map((suffix) => `${name} ${suffix}`),
+    ]),
     "visual-design 2 model",
     "visual-design 3 model",
     "writing model",
@@ -822,6 +873,12 @@ function visualDesignConfigured(state: RuntimeState): boolean {
  */
 function imageReadRoutingStatus(state: RuntimeState): string {
   const mode = state.imageReadRouting ?? "off";
+  if (state.visualSpecialists?.imageAnalysis.enabled) {
+    const usable = optionalRoleEntryKeys("imageAnalysis").some(
+      (key) => state.effective[key] && isAdvertisedOptionalEntry(state, key),
+    );
+    return `image-read-routing=${mode} (vision=${!usable ? "unavailable" : mode === "on" ? "routed" : "configured-not-routed"})`;
+  }
   const configured = visualDesignConfigured(state);
   const visualDesign = !configured
     ? "not-configured"
@@ -842,6 +899,35 @@ function guardReviewerModelOf(state: RuntimeState): string {
   return state.guardMode?.mode.reviewer.model ?? "none";
 }
 
+function specialistStatus(state: RuntimeState, family: VisualSpecialistFamily): string {
+  const setting = state.visualSpecialists?.[family];
+  const local = state.visualSpecialistsOverrides?.[family];
+  const name = family === "imageAnalysis" ? "vision" : "3d-design";
+  const keys = optionalRoleEntryKeys(family);
+  const available = keys.some(
+    (key) => state.effective[key] && isAdvertisedOptionalEntry(state, key),
+  );
+  const mode = !setting?.enabled
+    ? "off"
+    : state.effective.intensity === "off"
+      ? "on (delegation off)"
+      : available
+        ? "on"
+        : "on (no usable model)";
+  const source =
+    local?.enabled !== undefined
+      ? "session"
+      : state.sidecarFiles?.visualSpecialists[family].enabled
+        ? "global"
+        : "default";
+  const slots =
+    setting?.entries.map(
+      (entry, i) =>
+        `${name}${i ? `-${i + 1}` : ""}=${formatModelRef(entry)}:${thinkingToken(entry.thinking)} (${local?.entries ? "session" : "global"})`,
+    ) ?? [];
+  return [`${name}-mode=${mode} (${source})`, ...slots].join(" | ");
+}
+
 export function statusText(state: RuntimeState): string {
   const { effective } = state;
   const context = effective.contextShunt;
@@ -853,6 +939,7 @@ export function statusText(state: RuntimeState): string {
     `large=${formatModelRef(effective.large)} (${effective.source.large})`,
     `ui-design=${effective.uiDesign ? formatModelRef(effective.uiDesign) : "disabled"} (${effective.source.uiDesign})`,
     imageReadRoutingStatus(state),
+    ...VISUAL_SPECIALIST_FAMILIES.map((family) => specialistStatus(state, family)),
     ...OPTIONAL_ROLE_ENTRY_KEYS.filter(
       (key) => key !== "uiDesign" && effective[key] !== undefined,
     ).map(
@@ -941,8 +1028,20 @@ async function saveSession(
   ctx: ExtensionCommandContext,
   session: Parameters<typeof appendGuardedSessionState>[1],
   message: string,
+  resetVisual = false,
 ): Promise<RuntimeState> {
   const result = appendGuardedSessionState(pi, session);
+  if (
+    result === "success" &&
+    resetVisual &&
+    !isEmptySessionVisualSpecialists(sessionVisualSpecialists(ctx.sessionManager.getBranch()))
+  ) {
+    try {
+      pi.appendEntry(VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE, emptySessionVisualSpecialists());
+    } catch {
+      ctx.ui.notify("Delegation is off. Could not clear visual specialist overrides.", "error");
+    }
+  }
   const updated = await loadRuntime(ctx);
   updateStatus(ctx, updated);
   if (result !== "success") notifyAppendFailure(ctx, result);
@@ -985,6 +1084,7 @@ async function resetSession(pi: ExtensionAPI, ctx: ExtensionCommandContext): Pro
     ctx,
     { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "off", advisorMode: "off" },
     "Session delegation and Advisor reset to off.",
+    true,
   );
 }
 
@@ -1073,13 +1173,15 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
     // retained read asks for may come after the task that was refused has ended.
     const retainedVisionReads = new Set<string>();
     /**
-     * The Visual Design entries this configuration holds, in preference order. An entry counts as usable
+     * The selected image analysis family, in preference order. An entry counts as usable
      * only while a launch of it could run: the host registry resolved the model, which is what a launch
      * needs, and that model honours the entry's own thinking policy, which is the criterion the launch
      * check applies. A missing status has been validated by nothing and therefore cannot see.
      */
     const visualEntries = (state: RuntimeState): VisionEntryRef[] =>
-      optionalRoleEntryKeys("uiDesign").flatMap((key) => {
+      optionalRoleEntryKeys(
+        state.visualSpecialists?.imageAnalysis.enabled ? "imageAnalysis" : "uiDesign",
+      ).flatMap((key) => {
         const reference = state.effective[key];
         if (reference === undefined) return [];
         const status = state.modelStatuses.get(key);
@@ -1089,12 +1191,16 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
             provider: reference.provider,
             model: reference.model,
             ...(policy === undefined ? {} : { policy }),
-            usable: status?.kind === "available" && thinkingSatisfiable(status.model, policy),
+            roleLabel: ROLE_LABELS[key],
+            usable:
+              status?.kind === "available" &&
+              status.model.input?.includes("image") === true &&
+              isAdvertisedOptionalEntry(state, key),
           },
         ];
       });
     /**
-     * The refusal an image read gets when a usable Visual Design entry serves another model: one nudge,
+     * The refusal an image read gets when a usable image reader serves another model: one nudge,
      * said once per path, that sends the image work to the entry the user chose. Nothing here may decide
      * wrongly twice: a failure of this advice leaves the read exactly as the host sent it.
      */
@@ -2542,7 +2648,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       },
     });
     pi.registerCommand("delegate", {
-      description: "Configure delegation intensity and context protection",
+      description: "Configure delegation, Vision, Visual Design, 3D Design and context protection",
       getArgumentCompletions,
       handler: async (args, ctx) => {
         const action = parseCommand(args);
@@ -2571,9 +2677,69 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           );
           return;
         }
-        if (action.kind === "legacy-vision") {
+        if (action.kind === "specialist" || action.kind === "specialist-entry") {
+          const current = await refreshRuntime(ctx);
+          const { family } = action;
+          if (action.kind === "specialist" && action.action === "status") {
+            ctx.ui.notify(specialistStatus(current, family), "info");
+            return;
+          }
+          if (!current.sidecarFiles || current.visualSpecialistsInvalid) {
+            ctx.ui.notify(
+              "Fix delegation-policy.visual-specialists.json before changing these defaults.",
+              "error",
+            );
+            return;
+          }
+          const next = copyVisualSpecialists(current.sidecarFiles.visualSpecialists);
+          const setting = next[family];
+          if (action.kind === "specialist") setting.enabled = action.action === "on";
+          else {
+            const { index, value, thinking } = action;
+            if (
+              index > setting.entries.length ||
+              (index === setting.entries.length && value === "remove")
+            ) {
+              ctx.ui.notify(
+                `Configure ${ROLE_LABELS[family]} entries in order before changing slot ${index + 1}.`,
+                "error",
+              );
+              return;
+            }
+            if (value === "remove") setting.entries.splice(index, 1);
+            else {
+              if (
+                setting.entries.some((entry, i) => i !== index && formatModelRef(entry) === value)
+              ) {
+                ctx.ui.notify(
+                  `${value} is already configured for ${ROLE_LABELS[family]}.`,
+                  "error",
+                );
+                return;
+              }
+              const slash = value.indexOf("/");
+              setting.entries[index] = {
+                provider: value.slice(0, slash),
+                model: value.slice(slash + 1),
+                ...(thinking ? { thinking } : {}),
+              };
+            }
+          }
+          const result = await writeVisualSpecialists(next);
+          if (result !== "saved" && result !== "unchanged") {
+            ctx.ui.notify(
+              "Could not save delegation-policy.visual-specialists.json. Check the file and retry.",
+              "error",
+            );
+            return;
+          }
+          const updated = await refreshRuntime(ctx);
+          const shadowed =
+            updated.visualSpecialistsOverrides?.[family]?.[
+              action.kind === "specialist" ? "enabled" : "entries"
+            ] !== undefined;
           ctx.ui.notify(
-            "Vision merged into Visual Design. Use /delegate visual-design 2 PROVIDER/MODEL or 3, or the Visual Design rows in /delegate.",
+            `Global defaults ${result}.${shadowed ? " A session override takes precedence." : ""} ${specialistStatus(updated, family)}`,
             "info",
           );
           return;
@@ -2894,7 +3060,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           return;
         }
         ctx.ui.notify(
-          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES]",
+          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|vision or 3d-design on|off|[2|3] PROVIDER/MODEL [LEVEL or MIN..MAX]|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES]",
           "error",
         );
       },

@@ -6,6 +6,7 @@ import test from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAdvisorLevelPath } from "../src/advisor-level.ts";
 import { getGlobalConfigPath, writeConfig } from "../src/config.ts";
+import { writeVisualSpecialists } from "../src/visual-specialists.ts";
 import { classifyToolCall } from "../src/state-change.ts";
 import { createPiDelegationPolicy } from "../src/index.ts";
 import { getRoleEntriesPath } from "../src/role-entries.ts";
@@ -540,6 +541,43 @@ async function withVisionHarness(
 }
 
 const EDIT = (path: string) => ({ path, edits: [{ oldText: "a", newText: "b" }] });
+
+test("the image nudge follows the switch on refresh, including an empty active list", async () => {
+  await withAgentDirectory(async () => {
+    for (const mode of ["off", "on"] as const) {
+      await withVisionHarness({ mode }, async (harness) => {
+        const settings = {
+          imageAnalysis: {
+            enabled: true,
+            entries: [
+              { provider: "missing", model: "one" },
+              { provider: "missing", model: "two" },
+              { ...visionImage, thinking: { level: "low" as const } },
+            ],
+          },
+          design3d: { enabled: true, entries: [visionImage] },
+        };
+        await writeVisualSpecialists(settings);
+        await harness.prompt();
+        const read = (path: string) => harness.toolCall("read", { path });
+        const first = await read("third.png");
+        if (mode === "on") assert.match(first?.reason ?? "", /Vision 3 role:.*vision-image:low/s);
+        else assert.equal(first, undefined);
+        assert.equal(await read("third.png"), undefined);
+        settings.imageAnalysis.entries = [];
+        await writeVisualSpecialists(settings);
+        await harness.prompt();
+        assert.equal(await read("empty.png"), undefined);
+        settings.imageAnalysis.enabled = false;
+        await writeVisualSpecialists(settings);
+        await harness.prompt();
+        const restored = await read("empty.png");
+        if (mode === "on") assert.match(restored?.reason ?? "", /Visual Design role/);
+        else assert.equal(restored, undefined);
+      });
+    }
+  });
+});
 
 test("the handler leaves an image read alone while the routing setting is off", async () => {
   await withAgentDirectory(async () => {

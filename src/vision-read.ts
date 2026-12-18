@@ -54,6 +54,7 @@ export type VisionThinkingPolicy =
 
 /** One configured Vision entry, as the caller resolved it, with what can launch it. */
 export type VisionEntryRef = Readonly<{
+  roleLabel?: string;
   provider: string;
   model: string;
   /** The entry's own thinking policy; absent leaves the launch form at the `LEVEL` placeholder. */
@@ -146,10 +147,11 @@ function entryLaunchName(entry: VisionEntryRef): string {
  * image with the main agent. It never states a count and never mentions a second path.
  */
 function visionReadReason(path: string, entry: VisionEntryRef): string {
+  const role = entry.roleLabel ?? "Visual Design";
   return [
-    "Not an error: this call was not run. Visual Design role: this image read is retained once.",
+    `Not an error: this call was not run. ${role} role: this image read is retained once.`,
     `Delegate it with the subagent tool to ${entryLaunchName(entry)}, giving it this exact path (${JSON.stringify(path)}) and what to extract from the image.`,
-    "Repeat this same read only if the user asked the main agent to read it or the Visual Design launch failed; the repeat passes.",
+    `Repeat this same read only if the user asked the main agent to read it or the ${role} launch failed. In either case, the repeat passes.`,
   ].join("\n");
 }
 
@@ -169,11 +171,11 @@ export function decideVisionRead(request: VisionReadRequest): VisionReadDecision
   // chose for images. An unusable entry counts the same way, because the model is still that model.
   if (request.entries.some((entry) => entryReference(entry) === request.mainModel))
     return pass("main-model-sees");
-  const usable = request.entries.filter((entry) => entry.usable);
-  if (usable.length === 0) return pass("no-usable-vision");
+  const usable = request.entries.find((entry) => entry.usable);
+  if (!usable) return pass("no-usable-vision");
   const key = imageReadKey(path, request.cwd, request.platform);
   if (request.retained.has(key)) return pass("already-retained");
   if (request.retained.size >= VISION_READ_KEY_LIMIT) request.retained.clear();
   request.retained.add(key);
-  return { action: "block", key, reason: visionReadReason(path, usable[0]!) };
+  return { action: "block", key, reason: visionReadReason(path, usable) };
 }
