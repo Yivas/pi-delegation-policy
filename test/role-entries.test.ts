@@ -12,13 +12,28 @@ import {
   getRoleEntriesPath,
   parseRoleEntries,
   parseRoleEntriesFile,
+  parseRoleEntryList,
   readRoleEntries,
   writeRoleEntries,
 } from "../src/role-entries.ts";
 import { mergeRoleEntries } from "../src/session-overrides.ts";
 import {
+  emptyVisualSpecialists,
+  firstUsableVisualEntry,
+  firstUsableVisualSpecialistEntry,
+  getVisualSpecialistsPath,
+  parseVisualSpecialistsFile,
+  readVisualSpecialists,
+  writeVisualSpecialists,
+  VISUAL_SPECIALISTS_SCOPE,
+} from "../src/visual-specialists.ts";
+import {
   CURRENT_SCHEMA_VERSION,
   emptyRoleEntries,
+  optionalRoleEntryKeys,
+  ROLE_LABELS,
+  VISUAL_ROLE_FAMILIES,
+  VISUAL_SPECIALIST_FAMILIES,
   type GlobalDefaults,
   type SessionDelegateState,
 } from "../src/types.ts";
@@ -581,4 +596,390 @@ test("the Writing family reaches the effective state and the policy block", () =
       admissions: {},
     } as never) ?? "";
   assert.doesNotMatch(plain, /that deliverable is Writing work/);
+});
+
+test("each visual family keeps three ordered keys beside Writing", () => {
+  assert.deepEqual([...VISUAL_ROLE_FAMILIES], ["imageAnalysis", "uiDesign", "design3d"]);
+  assert.deepEqual([...VISUAL_SPECIALIST_FAMILIES], ["imageAnalysis", "design3d"]);
+  assert.deepEqual(optionalRoleEntryKeys("imageAnalysis"), [
+    "imageAnalysis",
+    "imageAnalysis2",
+    "imageAnalysis3",
+  ]);
+  assert.deepEqual(optionalRoleEntryKeys("uiDesign"), ["uiDesign", "uiDesign2", "uiDesign3"]);
+  assert.deepEqual(optionalRoleEntryKeys("design3d"), ["design3d", "design3d2", "design3d3"]);
+  assert.deepEqual(optionalRoleEntryKeys("writing"), ["writing", "writing2", "writing3"]);
+
+  const labels = [
+    ...VISUAL_ROLE_FAMILIES.flatMap((family) => optionalRoleEntryKeys(family)),
+    ...optionalRoleEntryKeys("writing"),
+  ].map((key) => ROLE_LABELS[key]);
+  assert.deepEqual(labels, [
+    "Vision",
+    "Vision 2",
+    "Vision 3",
+    "Visual Design",
+    "Visual Design 2",
+    "Visual Design 3",
+    "3D Design",
+    "3D Design 2",
+    "3D Design 3",
+    "Writing",
+    "Writing 2",
+    "Writing 3",
+  ]);
+});
+
+test("nine visual slots coexist with Writing, independent levels and per-list limits", () => {
+  const shared = { provider: "example", model: "shared-visual" } as const;
+  const roles = parseRoleEntriesFile({
+    schemaVersion: 1,
+    uiDesign: [
+      { ...shared, thinking: { level: "low" as const } },
+      { provider: "example", model: "visual-2" },
+      { provider: "example", model: "visual-3" },
+    ],
+    writing: [
+      { provider: "example", model: "writer-1" },
+      {
+        provider: "example",
+        model: "writer-2",
+        thinking: { min: "low" as const, max: "high" as const },
+      },
+      { provider: "example", model: "writer-3", thinking: { level: "max" as const } },
+    ],
+  });
+  const specialists = parseVisualSpecialistsFile({
+    schemaVersion: 1,
+    imageAnalysis: {
+      enabled: true,
+      entries: [
+        { ...shared, thinking: { level: "high" as const } },
+        { provider: "example", model: "vision-2" },
+        {
+          provider: "example",
+          model: "vision-3",
+          thinking: { min: "low" as const, max: "medium" as const },
+        },
+      ],
+    },
+    design3d: {
+      enabled: false,
+      entries: [
+        { ...shared, thinking: { min: "low" as const, max: "high" as const } },
+        { provider: "example", model: "mesh-2", thinking: { level: "max" as const } },
+        { provider: "example", model: "mesh-3" },
+      ],
+    },
+  });
+  assert.ok(roles);
+  assert.ok(specialists);
+
+  const nineSlots = [
+    ...specialists.imageAnalysis.entries,
+    ...roles.entries.uiDesign,
+    ...specialists.design3d.entries,
+  ];
+  assert.equal(nineSlots.length, 9, "the nine visual slots are occupied at once");
+  assert.equal(roles.entries.writing.length, 3, "Writing keeps its three slots beside them");
+  assert.deepEqual(specialists.imageAnalysis.entries[0]!.thinking, { level: "high" });
+  assert.deepEqual(roles.entries.uiDesign[0]!.thinking, { level: "low" });
+  assert.deepEqual(specialists.design3d.entries[0]!.thinking, { min: "low", max: "high" });
+  assert.equal(specialists.imageAnalysis.entries[1]!.thinking, undefined);
+
+  for (const family of ["imageAnalysis", "uiDesign", "design3d", "writing"]) {
+    const entries = [1, 2, 3].map((slot) => ({ provider: "example", model: `${family}-${slot}` }));
+    assert.equal(parseRoleEntryList(entries)?.length, 3, `${family} accepts three entries`);
+    assert.equal(
+      parseRoleEntryList([...entries, { provider: "example", model: `${family}-4` }]),
+      undefined,
+      `${family} rejects a fourth entry`,
+    );
+    assert.equal(
+      parseRoleEntryList([entries[0], entries[0]]),
+      undefined,
+      `${family} rejects a repeated entry`,
+    );
+  }
+
+  assert.equal(
+    parseRoleEntriesFile({
+      schemaVersion: 1,
+      writing: [1, 2, 3, 4].map((slot) => ({ provider: "example", model: `w-${slot}` })),
+    }),
+    undefined,
+  );
+  assert.equal(
+    parseVisualSpecialistsFile({
+      schemaVersion: 1,
+      imageAnalysis: {
+        enabled: false,
+        entries: [1, 2, 3, 4].map((slot) => ({ provider: "example", model: `v-${slot}` })),
+      },
+      design3d: { enabled: false, entries: [] },
+    }),
+    undefined,
+  );
+});
+
+test("selection walks one ordered family list and never borrows from another role", () => {
+  const first = { provider: "example", model: "vision-1" };
+  const second = { provider: "example", model: "vision-2", thinking: { level: "high" as const } };
+  const third = { provider: "example", model: "vision-3" };
+  const entries = [first, second, third];
+
+  assert.deepEqual(
+    firstUsableVisualEntry("imageAnalysis", entries, (entry) => entry.model === second.model),
+    { family: "imageAnalysis", key: "imageAnalysis2", entry: second },
+  );
+  assert.equal(
+    firstUsableVisualEntry("imageAnalysis", entries, () => true)?.entry,
+    first,
+    "the first apt entry in list order wins",
+  );
+  assert.equal(
+    firstUsableVisualEntry("imageAnalysis", [], () => true),
+    undefined,
+  );
+
+  const specialists = {
+    imageAnalysis: { enabled: true, entries: [first, second] },
+    design3d: { enabled: true, entries: [third] },
+  };
+  assert.equal(
+    firstUsableVisualSpecialistEntry(
+      specialists,
+      "imageAnalysis",
+      (entry) => entry.model === second.model,
+    )?.key,
+    "imageAnalysis2",
+  );
+  assert.equal(
+    firstUsableVisualSpecialistEntry(
+      { imageAnalysis: { enabled: true, entries: [] }, design3d: specialists.design3d },
+      "imageAnalysis",
+      () => true,
+    ),
+    undefined,
+    "an empty Vision list is not filled from 3D Design",
+  );
+  specialists.imageAnalysis.enabled = false;
+  assert.equal(
+    firstUsableVisualSpecialistEntry(specialists, "imageAnalysis", () => true),
+    undefined,
+  );
+});
+
+test("visual specialists start off and a switch cycle keeps entries and levels", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pi-delegation-roles-"));
+  try {
+    const path = join(directory, "delegation-policy.json");
+    const missing = await readVisualSpecialists(path);
+    assert.deepEqual(missing.specialists, emptyVisualSpecialists());
+    assert.equal(missing.present, false);
+    assert.equal(missing.invalid, false);
+    assert.deepEqual(missing.diagnostics, []);
+
+    const entries = [
+      { provider: "example", model: "vision-1" },
+      {
+        provider: "example",
+        model: "vision-2",
+        thinking: { min: "low" as const, max: "high" as const },
+      },
+      { provider: "example", model: "vision-3", thinking: { level: "max" as const } },
+    ];
+    const enabled = {
+      imageAnalysis: { enabled: true, entries },
+      design3d: { enabled: false, entries: [{ provider: "example", model: "mesh-1" }] },
+    };
+    assert.equal(await writeVisualSpecialists(enabled, path), "saved");
+
+    const opened = await readVisualSpecialists(path);
+    assert.equal(opened.specialists.imageAnalysis.enabled, true);
+    assert.equal(
+      opened.specialists.design3d.enabled,
+      false,
+      "choosing models does not activate the other switch",
+    );
+    assert.deepEqual(opened.specialists.imageAnalysis.entries, entries);
+
+    const switchedOff = {
+      ...opened.specialists,
+      imageAnalysis: {
+        enabled: false,
+        entries: opened.specialists.imageAnalysis.entries,
+      },
+    };
+    assert.equal(await writeVisualSpecialists(switchedOff, path), "saved");
+    const reopened = await readVisualSpecialists(path);
+    assert.equal(reopened.specialists.imageAnalysis.enabled, false);
+    assert.deepEqual(
+      reopened.specialists.imageAnalysis.entries,
+      entries,
+      "turning the switch off keeps order and thinking levels",
+    );
+    assert.equal(await writeVisualSpecialists(switchedOff, path), "unchanged");
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("unknown visual specialists formats are diagnosed and never overwritten", async () => {
+  const valid = {
+    imageAnalysis: { enabled: true, entries: [{ provider: "example", model: "vision-1" }] },
+    design3d: { enabled: false, entries: [] },
+  };
+  assert.deepEqual(parseVisualSpecialistsFile({ schemaVersion: 1, ...valid }), valid);
+  assert.equal(
+    parseVisualSpecialistsFile({ schemaVersion: 2, ...valid }),
+    undefined,
+    "another schema is not ours",
+  );
+  assert.equal(
+    parseVisualSpecialistsFile({ schemaVersion: 1, imageAnalysis: valid.imageAnalysis }),
+    undefined,
+    "both families state their switch and list",
+  );
+  assert.equal(
+    parseVisualSpecialistsFile({
+      schemaVersion: 1,
+      ...valid,
+      imageAnalysis: { ...valid.imageAnalysis, enabled: "yes" },
+    }),
+    undefined,
+  );
+  assert.equal(parseVisualSpecialistsFile({ schemaVersion: 1, ...valid, extra: true }), undefined);
+
+  const directory = await mkdtemp(join(tmpdir(), "pi-delegation-roles-"));
+  try {
+    const path = join(directory, "delegation-policy.json");
+    const file = getVisualSpecialistsPath(path);
+    await writeFile(file, '{"schemaVersion":2,"imageAnalysis":{}}\n', "utf8");
+    const before = await readFile(file, "utf8");
+    const loaded = await readVisualSpecialists(path);
+    assert.deepEqual(loaded.specialists, emptyVisualSpecialists());
+    assert.equal(loaded.invalid, true);
+    assert.equal(loaded.diagnostics.length, 1);
+    assert.equal(loaded.diagnostics[0]!.scope, VISUAL_SPECIALISTS_SCOPE);
+    assert.match(loaded.diagnostics[0]!.message, /Visual specialists settings are invalid/);
+    assert.equal(await writeVisualSpecialists(valid, path), "unknown-state");
+    assert.equal(
+      await readFile(file, "utf8"),
+      before,
+      "an unknown file is preserved byte for byte",
+    );
+
+    await rm(file);
+    assert.equal(await writeVisualSpecialists(valid, path), "saved");
+    const saved = await readFile(file, "utf8");
+    assert.equal(
+      await writeVisualSpecialists(
+        {
+          imageAnalysis: {
+            enabled: true,
+            entries: [1, 2, 3, 4].map((slot) => ({ provider: "example", model: `v-${slot}` })),
+          },
+          design3d: { enabled: false, entries: [] },
+        },
+        path,
+      ),
+      "failed",
+      "a list the reader rejects is never written",
+    );
+    assert.equal(await readFile(file, "utf8"), saved);
+    assert.equal(
+      await writeVisualSpecialists(
+        {
+          imageAnalysis: {
+            enabled: true,
+            entries: [
+              { provider: "example", model: "same" },
+              { provider: "example", model: "same" },
+            ],
+          },
+          design3d: { enabled: false, entries: [] },
+        },
+        path,
+      ),
+      "failed",
+    );
+
+    await rm(file);
+    await mkdir(file);
+    const unreadable = await readVisualSpecialists(path);
+    assert.equal(unreadable.diagnostics.length, 1);
+    assert.match(unreadable.diagnostics[0]!.message, /could not be read/);
+    assert.equal(await writeVisualSpecialists(valid, path), "unknown-state");
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("roles v1 keeps its keys and legacy Vision only feeds the existing migration", () => {
+  assert.equal(
+    parseRoleEntriesFile({ schemaVersion: 1, imageAnalysis: [uiDesign] }),
+    undefined,
+    "Vision entries live in the visual-specialists sidecar",
+  );
+  assert.equal(
+    parseRoleEntriesFile({ schemaVersion: 1, design3d: [uiDesign] }),
+    undefined,
+    "3D Design entries live in the visual-specialists sidecar",
+  );
+  assert.deepEqual(parseRoleEntriesFile({ schemaVersion: 1, vision: [uiDesign] }), {
+    entries: emptyRoleEntries(),
+    legacyVision: [uiDesign],
+  });
+});
+
+test("reading twice keeps the old roles models and the pending Vision conflict", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pi-delegation-roles-"));
+  try {
+    const path = join(directory, "delegation-policy.json");
+    await writeFile(
+      getRoleEntriesPath(path),
+      `${JSON.stringify({ schemaVersion: 1, uiDesign: [visual], vision: [uiDesign] }, null, 2)}\n`,
+      "utf8",
+    );
+    const first = await readRoleEntries(path);
+    const second = await readRoleEntries(path);
+    assert.deepEqual(first.entries, second.entries);
+    assert.deepEqual(first.legacyVision, second.legacyVision);
+    for (const loaded of [first, second]) {
+      const effective = resolveDelegateState(
+        defaults,
+        activeSession,
+        loaded.entries,
+        loaded.legacyVision,
+      );
+      assert.deepEqual(effective.uiDesign, visual);
+      assert.deepEqual(effective.roleEntriesMigration, { legacy: [uiDesign] });
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("an old-format roles save leaves the visual specialists file intact", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pi-delegation-roles-"));
+  try {
+    const path = join(directory, "delegation-policy.json");
+    const specialists = {
+      imageAnalysis: { enabled: true, entries: [{ provider: "example", model: "vision-1" }] },
+      design3d: { enabled: false, entries: [] },
+    };
+    assert.equal(await writeVisualSpecialists(specialists, path), "saved");
+    const before = await readFile(getVisualSpecialistsPath(path), "utf8");
+    assert.equal(
+      await writeRoleEntries({ ...emptyRoleEntries(), uiDesign: [uiDesign] }, path),
+      "saved",
+    );
+    assert.equal(await readFile(getVisualSpecialistsPath(path), "utf8"), before);
+    const reread = await readVisualSpecialists(path);
+    assert.deepEqual(reread.specialists, specialists);
+    assert.deepEqual((await readRoleEntries(path)).entries.uiDesign, [uiDesign]);
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
 });

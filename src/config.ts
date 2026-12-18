@@ -94,6 +94,7 @@ export type ConfigDiagnostic = {
     | "advisor-reminder"
     | "role-entries"
     | "role-entries-migration"
+    | "visual-specialists"
     | "advisor-read"
     | "advisor-filters"
     | "advisor-level"

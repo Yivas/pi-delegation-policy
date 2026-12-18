@@ -23,8 +23,7 @@ export type ModelRole = (typeof MODEL_ROLES)[number];
 /**
  * Optional roles keep up to three entries each. Every entry is its own key, so the launch guard, the
  * thinking policy and the status line keep addressing one concrete model instead of a list index that
- * a removal in the panel would silently shift. Visual Design covers image reading, presentation edits
- * and visual checks, so the mandate decides the modality and the model capability decides the entry.
+ * a removal in the panel would silently shift. Only these two families belong to the roles file.
  */
 export const OPTIONAL_ROLE_FAMILIES = ["uiDesign", "writing"] as const;
 export type OptionalRoleFamily = (typeof OPTIONAL_ROLE_FAMILIES)[number];
@@ -38,18 +37,57 @@ export const OPTIONAL_ROLE_ENTRY_KEYS = [
   "writing3",
 ] as const;
 export type OptionalRoleEntryKey = (typeof OPTIONAL_ROLE_ENTRY_KEYS)[number];
+/** Vision and 3D Design keep their own switches and lists in delegation-policy.visual-specialists.json. */
+export const VISUAL_SPECIALIST_FAMILIES = ["imageAnalysis", "design3d"] as const;
+export type VisualSpecialistFamily = (typeof VISUAL_SPECIALIST_FAMILIES)[number];
+export const VISUAL_SPECIALIST_ENTRY_KEYS = [
+  "imageAnalysis",
+  "imageAnalysis2",
+  "imageAnalysis3",
+  "design3d",
+  "design3d2",
+  "design3d3",
+] as const;
+export type VisualSpecialistEntryKey = (typeof VISUAL_SPECIALIST_ENTRY_KEYS)[number];
+/** The three visual role families: Vision, Visual Design and 3D Design. */
+export const VISUAL_ROLE_FAMILIES = ["imageAnalysis", "uiDesign", "design3d"] as const;
+export type VisualRoleFamily = (typeof VISUAL_ROLE_FAMILIES)[number];
+export type VisualRoleEntryKey =
+  VisualSpecialistEntryKey | Extract<OptionalRoleEntryKey, `uiDesign${string}`>;
+export type RoleFamily = OptionalRoleFamily | VisualSpecialistFamily;
+export const LAUNCH_ENTRY_KEYS = [
+  ...OPTIONAL_ROLE_ENTRY_KEYS,
+  ...VISUAL_SPECIALIST_ENTRY_KEYS,
+] as const;
+export type LaunchEntryKey = (typeof LAUNCH_ENTRY_KEYS)[number];
 /** The entry keys of one family, in preference order. */
-export function optionalRoleEntryKeys(family: OptionalRoleFamily): OptionalRoleEntryKey[] {
+export function optionalRoleEntryKeys(family: OptionalRoleFamily): OptionalRoleEntryKey[];
+export function optionalRoleEntryKeys(family: VisualSpecialistFamily): VisualSpecialistEntryKey[];
+export function optionalRoleEntryKeys(family: VisualRoleFamily): VisualRoleEntryKey[];
+export function optionalRoleEntryKeys(
+  family: RoleFamily,
+): Array<OptionalRoleEntryKey | VisualSpecialistEntryKey>;
+export function optionalRoleEntryKeys(
+  family: RoleFamily,
+): Array<OptionalRoleEntryKey | VisualSpecialistEntryKey> {
+  if (family === "imageAnalysis" || family === "design3d")
+    return VISUAL_SPECIALIST_ENTRY_KEYS.filter((key) => key.startsWith(family));
   return OPTIONAL_ROLE_ENTRY_KEYS.filter((key) => key.startsWith(family));
 }
 export type ModelConfigKey = ModelRole | OptionalRoleEntryKey | "advisor";
-export const ROLE_LABELS: Record<ModelConfigKey, string> = {
+export const ROLE_LABELS: Record<ModelConfigKey | VisualSpecialistEntryKey, string> = {
   small: "Small",
   medium: "Medium",
   large: "Large",
+  imageAnalysis: "Vision",
+  imageAnalysis2: "Vision 2",
+  imageAnalysis3: "Vision 3",
   uiDesign: "Visual Design",
   uiDesign2: "Visual Design 2",
   uiDesign3: "Visual Design 3",
+  design3d: "3D Design",
+  design3d2: "3D Design 2",
+  design3d3: "3D Design 3",
   writing: "Writing",
   writing2: "Writing 2",
   writing3: "Writing 3",
