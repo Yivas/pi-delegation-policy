@@ -80,7 +80,10 @@ import {
   getAdvisorLevelPath,
   writeAdvisorLevelFile,
 } from "../src/advisor-level.ts";
-import { SESSION_OVERRIDES_ENTRY_TYPE } from "../src/session-overrides.ts";
+import {
+  SESSION_OVERRIDES_ENTRY_TYPE,
+  VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+} from "../src/session-overrides.ts";
 import { readProviderAdmissions, writeProviderAdmissions } from "../src/provider-admissions.ts";
 import { getRoleEntriesPath, readRoleEntries } from "../src/role-entries.ts";
 import { ADVISOR_WORKSPACE_PREFIX } from "../src/advisor-workspace.ts";
@@ -909,6 +912,27 @@ test("visual roles follow the deliverable and an unavailable Vision never redire
         );
         assert.equal(statusText(state).includes("vision-mode=on (no usable model)"), enabled);
       }
+});
+
+test("a text-only Vision entry is stated as a fact and never offered for launch", () => {
+  const blind = { provider: "example", model: "blind-vision" };
+  const blindModel = { ...model(blind), input: ["text"] } as TestModel;
+  const ctx = context({
+    availableModels: [model(small), model(medium), model(large), blindModel],
+  });
+  const state = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+  state.visualSpecialists = {
+    imageAnalysis: { enabled: true, entries: [blind] },
+    design3d: { enabled: false, entries: [] },
+  };
+  validateRuntime(ctx, state);
+  const policy = buildDelegationPolicy(state) ?? "";
+  // The line is a fact about the models this configuration holds, so the entry it cannot launch is
+  // still named with what the registry reports.
+  assert.match(policy, /Model input \(as the host registry reports it\): .*Vision text only/);
+  // No rule offers the entry that cannot read an image as an exact launch.
+  assert.match(policy, /Standalone image analysis has no usable specialist/);
+  assert.doesNotMatch(policy, /Vision: exact model/);
 });
 
 test("image read routing switches the Visual Design and Writing text in normal and orchestrator", () => {
@@ -3553,6 +3577,56 @@ test("a saved global step is named when the defaults step cannot confirm its wri
   });
 });
 
+test("a failed clear of the visual specialist overrides reports that failure on Save", async () => {
+  await withAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, { ...defaults, intensity: "normal" });
+    // The branch carries its own Vision switch, so Save promotes it and then clears the override.
+    const branch: unknown[] = [
+      {
+        type: "custom",
+        customType: VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+        data: { schemaVersion: 1, imageAnalysis: { enabled: true } },
+      },
+    ];
+    const clearing: string[] = [];
+    const pi = {
+      appendEntry: (customType: string, data: unknown) => {
+        if (customType === VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE) {
+          clearing.push(customType);
+          throw new Error("append failed");
+        }
+        branch.push({ type: "custom", customType, data });
+      },
+    } as never;
+
+    let view = "";
+    const editorContext = context({
+      branch,
+      runCustom: async (component) => {
+        saveAsDefaults(component);
+        view = await waitForRenderedText(
+          component,
+          "Defaults saved. Could not clear the visual specialist overrides for this branch.",
+          140,
+        );
+        sendKeys(component, KEY_ESCAPE);
+      },
+    });
+    await openDelegateEditor(editorContext, pi);
+
+    assert.equal(clearing.length, 1, "the failed append is the one that clears the overrides");
+    assert.match(
+      view,
+      /Defaults saved\. Could not clear the visual specialist overrides for this branch\./,
+    );
+    assert.doesNotMatch(
+      view,
+      /Partially saved: the delegation file and the Advisor companion may disagree\./,
+    );
+  });
+});
+
 test("an admission is stored at the edit in tool mode and the correction step fails on its own", async () => {
   await withAgentDirectory(async (directory) => {
     const admissionPath = join(directory, "admissions.json");
@@ -4053,6 +4127,32 @@ test("the status line separates configured Visual Design from image-read routing
   );
   validateRuntime(context(), disabled);
   assert.match(statusText(disabled), /image-read-routing=off \(visual-design=not-configured\)/);
+});
+
+test("an enabled Vision under delegation off names the switch instead of an unavailable model", () => {
+  // The entry is a valid image model, so "unavailable" would be a guess: delegation off resolves no
+  // entry status at all, and the switch that stops the launch is the only fact the token has.
+  const eye = { ...model(uiDesignImage), input: ["text", "image"] } as TestModel;
+  const ctx = context({ availableModels: [model(small), model(medium), model(large), eye] });
+  const specialists = {
+    imageAnalysis: { enabled: true, entries: [uiDesignImage] },
+    design3d: { enabled: false, entries: [] },
+  };
+
+  const off = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "off" });
+  off.imageReadRouting = "on";
+  off.visualSpecialists = specialists;
+  validateRuntime(ctx, off);
+  const status = statusText(off);
+  assert.match(status, /image-read-routing=on \(vision=delegation-off\)/);
+  assert.doesNotMatch(status, /vision=unavailable/);
+
+  // With delegation on, the same entry is the usable specialist the token reports.
+  const running = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+  running.imageReadRouting = "on";
+  running.visualSpecialists = specialists;
+  validateRuntime(ctx, running);
+  assert.match(statusText(running), /image-read-routing=on \(vision=routed\)/);
 });
 
 test("cancelling the editor leaves the launch correction file untouched", async () => {

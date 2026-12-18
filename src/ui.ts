@@ -324,12 +324,13 @@ export async function openDelegateEditor(
                 emptySessionVisualSpecialists(),
               );
             } catch {
+              const message =
+                "Defaults saved. Could not clear the visual specialist overrides for this branch.";
               return {
                 kind: "partial",
                 defaults,
-                diagnostics: [
-                  "Defaults saved. Could not clear the visual specialist overrides for this branch.",
-                ],
+                diagnostics: [message],
+                message,
               };
             }
             state.visualSpecialistsOverrides = emptySessionVisualSpecialists();

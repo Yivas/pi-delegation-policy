@@ -358,12 +358,13 @@ export type ApplyOutcome =
 
 /**
  * `unchanged` means this save left the previous global files in place; `partial` means it could not
- * complete or confirm the pair, so the delegation file and the Advisor companion may disagree.
+ * complete or confirm the pair, so the delegation file and the Advisor companion may disagree. A
+ * `message` states a failure the generic Advisor warning would hide.
  */
 export type SaveDefaultsOutcome =
   | { kind: "saved"; defaults: GlobalDefaults }
   | { kind: "unchanged" }
-  | { kind: "partial"; defaults?: GlobalDefaults; diagnostics?: string[] };
+  | { kind: "partial"; defaults?: GlobalDefaults; diagnostics?: string[]; message?: string };
 
 export interface DelegatePanelOptions {
   tui: TUI;
@@ -4516,7 +4517,9 @@ export class DelegatePanel implements Component, Focusable {
           this.diagnostics.splice(0, this.diagnostics.length, ...outcome.diagnostics);
         this.message = {
           kind: "error",
-          text: `Partially saved: the delegation file and the Advisor companion may disagree.${kept}`,
+          text:
+            outcome.message ??
+            `Partially saved: the delegation file and the Advisor companion may disagree.${kept}`,
         };
       } else {
         // `unchanged` means the writer could not read the previous state and wrote nothing, so the
