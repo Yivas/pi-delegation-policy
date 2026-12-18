@@ -34,7 +34,7 @@ correct):
 
 - a role name in place of a model (`small`, `medium`, `large`, `visual-design`, `ui-design`,
   `uidesign`, `writing`, `advisor`, `advisor-1` to `advisor-3`, case-insensitive) becomes that role's exact
-  provider/model with a level. The development version also accepts `vision`, `3d-design` and their `-2`/`-3` slot aliases.
+  provider/model with a level. The check also accepts `vision`, `3d-design` and their `-2` and `-3` slot aliases.
 - a role's exact model with no `:LEVEL` gains one: the role's fixed level, the lowest supported level
   inside its range, or `medium` clamped to what the model supports when it has no policy;
 - a child whose model is exactly one configured Advisor's runs with that Advisor's profile, whatever

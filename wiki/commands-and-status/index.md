@@ -35,7 +35,7 @@ available. The editor requires TUI mode, while these arguments also work in othe
 | `/delegate visual-design 2\|3 PROVIDER/MODEL`                          | Set Visual Design entry 2 or 3; `remove` clears it.                       |
 | `/delegate writing [2\|3] PROVIDER/MODEL`                              | Set a Writing entry; `remove` clears it.                                  |
 
-**Vision and 3D Design (development version).** Each command below changes global defaults except a bare role name, which shows its effective settings. Replace the example references with models in your registry.
+**Vision and 3D Design.** Each command below changes global defaults except a bare role name, which shows its effective settings. Replace the example references with models in your registry.
 
 ```text
 /delegate vision example/reader low

@@ -8,7 +8,7 @@
   <a href="https://www.npmjs.com/package/pi-delegation-policy"><img src="https://img.shields.io/npm/l/pi-delegation-policy" alt="License on npm"></a>
 </p>
 
-[Documentation](https://yivas.github.io/pi-delegation-policy/) · Version **0.43.0**
+[Documentation](https://yivas.github.io/pi-delegation-policy/) · Version **0.44.0**
 
 Requires Pi `0.87.1` or later (`>=0.87.1`). Version `0.14.1` supports Pi `0.84.3` or later.
 
@@ -25,7 +25,7 @@ The block also asks for a brief on every child: the bounded outcome and its owne
 ## Install
 
 ```bash
-pi install npm:pi-delegation-policy@0.43.0
+pi install npm:pi-delegation-policy@0.44.0
 # restart Pi, or run /reload
 ```
 
@@ -52,7 +52,7 @@ While delegation is active, every ordinary role needs an explicit decision: an e
 
 The policy weighs task fit and then picks the least costly enabled role that can meet the acceptance criteria. When none can, the work stays with the main agent. Preference (`efficient`, `standard`, `intensive`) only breaks ties between Small and Medium, and does nothing when either is disabled.
 
-Visual Design and Writing each take up to three models. The development version adds two independent lists of three in the **Visual** section of `/delegate`. Enable **Vision** to analyze images without editing them, or **3D Design** to model objects and edit scenes. Both start off. Turning either off keeps its models and thinking levels. Visual Design still handles presentation edits and checks its own results.
+Visual Design and Writing each take up to three models. In `/delegate`, the **Visual** section has three slots each for Vision and 3D Design. Enable **Vision** to analyze images without editing them, or **3D Design** to model objects and edit scenes. Both start off. Turning either off keeps its models and thinking levels. Visual Design still handles presentation edits and checks its own results.
 
 **Image read routing** is a separate global setting, `off` by default. Turn it on and save as defaults for a one-time `read` prompt per image path. It suggests Vision when enabled, otherwise Visual Design. If Vision has no usable image reader, the read passes without a substitute. See [image reads and settings](https://yivas.github.io/pi-delegation-policy/configuration/#image-reads-by-the-main-agent).
 
@@ -94,8 +94,8 @@ ContextShunt is a separate opt-in layer, off by default. `observe` records what 
 /delegate advisor 1|2|3|4 model remove           Remove an entry
 /delegate advisor threads status|recover|reset  Inspect, recover or reset threads
 /delegate visual-design 2|3 PROVIDER/MODEL    Add a Visual Design entry
-/delegate vision [2|3] PROVIDER/MODEL        Set an image reader (development version)
-/delegate 3d-design [2|3] PROVIDER/MODEL     Set a 3D modeler (development version)
+/delegate vision [2|3] PROVIDER/MODEL        Set an image reader
+/delegate 3d-design [2|3] PROVIDER/MODEL     Set a 3D modeler
 /delegate writing [2|3] PROVIDER/MODEL        Add a Writing entry
 /delegate context off|observe|enforce|status   Set or inspect ContextShunt
 /delegate context allow TOKEN LINES BYTES     Approve the next blocked read once

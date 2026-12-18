@@ -217,7 +217,7 @@ Advisor-only sessions carry no brief guidance.
 
 Visual Design changes layout, spacing, typography and styling. Writing edits the words. Both accept up to three exact models each. Visual Design can compare an interface against a screenshot and check the result after editing.
 
-**Vision and 3D Design (development version)** each have three more slots. Choose by what you want back:
+**Vision and 3D Design** each have three more slots. Choose by what you want back:
 
 - To identify defects in an existing render, use Vision. It reports what it sees without editing files.
 - To match a page to a screenshot, use Visual Design.
@@ -731,10 +731,10 @@ before.
 While delegation is active, or while an Advisor is enabled, the launch check corrects three
 unambiguous cases instead of refusing them, and tells the agent what it applied. The three cases, and
 the refusals that remain, are listed under [launch check](/limits-and-privacy/#launch-check). Accepted
-role names are `small`, `medium`, `large`, `visual-design`, `ui-design`, `uidesign`, `writing`, `advisor`,
-`advisor-1`, `advisor-2` and `advisor-3`, case-insensitive, plus the development-version aliases `vision` and `3d-design`. The added level is the role's fixed level,
+role names are `small`, `medium`, `large`, `visual-design`, `ui-design`, `uidesign`, `writing`, `vision`, `3d-design`, `advisor`,
+`advisor-1`, `advisor-2` and `advisor-3`, case-insensitive. The added level is the role's fixed level,
 the lowest supported level inside its range, or `medium` clamped to what the model supports when the
-role has no policy. Append `-2` or `-3` to `visual-design`, `ui-design` or `writing` to select another slot. `vision-2`, `vision-3`, `3d-design-2` and `3d-design-3` are the development-version slot aliases. If an exact model and level match several roles including a new specialist, use a role name such as `vision-2`.
+role has no policy. Append `-2` or `-3` to `visual-design`, `ui-design`, `writing`, `vision` or `3d-design` to select another slot. If an exact model and level match several roles including Vision or 3D Design, use a role name such as `vision-2`.
 
 A test mode refuses those cases instead, which keeps the pre-correction behaviour for measurement.
 Set it in `/delegate`, on the **Launch correction** row. `correct` is the default, and `block` is the
