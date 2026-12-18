@@ -36,13 +36,14 @@ import {
   validAdvisors,
 } from "./runtime.ts";
 import {
-  OPTIONAL_ROLE_ENTRY_KEYS,
+  LAUNCH_ENTRY_KEYS,
+  VISUAL_SPECIALIST_ENTRY_KEYS,
   ROLE_LABELS,
   THINKING_LEVEL_NAMES,
   type AdvisorSetting,
   type ModelRef,
   type ModelRole,
-  type OptionalRoleEntryKey,
+  type LaunchEntryKey,
   type ThinkingLevelName,
   type ThinkingPolicy,
 } from "./types.ts";
@@ -77,6 +78,12 @@ const ROLE_ALIASES: ReadonlyMap<string, { role: Role } | { advisor: number }> = 
   // `/delegate status` prints the family as `ui-design-2`, so that spelling launches too.
   ["ui-design-2", { role: "uiDesign2" }],
   ["ui-design-3", { role: "uiDesign3" }],
+  ["vision", { role: "imageAnalysis" }],
+  ["vision-2", { role: "imageAnalysis2" }],
+  ["vision-3", { role: "imageAnalysis3" }],
+  ["3d-design", { role: "design3d" }],
+  ["3d-design-2", { role: "design3d2" }],
+  ["3d-design-3", { role: "design3d3" }],
   ["writing", { role: "writing" }],
   ["writing-2", { role: "writing2" }],
   ["writing-3", { role: "writing3" }],
@@ -86,7 +93,7 @@ const ROLE_ALIASES: ReadonlyMap<string, { role: Role } | { advisor: number }> = 
   ["advisor-3", { advisor: 2 }],
 ]);
 
-type Role = ModelRole | OptionalRoleEntryKey;
+type Role = ModelRole | LaunchEntryKey;
 
 /**
  * A stated role name is matched case-insensitively and with spaces for dashes, because the block
@@ -194,7 +201,7 @@ function policyText(policy: ThinkingPolicy | undefined): string {
 export function enabledRoles(state: RuntimeState): Role[] {
   return [
     ...enabledOrdinaryRoles(state.effective),
-    ...OPTIONAL_ROLE_ENTRY_KEYS.filter((key) => state.effective[key] !== undefined),
+    ...LAUNCH_ENTRY_KEYS.filter((key) => state.effective[key] !== undefined),
   ];
 }
 
@@ -212,8 +219,8 @@ function unavailableAdvisorLines(state: RuntimeState): string[] {
   );
 }
 
-function isOptionalEntry(role: Role): role is OptionalRoleEntryKey {
-  return OPTIONAL_ROLE_ENTRY_KEYS.some((key) => key === role);
+function isOptionalEntry(role: Role): role is LaunchEntryKey {
+  return LAUNCH_ENTRY_KEYS.some((key) => key === role);
 }
 
 /**
@@ -369,6 +376,18 @@ function checkOrdinaryChild(
     const why = checkThinking(level, supported, state.effective.thinking[role]);
     return why ? [{ code: why.code, message: `${ROLE_LABELS[role]}: ${why.message}` }] : [];
   });
+  if (
+    candidates.length - failures.length > 1 &&
+    candidates.some(
+      (role) =>
+        VISUAL_SPECIALIST_ENTRY_KEYS.some((key) => key === role) &&
+        !checkNamedRole(state, role, level),
+    )
+  )
+    return {
+      code: "shared-model-conflict",
+      message: `model "${base}" matches several enabled roles at this level. Specify the role and slot instead`,
+    };
   if (failures.length !== candidates.length) return undefined;
   // The code names the first failing role; the message lists every failure.
   return {
@@ -425,9 +444,12 @@ function childRoles(state: RuntimeState, stated: StatedChildren): LaunchChildRol
     if (!entry) return "unknown";
     if (ADVISOR_AGENTS.has(typeof entry.agent === "string" ? entry.agent : "")) return "advisor";
     if (typeof model !== "string" || !model.trim()) return "unknown";
-    const { base } = splitModel(model.trim());
+    const { base, level } = splitModel(model.trim());
     const role = enabledRoles(state).find(
-      (candidate) => reference(roleSetting(state, candidate)) === base,
+      (candidate) =>
+        reference(roleSetting(state, candidate)) === base &&
+        (!isOptionalEntry(candidate) || isOptionalEntryModelUsable(state, candidate)) &&
+        !checkNamedRole(state, candidate, level),
     );
     return role ?? "unknown";
   });
@@ -497,7 +519,7 @@ function correctModel(state: RuntimeState, stated: string): ModelCorrection {
         refusal: { code: "wrong-model", message: `role "${base}" is disabled` },
       };
     const status = state.modelStatuses.get(role);
-    if (status?.kind !== "available")
+    if (status?.kind !== "available" || !isOptionalEntryModelUsable(state, role))
       return {
         kind: "refused",
         refusal: { code: "wrong-model", message: `role "${base}" has no available model` },
@@ -542,7 +564,7 @@ function correctModel(state: RuntimeState, stated: string): ModelCorrection {
     const levels = new Set<ThinkingLevelName>();
     for (const role of roles) {
       const status = state.modelStatuses.get(role);
-      if (status?.kind !== "available") continue;
+      if (status?.kind !== "available" || !isOptionalEntryModelUsable(state, role)) continue;
       const chosen = addedLevel(status.model, state.effective.thinking[role]);
       if (chosen) levels.add(chosen);
     }
@@ -983,7 +1005,8 @@ export function inspectSubagentLaunch(
     );
   }
   if (!corrections.length) return allowed(children);
-  return allowed(childRoles(state, stated), true, corrections, correctionNote(corrections));
+  const resolvedRoles = childRoles(state, stated).map((role, index) => plans[index]?.role ?? role);
+  return allowed(resolvedRoles, true, corrections, correctionNote(corrections));
 }
 
 /**

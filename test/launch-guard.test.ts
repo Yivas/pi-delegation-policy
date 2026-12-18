@@ -71,6 +71,58 @@ function state(
   };
 }
 
+test("visual aliases bind a particular slot even when all families share a model", () => {
+  const runtime = state();
+  const slots = [
+    "imageAnalysis",
+    "imageAnalysis2",
+    "imageAnalysis3",
+    "uiDesign",
+    "uiDesign2",
+    "uiDesign3",
+    "design3d",
+    "design3d2",
+    "design3d3",
+  ] as const;
+  const tasks = ["vision", "visual-design", "3d-design"].flatMap((name) =>
+    ["", "-2", "-3"].map((suffix) => ({ agent: "worker", model: name + suffix })),
+  );
+  assert.equal(inspectSubagentLaunch({ model: "vision" }, runtime).refusal?.code, "wrong-model");
+  for (const [i, key] of slots.entries()) {
+    const ref = { provider: "example", model: `shared-${i % 3}` };
+    runtime.effective[key] = ref;
+    runtime.effective.thinking[key] = { level: i < 3 ? "low" : "high" };
+    runtime.modelStatuses.set(key, {
+      kind: "available",
+      model: { ...model(ref), input: ["text", "image"] } as never,
+    });
+  }
+  const result = inspectSubagentLaunch({ workflow: "parallel", args: { tasks } }, runtime);
+  assert.equal(result.refusal, undefined);
+  assert.deepEqual(result.children, slots);
+  assert.equal(tasks[2]?.model, "example/shared-2:low");
+  assert.equal(tasks[8]?.model, "example/shared-2:high");
+  assert.deepEqual(inspectSubagentLaunch({ model: "ui-design-3:high" }, runtime).children, [
+    "uiDesign3",
+  ]);
+  assert.deepEqual(inspectSubagentLaunch({ model: "example/shared-2:low" }, runtime).children, [
+    "imageAnalysis3",
+  ]);
+  assert.equal(
+    inspectSubagentLaunch({ model: "example/shared-2:high" }, runtime).refusal?.code,
+    "shared-model-conflict",
+  );
+  assert.equal(
+    inspectSubagentLaunch({ model: "vision-3:high" }, runtime).refusal?.code,
+    "thinking-outside-policy",
+  );
+  runtime.modelStatuses.set("imageAnalysis3", {
+    kind: "available",
+    model: { ...model(small), input: ["text"] } as never,
+  });
+  assert.equal(inspectSubagentLaunch({ model: "vision-3" }, runtime).refusal?.code, "wrong-model");
+});
+
 test("an Advisor child is refused when the call asks the host to branch the session", () => {
   // The Advisor answers from the brief the extension writes; a forked child would send the whole
   // conversation to its provider, so the promise that this never happens is enforced here.

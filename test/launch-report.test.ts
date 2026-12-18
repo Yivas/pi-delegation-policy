@@ -32,6 +32,16 @@ test("the count keeps allowed launches per role and counts refusals apart", () =
   });
 });
 
+test("visual launches keep independent family and slot counts", () => {
+  const roles = ["imageAnalysis3", "uiDesign3", "design3d3", "imageAnalysis3"] as const;
+  const counts = tallyLaunchLines(line({ event: "launch", outcome: "allowed", roles }));
+  assert.deepEqual(counts.byRole, { imageAnalysis3: 2, uiDesign3: 1, design3d3: 1 });
+  assert.match(
+    launchSummaryText(counts, ["imageAnalysis3", "uiDesign3", "design3d3"]),
+    /Vision 3 2.*Visual Design 3 1.*3D Design 3 1/,
+  );
+});
+
 test("a role that never launched stays absent instead of counting zero", () => {
   const counts = tallyLaunchLines(line({ event: "launch", outcome: "allowed", roles: ["small"] }));
   assert.equal(counts.byRole.medium, undefined);
