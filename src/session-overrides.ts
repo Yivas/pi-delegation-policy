@@ -6,9 +6,11 @@ import {
 } from "./launch-correction-mode.ts";
 import { type GuardMode, type GuardReviewer, parseGuardReviewer } from "./guard-mode.ts";
 import { LEGACY_VISION_FAMILY, parseRoleEntryList } from "./role-entries.ts";
+import { emptyVisualSpecialists, type VisualSpecialists } from "./visual-specialists.ts";
 import {
   emptyRoleEntries,
   OPTIONAL_ROLE_FAMILIES,
+  VISUAL_SPECIALIST_FAMILIES,
   type ModelRef,
   type OptionalRoleFamily,
   type RoleEntries,
@@ -50,6 +52,29 @@ export type SessionOverrides = {
   advisorRead?: Record<string, boolean>;
   advisorFilters?: Record<string, boolean>;
 };
+
+/**
+ * Vision and 3D Design branch state is its own versioned entry type. Adding these fields to
+ * `SessionOverrides` schema 1 would make a 0.43.0 reader reject that whole entry and lose its
+ * guard, launch and entry overrides; an unknown custom type is skipped instead.
+ */
+export const VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE = "pi-delegation-policy:visual-specialists";
+export const VISUAL_SPECIALISTS_SESSION_SCHEMA_VERSION = 1;
+
+/** Each field is inherited from the file when absent; `false` and `[]` are explicit overrides. */
+export type VisualSpecialistSessionOverride = {
+  enabled?: boolean;
+  entries?: RoleEntry[];
+};
+export type SessionVisualSpecialists = {
+  schemaVersion: typeof VISUAL_SPECIALISTS_SESSION_SCHEMA_VERSION;
+  imageAnalysis?: VisualSpecialistSessionOverride;
+  design3d?: VisualSpecialistSessionOverride;
+};
+
+export function emptySessionVisualSpecialists(): SessionVisualSpecialists {
+  return { schemaVersion: VISUAL_SPECIALISTS_SESSION_SCHEMA_VERSION };
+}
 
 export function emptySessionOverrides(): SessionOverrides {
   return { schemaVersion: SESSION_OVERRIDES_SCHEMA_VERSION };
@@ -265,6 +290,137 @@ export function sessionOverrides(branch: readonly unknown[]): SessionOverrides {
 /** The entry payload an Apply appends: a version and the snapshot's own groups. */
 export function sessionOverridesEntry(overrides: SessionOverrides): unknown {
   return copySessionOverrides(overrides);
+}
+
+function parseVisualSpecialistSessionOverride(
+  value: unknown,
+): VisualSpecialistSessionOverride | undefined {
+  if (!isRecord(value)) return undefined;
+  if (!Object.keys(value).every((key) => key === "enabled" || key === "entries")) return undefined;
+  const override: VisualSpecialistSessionOverride = {};
+  if (Object.hasOwn(value, "enabled")) {
+    if (typeof value.enabled !== "boolean") return undefined;
+    override.enabled = value.enabled;
+  }
+  if (Object.hasOwn(value, "entries")) {
+    if (!Array.isArray(value.entries)) return undefined;
+    const entries = parseRoleEntryList(value.entries);
+    if (!entries) return undefined;
+    override.entries = entries;
+  }
+  return override;
+}
+
+/** Strict parse of the independent visual-specialists branch entry. */
+export function parseSessionVisualSpecialists(
+  value: unknown,
+): SessionVisualSpecialists | undefined {
+  if (!isRecord(value) || value.schemaVersion !== VISUAL_SPECIALISTS_SESSION_SCHEMA_VERSION)
+    return undefined;
+  if (
+    !Object.keys(value).every(
+      (key) =>
+        key === "schemaVersion" || (VISUAL_SPECIALIST_FAMILIES as readonly string[]).includes(key),
+    )
+  )
+    return undefined;
+  const overrides = emptySessionVisualSpecialists();
+  for (const family of VISUAL_SPECIALIST_FAMILIES) {
+    if (!Object.hasOwn(value, family)) continue;
+    const override = parseVisualSpecialistSessionOverride(value[family]);
+    if (!override) return undefined;
+    if (Object.keys(override).length) overrides[family] = override;
+  }
+  return overrides;
+}
+
+function copyVisualSpecialistSessionOverride(
+  override: VisualSpecialistSessionOverride,
+): VisualSpecialistSessionOverride {
+  const copy: VisualSpecialistSessionOverride = {};
+  if (Object.hasOwn(override, "enabled")) copy.enabled = override.enabled;
+  if (Object.hasOwn(override, "entries")) copy.entries = override.entries!.map(copyEntry);
+  return copy;
+}
+
+export function copySessionVisualSpecialists(
+  overrides: SessionVisualSpecialists,
+): SessionVisualSpecialists {
+  const copy = emptySessionVisualSpecialists();
+  for (const family of VISUAL_SPECIALIST_FAMILIES) {
+    const override = overrides[family];
+    if (override) copy[family] = copyVisualSpecialistSessionOverride(override);
+  }
+  return copy;
+}
+
+/** Canonical text of one snapshot, so equality depends on the stated values, not on key order. */
+export function sessionVisualSpecialistsKey(overrides: SessionVisualSpecialists): string {
+  const copy = copySessionVisualSpecialists(overrides);
+  return JSON.stringify({
+    schemaVersion: copy.schemaVersion,
+    ...(copy.imageAnalysis ? { imageAnalysis: copy.imageAnalysis } : {}),
+    ...(copy.design3d ? { design3d: copy.design3d } : {}),
+  });
+}
+
+export function sameSessionVisualSpecialists(
+  left: SessionVisualSpecialists,
+  right: SessionVisualSpecialists,
+): boolean {
+  return sessionVisualSpecialistsKey(left) === sessionVisualSpecialistsKey(right);
+}
+
+export function isEmptySessionVisualSpecialists(overrides: SessionVisualSpecialists): boolean {
+  return (
+    sessionVisualSpecialistsKey(overrides) ===
+    sessionVisualSpecialistsKey(emptySessionVisualSpecialists())
+  );
+}
+
+/**
+ * The newest valid visual-specialists entry on the branch decides whole, like the other session
+ * snapshot. Entries this reader cannot parse are skipped so another version's entry never breaks
+ * the branch.
+ */
+export function sessionVisualSpecialists(branch: readonly unknown[]): SessionVisualSpecialists {
+  for (let index = branch.length - 1; index >= 0; index -= 1) {
+    const entry = branch[index];
+    if (
+      !isRecord(entry) ||
+      entry.type !== "custom" ||
+      entry.customType !== VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE
+    )
+      continue;
+    const parsed = parseSessionVisualSpecialists(entry.data);
+    if (parsed) return parsed;
+  }
+  return emptySessionVisualSpecialists();
+}
+
+/** The entry payload an Apply appends for the independent visual-specialists snapshot. */
+export function sessionVisualSpecialistsEntry(overrides: SessionVisualSpecialists): unknown {
+  return copySessionVisualSpecialists(overrides);
+}
+
+/**
+ * Resolve each visual-specialist field on its own: an absent field inherits the file, while an
+ * explicit `false` switch or `[]` list replaces only that field.
+ */
+export function mergeVisualSpecialists(
+  file: VisualSpecialists,
+  overrides: SessionVisualSpecialists | undefined,
+): VisualSpecialists {
+  const merged = emptyVisualSpecialists();
+  for (const family of VISUAL_SPECIALIST_FAMILIES) {
+    const local = overrides?.[family];
+    const enabled =
+      local && Object.hasOwn(local, "enabled") ? local.enabled === true : file[family].enabled;
+    const entries =
+      local && Object.hasOwn(local, "entries") ? local.entries! : file[family].entries;
+    merged[family] = { enabled, entries: entries.map(copyEntry) };
+  }
+  return merged;
 }
 
 /** The optional-role lists this conversation runs: a present family replaces the file's whole list. */

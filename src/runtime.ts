@@ -72,9 +72,17 @@ import {
   mergeGuardMode,
   mergeLaunchCorrection,
   mergeRoleEntries,
+  mergeVisualSpecialists,
   type SessionOverrides,
+  type SessionVisualSpecialists,
   sessionOverrides,
+  sessionVisualSpecialists,
 } from "./session-overrides.ts";
+import {
+  readVisualSpecialists,
+  VISUAL_SPECIALISTS_SCOPE,
+  type VisualSpecialists,
+} from "./visual-specialists.ts";
 import {
   type AdvisorSetting,
   MODEL_ROLES,
@@ -99,6 +107,8 @@ import {
 export type SidecarFiles = {
   /** The merged seed: a retired `vision` list supplies Visual Design while it holds nothing. */
   roleEntries: RoleEntries;
+  /** Vision and 3D Design switches and lists as the global sidecar holds them. */
+  visualSpecialists: VisualSpecialists;
   advisorRead: boolean[];
   advisorFilters: boolean[];
   guardMode: GuardMode;
@@ -112,6 +122,12 @@ export type RuntimeState = {
   session: SessionDelegateState;
   /** Optional-role lists this branch runs: the file's, with the session's families in place. */
   roleEntries?: RoleEntries;
+  /** Vision and 3D Design settings this branch runs: file switches and lists with branch fields in place. */
+  visualSpecialists?: VisualSpecialists;
+  /** The branch snapshot that overrides Vision and 3D Design; absent means none was written. */
+  visualSpecialistsOverrides?: SessionVisualSpecialists;
+  /** The visual-specialists sidecar was unreadable or invalid and was left in place. */
+  visualSpecialistsInvalid?: boolean;
   /** A retired `vision` list the file still holds, kept so the merge survives re-validation. */
   legacyVision?: RoleEntry[];
   /** The branch snapshot that decides every session-scoped value; absent means none was written. */
@@ -442,6 +458,7 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
   const mainModel = mainModelKey(ctx.model);
   const branch = ctx.sessionManager.getBranch();
   const roleFiles = await readRoleEntries(path);
+  const visualSpecialistsFile = await readVisualSpecialists(path);
   const advisorReading = await readAdvisorRead(path);
   const advisorFilterFile = await readAdvisorFilters(path);
   const guard = await readGuardMode(path);
@@ -449,6 +466,11 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
   // A branch value wins over the file it shadows, so every reader below sees the effective answer:
   // the panel, the status line, the policy text and the guard all read these fields.
   const overrides = sessionOverrides(branch);
+  const visualSpecialistsOverrides = sessionVisualSpecialists(branch);
+  const visualSpecialists = mergeVisualSpecialists(
+    visualSpecialistsFile.specialists,
+    visualSpecialistsOverrides,
+  );
   // A file that still holds only the retired `vision` family supplies Visual Design before any branch
   // override applies, so the branch decides as it always did and the models survive the upgrade.
   const fileEntries = adoptLegacyRoleEntries(roleFiles.entries, roleFiles.legacyVision);
@@ -476,12 +498,16 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
     global: loaded.defaults,
     session: restored.session,
     roleEntries,
+    visualSpecialists,
+    visualSpecialistsOverrides,
+    visualSpecialistsInvalid: visualSpecialistsFile.invalid,
     legacyVision: roleFiles.legacyVision,
     sessionOverrides: overrides,
     sidecarFiles: {
       // The seed the panel and the entry command share: the file's own lists, with a lone retired
       // `vision` list already folded into Visual Design.
       roleEntries: fileEntries,
+      visualSpecialists: visualSpecialistsFile.specialists,
       advisorRead: advisorReading.read,
       advisorFilters: advisorFilterFile.filters,
       guardMode: guard.mode,
@@ -493,6 +519,7 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
     diagnostics: [
       ...loaded.diagnostics,
       ...roleFiles.diagnostics,
+      ...visualSpecialistsFile.diagnostics,
       ...(resolved.roleEntriesMigration ? [roleEntriesMigrationDiagnostic()] : []),
       ...(advisorReadDiagnostic(advisorReading.invalid)
         ? [advisorReadDiagnostic(advisorReading.invalid)!]
@@ -557,6 +584,7 @@ const SIDE_SETTING_SCOPES: ReadonlySet<string> = new Set([
   "role-entries",
   "role-entries-migration",
   "guard",
+  VISUAL_SPECIALISTS_SCOPE,
 ]);
 
 export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): void {

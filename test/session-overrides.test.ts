@@ -1,21 +1,51 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
+import { getGlobalConfigPath, writeConfig } from "../src/config.ts";
 import {
   DelegatePanel,
   type BranchWrite,
   type DelegatePanelOptions,
   type DelegatePanelResult,
 } from "../src/delegate-panel.ts";
+import { writeRoleEntries } from "../src/role-entries.ts";
+import { loadRuntime } from "../src/runtime.ts";
 import {
   SESSION_OVERRIDES_ENTRY_TYPE,
+  VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+  copySessionVisualSpecialists,
   emptySessionOverrides,
+  emptySessionVisualSpecialists,
+  isEmptySessionVisualSpecialists,
   mergeLaunchCorrection,
+  mergeVisualSpecialists,
+  parseSessionOverrides,
+  parseSessionVisualSpecialists,
+  sameSessionVisualSpecialists,
   sessionOverrides,
   sessionOverridesEntry,
+  sessionVisualSpecialists,
+  sessionVisualSpecialistsEntry,
+  sessionVisualSpecialistsKey,
   type SessionOverrides,
 } from "../src/session-overrides.ts";
-import { CURRENT_SCHEMA_VERSION, type GlobalDefaults, type ModelRef } from "../src/types.ts";
+import {
+  emptyVisualSpecialists,
+  getVisualSpecialistsPath,
+  readVisualSpecialists,
+  writeVisualSpecialists,
+  type VisualSpecialists,
+} from "../src/visual-specialists.ts";
+import {
+  CURRENT_SCHEMA_VERSION,
+  emptyRoleEntries,
+  type GlobalDefaults,
+  type ModelRef,
+} from "../src/types.ts";
 
 const small: ModelRef = { provider: "example", model: "small" };
 const medium: ModelRef = { provider: "example", model: "medium" };
@@ -235,4 +265,267 @@ test("Use global default drops the session's value, and the next Apply clears it
   sendKeys(panel, "a");
   await settle();
   assert.deepEqual(applied.at(-1)?.overrides, emptySessionOverrides());
+});
+
+function visualSelections() {
+  const visionImage: ModelRef = { provider: "example", model: "vision-image" };
+  const visionSecond: ModelRef = { provider: "example", model: "vision-second" };
+  const mesh: ModelRef = { provider: "example", model: "mesh-basic" };
+  const file: VisualSpecialists = {
+    imageAnalysis: { enabled: true, entries: [visionImage, visionSecond] },
+    design3d: { enabled: true, entries: [mesh] },
+  };
+  return { visionImage, visionSecond, mesh, file };
+}
+
+test("the visual-specialists branch entry inherits, disables and replaces one field at a time", () => {
+  const { visionImage, visionSecond, mesh, file } = visualSelections();
+  const parsed = parseSessionVisualSpecialists({
+    schemaVersion: 1,
+    imageAnalysis: { enabled: false, entries: [] },
+    design3d: { entries: [{ ...mesh, model: "mesh-branch" }] },
+  });
+  assert.ok(parsed);
+  assert.deepEqual(parsed, {
+    schemaVersion: 1,
+    imageAnalysis: { enabled: false, entries: [] },
+    design3d: { entries: [{ ...mesh, model: "mesh-branch" }] },
+  });
+
+  const merged = mergeVisualSpecialists(file, parsed);
+  assert.equal(merged.imageAnalysis.enabled, false, "an explicit false overrides the switch");
+  assert.deepEqual(merged.imageAnalysis.entries, [], "an explicit [] overrides the list");
+  assert.equal(merged.design3d.enabled, true, "an absent switch inherits the file");
+  assert.deepEqual(merged.design3d.entries, [{ ...mesh, model: "mesh-branch" }]);
+
+  const inheritedEntries = mergeVisualSpecialists(
+    file,
+    parseSessionVisualSpecialists({ schemaVersion: 1, imageAnalysis: { enabled: false } }),
+  );
+  assert.equal(inheritedEntries.imageAnalysis.enabled, false);
+  assert.deepEqual(inheritedEntries.imageAnalysis.entries, [visionImage, visionSecond]);
+
+  const clearedList = mergeVisualSpecialists(
+    file,
+    parseSessionVisualSpecialists({ schemaVersion: 1, design3d: { entries: [] } }),
+  );
+  assert.equal(clearedList.design3d.enabled, true, "an absent switch still inherits the file");
+  assert.deepEqual(clearedList.design3d.entries, [], "an explicit [] is not inheritance");
+
+  assert.equal(parseSessionVisualSpecialists({ schemaVersion: 2 }), undefined);
+  assert.equal(
+    parseSessionVisualSpecialists({ schemaVersion: 1, imageAnalysis: { enabled: "yes" } }),
+    undefined,
+  );
+  assert.equal(
+    parseSessionVisualSpecialists({ schemaVersion: 1, design3d: { entries: [mesh, mesh] } }),
+    undefined,
+  );
+  assert.equal(parseSessionVisualSpecialists({ schemaVersion: 1, vision: [] }), undefined);
+  assert.equal(
+    parseSessionVisualSpecialists({
+      schemaVersion: 1,
+      imageAnalysis: {
+        entries: [1, 2, 3, 4].map((slot) => ({ provider: "example", model: `v-${slot}` })),
+      },
+    }),
+    undefined,
+  );
+
+  const copied = copySessionVisualSpecialists(parsed);
+  assert.deepEqual(copied, parsed);
+  assert.equal(sameSessionVisualSpecialists(parsed, copied), true);
+  assert.equal(
+    sessionVisualSpecialistsKey(parsed),
+    sessionVisualSpecialistsKey({
+      schemaVersion: 1,
+      design3d: { entries: [{ ...mesh, model: "mesh-branch" }] },
+      imageAnalysis: { entries: [], enabled: false },
+    }),
+  );
+  assert.equal(isEmptySessionVisualSpecialists(emptySessionVisualSpecialists()), true);
+  assert.equal(isEmptySessionVisualSpecialists(parsed), false);
+});
+
+test("the newest visual-specialists branch entry decides and reset recovers inheritance", () => {
+  const { mesh, file } = visualSelections();
+  const entry = (data: unknown) => ({
+    type: "custom",
+    customType: VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+    data,
+  });
+  const branch = [
+    entry({ schemaVersion: 1, imageAnalysis: { enabled: false, entries: [] } }),
+    entry({ schemaVersion: 1, design3d: { enabled: false } }),
+  ];
+  assert.deepEqual(sessionVisualSpecialists(branch), {
+    schemaVersion: 1,
+    design3d: { enabled: false },
+  });
+  assert.deepEqual(
+    sessionVisualSpecialists([...branch, entry({ schemaVersion: 99 })]),
+    { schemaVersion: 1, design3d: { enabled: false } },
+    "an entry this reader cannot parse is skipped",
+  );
+
+  const reset = [...branch, entry(sessionVisualSpecialistsEntry(emptySessionVisualSpecialists()))];
+  assert.equal(isEmptySessionVisualSpecialists(sessionVisualSpecialists(reset)), true);
+  assert.deepEqual(mergeVisualSpecialists(file, sessionVisualSpecialists(reset)), file);
+
+  // Two branches keep independent overrides while the global file stays the same.
+  const branchA = [entry({ schemaVersion: 1, imageAnalysis: { enabled: false } })];
+  const branchB = [entry({ schemaVersion: 1, design3d: { entries: [mesh] } })];
+  assert.equal(
+    mergeVisualSpecialists(file, sessionVisualSpecialists(branchA)).imageAnalysis.enabled,
+    false,
+  );
+  assert.equal(
+    mergeVisualSpecialists(file, sessionVisualSpecialists(branchA)).design3d.enabled,
+    true,
+  );
+  assert.deepEqual(
+    mergeVisualSpecialists(file, sessionVisualSpecialists(branchB)).design3d.entries,
+    [mesh],
+  );
+  assert.equal(
+    mergeVisualSpecialists(file, sessionVisualSpecialists(branchB)).imageAnalysis.enabled,
+    true,
+  );
+});
+
+test("the old session override entry still reads beside the independent visual-specialists entry", () => {
+  const { visionImage } = visualSelections();
+  const legacy = {
+    type: "custom",
+    customType: SESSION_OVERRIDES_ENTRY_TYPE,
+    data: {
+      schemaVersion: 1,
+      launchCorrection: "block",
+      roleEntries: { vision: [visionImage] },
+    },
+  };
+  const specialists = {
+    type: "custom",
+    customType: VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+    data: { schemaVersion: 1, design3d: { enabled: true } },
+  };
+  const branch = [legacy, specialists];
+  const restored = sessionOverrides(branch);
+  assert.equal(restored.launchCorrection, "block");
+  assert.deepEqual(restored.roleEntries, { uiDesign: [visionImage] });
+  assert.deepEqual(sessionVisualSpecialists(branch), {
+    schemaVersion: 1,
+    design3d: { enabled: true },
+  });
+  // The old strict snapshot rejects new family keys, and legacy vision never becomes Vision.
+  assert.equal(
+    parseSessionOverrides({ schemaVersion: 1, roleEntries: { imageAnalysis: [visionImage] } }),
+    undefined,
+  );
+  assert.deepEqual(sessionVisualSpecialists([legacy]), emptySessionVisualSpecialists());
+});
+
+function runtimeContext(branch: unknown[]): ExtensionContext {
+  const models = [small, medium, large].map((reference) => ({
+    provider: reference.provider,
+    id: reference.model,
+    name: reference.model,
+    reasoning: true,
+    input: ["text", "image"],
+  }));
+  return {
+    cwd: "/project",
+    sessionManager: { getBranch: () => branch },
+    modelRegistry: {
+      find: (provider: string, id: string) =>
+        models.find((candidate) => candidate.provider === provider && candidate.id === id),
+      getAvailable: () => models,
+      hasConfiguredAuth: () => true,
+      getRegisteredProviderIds: () => [],
+    },
+  } as unknown as ExtensionContext;
+}
+
+async function withAgentDirectory(callback: (directory: string) => Promise<void>) {
+  const directory = await mkdtemp(join(tmpdir(), "pi-delegation-visual-"));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = directory;
+  try {
+    await callback(directory);
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+}
+
+test("applying visual-specialists in session keeps global files and reset recovers them", async () => {
+  await withAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      intensity: "normal",
+      small,
+      medium,
+      large,
+    });
+    const { visionImage, mesh, file } = visualSelections();
+    assert.equal(await writeVisualSpecialists(file, path), "saved");
+    const globalBytes = await readFile(getVisualSpecialistsPath(path), "utf8");
+
+    const apply = {
+      type: "custom",
+      customType: VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+      data: {
+        schemaVersion: 1,
+        imageAnalysis: { enabled: false, entries: [] },
+        design3d: { entries: [{ ...mesh, model: "mesh-branch" }] },
+      },
+    };
+    const state = await loadRuntime(runtimeContext([apply]));
+    assert.deepEqual(state.visualSpecialists, {
+      imageAnalysis: { enabled: false, entries: [] },
+      design3d: { enabled: true, entries: [{ ...mesh, model: "mesh-branch" }] },
+    });
+    assert.deepEqual(state.visualSpecialistsOverrides, parseSessionVisualSpecialists(apply.data));
+    assert.deepEqual(state.sidecarFiles?.visualSpecialists, file);
+    assert.equal(state.visualSpecialistsInvalid, false);
+    assert.equal(await readFile(getVisualSpecialistsPath(path), "utf8"), globalBytes);
+
+    const reset = {
+      type: "custom",
+      customType: VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+      data: sessionVisualSpecialistsEntry(emptySessionVisualSpecialists()),
+    };
+    const inherited = await loadRuntime(runtimeContext([apply, reset]));
+    assert.deepEqual(inherited.visualSpecialists, file);
+    assert.equal(await readFile(getVisualSpecialistsPath(path), "utf8"), globalBytes);
+
+    // A 0.43.0-style save of the roles sidecar leaves the new file untouched.
+    assert.equal(
+      await writeRoleEntries({ ...emptyRoleEntries(), uiDesign: [visionImage] }, path),
+      "saved",
+    );
+    assert.equal(await readFile(getVisualSpecialistsPath(path), "utf8"), globalBytes);
+    assert.deepEqual((await readVisualSpecialists(path)).specialists, file);
+
+    // A malformed new file is diagnosed as a side setting and preserved by old writers too.
+    await writeFile(getVisualSpecialistsPath(path), "{\n", "utf8");
+    const malformedBytes = await readFile(getVisualSpecialistsPath(path), "utf8");
+    const broken = await loadRuntime(runtimeContext([]));
+    assert.equal(broken.visualSpecialistsInvalid, true);
+    assert.deepEqual(broken.visualSpecialists, emptyVisualSpecialists());
+    assert.ok(
+      broken.diagnostics.some(({ message }) =>
+        /Visual specialists settings are invalid/.test(message),
+      ),
+    );
+    assert.equal(
+      broken.runtimeErrors.some((message) => /Visual specialists/.test(message)),
+      false,
+      "a side setting never invalidates the delegation axis",
+    );
+    await writeRoleEntries({ ...emptyRoleEntries(), uiDesign: [visionImage] }, path);
+    assert.equal(await readFile(getVisualSpecialistsPath(path), "utf8"), malformedBytes);
+  });
 });
