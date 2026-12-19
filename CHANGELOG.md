@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.44.2 - 2026-12-19
+
+### Fixed
+
+- When Vision or 3D Design shares a model and thinking level with another role, the policy and launch errors now show which role aliases to put in `model`. Keep the agent profile in `agent`.
+- In `block` mode, report the conflict instead of suggesting an alias that requires automatic correction.
+
 ## 0.44.1 - 2026-12-19
 
 ### Fixed
