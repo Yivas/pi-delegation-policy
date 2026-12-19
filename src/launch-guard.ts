@@ -238,6 +238,88 @@ function roleLaunchable(state: RuntimeState, role: Role): boolean {
   return thinkingSatisfiable(status.model, state.effective.thinking[role]);
 }
 
+/** How one execution role's launch is named while a Vision or 3D Design entry shares its model. */
+export type ExecutionModelForm =
+  | { kind: "model"; base: string }
+  | { kind: "alias"; base: string }
+  | { kind: "conflict"; message: string };
+
+/** Roles a call could match for one model reference, exactly as `checkOrdinaryChild` compares them. */
+function executionCandidates(state: RuntimeState, base: string): Role[] {
+  return enabledRoles(state).filter(
+    (role) =>
+      reference(roleSetting(state, role)) === base &&
+      (!isOptionalEntry(role) || isOptionalEntryModelUsable(state, role)),
+  );
+}
+
+function isVisualSpecialistRole(role: Role): boolean {
+  return VISUAL_SPECIALIST_ENTRY_KEYS.some((key) => key === role);
+}
+
+/**
+ * Whether `role`'s exact model collides with a Vision or 3D Design entry at some level the role
+ * launches: the level matches several enabled roles and one is a specialist, which is the condition
+ * `checkOrdinaryChild` refuses as `shared-model-conflict`. Roles whose policies admit disjoint levels
+ * keep their exact model, because each level already identifies one role.
+ */
+function visualCollision(state: RuntimeState, role: Role, level?: ThinkingLevelName): boolean {
+  const base = reference(roleSetting(state, role));
+  const candidates = executionCandidates(state, base);
+  if (
+    candidates.length < 2 ||
+    !candidates.includes(role) ||
+    !candidates.some(isVisualSpecialistRole)
+  )
+    return false;
+  const levels = level ? [level] : THINKING_LEVEL_NAMES;
+  return levels.some((candidateLevel) => {
+    const matches = candidates.filter(
+      (candidate) => !checkNamedRole(state, candidate, candidateLevel),
+    );
+    return matches.includes(role) && matches.length > 1 && matches.some(isVisualSpecialistRole);
+  });
+}
+
+/** Whether the role alias resolves to this role and level the way `correctModel` accepts it. */
+function aliasAvailable(state: RuntimeState, role: Role, level?: ThinkingLevelName): boolean {
+  const status = state.modelStatuses.get(role);
+  if (status?.kind !== "available" || !isOptionalEntryModelUsable(state, role)) return false;
+  if (!isRoleEnabled(state.effective[role])) return false;
+  const chosen = level ?? addedLevel(status.model, state.effective.thinking[role]);
+  if (!chosen || checkNamedRole(state, role, chosen)) return false;
+  const resolved = correctModel(state, `${ROLE_LABELS[role]}:${chosen}`);
+  return resolved.kind === "resolved" && resolved.role === role;
+}
+
+/**
+ * The form an execution role's launch may name, shared by the policy block and the refusal list. A
+ * role whose model also serves a Vision or 3D Design entry is offered by its alias only when correction
+ * is on and the alias resolves; in block mode or when the model is unresolved the conflict is stated
+ * instead of an ambiguous model id or an alias the guard would refuse.
+ */
+export function executionModelForm(
+  state: RuntimeState,
+  role: Role,
+  level?: ThinkingLevelName,
+): ExecutionModelForm {
+  const base = reference(roleSetting(state, role));
+  if (!visualCollision(state, role, level)) return { kind: "model", base };
+  if ((state.launchCorrection ?? DEFAULT_LAUNCH_CORRECTION_MODE) !== "correct")
+    return {
+      kind: "conflict",
+      message:
+        "shared with a Vision or 3D Design entry. Role aliases require correct mode. Ask the user to select distinct models or enable correction in /delegate",
+    };
+  if (!aliasAvailable(state, role, level))
+    return {
+      kind: "conflict",
+      message:
+        "shared with a Vision or 3D Design entry, and this role has no available model for its alias. Check /delegate status",
+    };
+  return { kind: "alias", base: ROLE_LABELS[role] };
+}
+
 /**
  * The exact launches this policy accepts, so a refusal tells the model how to retry. A role appears
  * only while it could launch: the same guard refuses an optional entry whose model resolved to a
@@ -252,10 +334,12 @@ function allowedLines(state: RuntimeState, delegation: boolean): string {
           // configuration is invalid keeps its line, because the refusal already reports that.
           .filter((role) => !isOptionalEntry(role) || isAdvertisedOptionalEntry(state, role))
           .filter((role) => roleLaunchable(state, role))
-          .map(
-            (role) =>
-              `- ${ROLE_LABELS[role]}: model "${reference(roleSetting(state, role))}:${policyText(state.effective.thinking[role])}"`,
-          )
+          .map((role) => {
+            const label = ROLE_LABELS[role];
+            const form = executionModelForm(state, role);
+            if (form.kind === "conflict") return `- ${label}: conflict (${form.message})`;
+            return `- ${label}: model "${form.base}:${policyText(state.effective.thinking[role])}"`;
+          })
       : []),
     ...validAdvisors(state).map(
       ({ index, setting }) =>
@@ -346,11 +430,7 @@ function checkOrdinaryChild(
 ): Refusal | undefined {
   // An optional entry with a known non-available status cannot launch, so its exact model must fall
   // through to the refusal below instead of passing as an ordinary role with nothing to check.
-  const candidates = enabledRoles(state).filter(
-    (role) =>
-      reference(roleSetting(state, role)) === base &&
-      (!isOptionalEntry(role) || isOptionalEntryModelUsable(state, role)),
-  );
+  const candidates = executionCandidates(state, base);
   if (!candidates.length) {
     const advisor = validAdvisors(state).some(({ setting }) => reference(setting) === base);
     // A configured entry this policy refuses is not an unknown model: say which, or the caller keeps
@@ -376,20 +456,12 @@ function checkOrdinaryChild(
     if (why) failures.push(why);
     else matches.push(role);
   }
-  if (
-    matches.length > 1 &&
-    matches.some((role) => VISUAL_SPECIALIST_ENTRY_KEYS.some((key) => key === role))
-  ) {
+  if (matches.length > 1 && matches.some(isVisualSpecialistRole)) {
     const correct = (state.launchCorrection ?? DEFAULT_LAUNCH_CORRECTION_MODE) === "correct";
-    const aliases = correct
-      ? matches.flatMap((role) => {
-          const alias = `${ROLE_LABELS[role]}:${level}`;
-          const resolved = correctModel(state, alias);
-          return resolved.kind === "resolved" && resolved.role === role
-            ? [`model: "${alias}"`]
-            : [];
-        })
-      : [];
+    const aliases = matches.flatMap((role) => {
+      const form = executionModelForm(state, role, level);
+      return form.kind === "alias" ? [`model: "${form.base}:${level}"`] : [];
+    });
     const retry = aliases.length
       ? `Keep the real agent name in agent. Choose the model field for the intended role: ${aliases.join(" or ")}`
       : correct

@@ -19,6 +19,7 @@ import {
   ROLE_LABELS,
 } from "./types.ts";
 import { advisorFiltered } from "./advisor-filter-mode.ts";
+import { executionModelForm } from "./launch-guard.ts";
 import type { AdvisorContextMode } from "./advisor-level.ts";
 import type { ImageReadRoutingMode } from "./image-read-routing-mode.ts";
 import type {
@@ -633,26 +634,14 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
       : []),
   ];
   const optional = optionalRules.length ? `\n\n${optionalRules.join("\n\n")}` : "";
-  const specialists = [...visionEntries, ...sceneEntries];
-  const executionKeys = [...enabled, ...optionalEntries];
   const executionLine = (key: ModelRole | LaunchEntryKey) => {
     const ref = effective[key] as ModelRef;
-    const sharesModel = (other: ModelRole | LaunchEntryKey) => {
-      const candidate = effective[other] as ModelRef;
-      return candidate.provider === ref.provider && candidate.model === ref.model;
-    };
-    const useAlias =
-      correction === "correct" &&
-      specialists.some(sharesModel) &&
-      executionKeys.some((other) => other !== key && sharesModel(other));
     const label = ROLE_LABELS[key];
-    return roleLine(
-      label,
-      ref,
-      roleThinking(effective.thinking[key]),
-      "",
-      useAlias ? label : undefined,
-    );
+    const thinking = roleThinking(effective.thinking[key]);
+    const form = executionModelForm(state, key);
+    if (form.kind === "conflict")
+      return `- ${label}: exact model base: ${formatLaunchModel(ref)}; pi-subagents form: conflict (${form.message}); thinking: ${thinkingPolicyText(thinking)}.`;
+    return roleLine(label, ref, thinking, "", form.kind === "alias" ? form.base : undefined);
   };
   const roleLines = enabled.map(executionLine).join("\n");
   const optionalRoleLines = optionalEntries.map((key) => `\n${executionLine(key)}`).join("");
