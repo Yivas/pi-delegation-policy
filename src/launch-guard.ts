@@ -369,26 +369,38 @@ function checkOrdinaryChild(
   }
   // A role passes when its model supports the level and its policy allows it, so the level is
   // refused only when every role sharing the model rejects it.
-  const failures = candidates.flatMap((role) => {
-    const status = state.modelStatuses.get(role);
-    const supported =
-      status?.kind === "available" ? getSupportedThinkingLevels(status.model) : undefined;
-    const why = checkThinking(level, supported, state.effective.thinking[role]);
-    return why ? [{ code: why.code, message: `${ROLE_LABELS[role]}: ${why.message}` }] : [];
-  });
+  const matches: Role[] = [];
+  const failures: Refusal[] = [];
+  for (const role of candidates) {
+    const why = checkNamedRole(state, role, level);
+    if (why) failures.push(why);
+    else matches.push(role);
+  }
   if (
-    candidates.length - failures.length > 1 &&
-    candidates.some(
-      (role) =>
-        VISUAL_SPECIALIST_ENTRY_KEYS.some((key) => key === role) &&
-        !checkNamedRole(state, role, level),
-    )
-  )
+    matches.length > 1 &&
+    matches.some((role) => VISUAL_SPECIALIST_ENTRY_KEYS.some((key) => key === role))
+  ) {
+    const correct = (state.launchCorrection ?? DEFAULT_LAUNCH_CORRECTION_MODE) === "correct";
+    const aliases = correct
+      ? matches.flatMap((role) => {
+          const alias = `${ROLE_LABELS[role]}:${level}`;
+          const resolved = correctModel(state, alias);
+          return resolved.kind === "resolved" && resolved.role === role
+            ? [`model: "${alias}"`]
+            : [];
+        })
+      : [];
+    const retry = aliases.length
+      ? `Keep the real agent name in agent. Choose the model field for the intended role: ${aliases.join(" or ")}`
+      : correct
+        ? "No matching role alias is available. Check /delegate status"
+        : "Launch correction is set to block. Role aliases require correct mode. Ask the user to select distinct models or enable correction in /delegate";
     return {
       code: "shared-model-conflict",
-      message: `model "${base}" matches several enabled roles at this level. Specify the role and slot instead`,
+      message: `model "${base}:${level}" matches several enabled roles at this level. ${retry}`,
     };
-  if (failures.length !== candidates.length) return undefined;
+  }
+  if (matches.length) return undefined;
   // The code names the first failing role; the message lists every failure.
   return {
     code: failures[0].code,
@@ -869,7 +881,7 @@ export function inspectSubagentLaunch(
     launch: true,
     refusal: {
       code,
-      message: `Launch refused by the delegation policy: ${why}. Nothing was launched.\n${allowedLines(state, delegation)}`,
+      message: `Launch refused by the delegation policy: ${why}. Nothing was launched.${code === "shared-model-conflict" ? "" : `\n${allowedLines(state, delegation)}`}`,
     },
     children,
     corrections: [],

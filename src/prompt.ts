@@ -390,8 +390,12 @@ function roleThinking(policy: ThinkingPolicy | undefined): RoleThinking {
 }
 
 /** Fixed policies show the literal level; range and unset keep the `:LEVEL` placeholder. */
-function formatThinkingLaunchModel(reference: ModelRef, thinking: RoleThinking): string {
-  const base = `${reference.provider}/${reference.model}`;
+function formatThinkingLaunchModel(
+  reference: ModelRef,
+  thinking: RoleThinking,
+  alias?: string,
+): string {
+  const base = alias ?? `${reference.provider}/${reference.model}`;
   return promptString(thinking.kind === "fixed" ? `${base}:${thinking.level}` : `${base}:LEVEL`);
 }
 
@@ -413,8 +417,14 @@ function roleName(role: ModelRole): string {
 }
 
 /** One mechanical line per enabled role: the base a launch carries and the level it may carry. */
-function roleLine(label: string, reference: ModelRef, thinking: RoleThinking, detail = ""): string {
-  return `- ${label}: exact model base: ${formatLaunchModel(reference)}; pi-subagents form: ${formatThinkingLaunchModel(reference, thinking)}; thinking: ${thinkingPolicyText(thinking)}${detail}.`;
+function roleLine(
+  label: string,
+  reference: ModelRef,
+  thinking: RoleThinking,
+  detail = "",
+  alias?: string,
+): string {
+  return `- ${label}: exact model base: ${formatLaunchModel(reference)}; pi-subagents form: ${formatThinkingLaunchModel(reference, thinking, alias)}; thinking: ${thinkingPolicyText(thinking)}${detail}.`;
 }
 
 function rolesByState(effective: EffectiveDelegateState): {
@@ -612,7 +622,10 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
       : []),
     ...(visionEntries.length || sceneEntries.length
       ? [
-          "Choose specialists by the requested result, not by price. Use the role and slot name when several roles share a model.",
+          "Choose specialists by the requested result, not by price.",
+          correction === "correct"
+            ? "Keep the real agent profile in agent. When roles share a model, put the role and slot name with the thinking level in model, never in agent. Use the pi-subagents form below for each child."
+            : "Use exact models in measurement mode. If the same model and level match multiple roles including Vision or 3D Design, stop and report the conflict. Do not retry with a role in agent.",
         ]
       : []),
     ...(writingEntries.length
@@ -620,17 +633,29 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
       : []),
   ];
   const optional = optionalRules.length ? `\n\n${optionalRules.join("\n\n")}` : "";
-  const roleLines = enabled
-    .map((role) =>
-      roleLine(roleName(role), effective[role] as ModelRef, roleThinking(effective.thinking[role])),
-    )
-    .join("\n");
-  const optionalRoleLines = optionalEntries
-    .map(
-      (key) =>
-        `\n${roleLine(ROLE_LABELS[key], effective[key] as ModelRef, roleThinking(effective.thinking[key]))}`,
-    )
-    .join("");
+  const specialists = [...visionEntries, ...sceneEntries];
+  const executionKeys = [...enabled, ...optionalEntries];
+  const executionLine = (key: ModelRole | LaunchEntryKey) => {
+    const ref = effective[key] as ModelRef;
+    const sharesModel = (other: ModelRole | LaunchEntryKey) => {
+      const candidate = effective[other] as ModelRef;
+      return candidate.provider === ref.provider && candidate.model === ref.model;
+    };
+    const useAlias =
+      correction === "correct" &&
+      specialists.some(sharesModel) &&
+      executionKeys.some((other) => other !== key && sharesModel(other));
+    const label = ROLE_LABELS[key];
+    return roleLine(
+      label,
+      ref,
+      roleThinking(effective.thinking[key]),
+      "",
+      useAlias ? label : undefined,
+    );
+  };
+  const roleLines = enabled.map(executionLine).join("\n");
+  const optionalRoleLines = optionalEntries.map((key) => `\n${executionLine(key)}`).join("");
   // One verified line instead of repeating the fact on every role line, so the choice between a role
   // that sees and one that does not is decidable at a glance and says nothing it cannot prove. It
   // lists every model the configuration holds, including an entry this policy would not launch: the
