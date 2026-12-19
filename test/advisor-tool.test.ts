@@ -941,11 +941,12 @@ test("each advisor validates independently and role mode groups every valid advi
         payload: { model: "example", stream: true, store: false, instructions: "host" },
       })) as { instructions: string };
       if (available.length === 2) {
-        assert.match(payload.instructions, /Advisor 1 \(optional\)/);
-        assert.match(payload.instructions, /Advisor 2 \(optional\)/);
-        assert.match(
-          payload.instructions,
-          /Consult all Advisors in one parallel call: pi-delegation-policy\.advisor\./,
+        assert.match(payload.instructions, /Advisor 1 \(required for each consultation\)/);
+        assert.match(payload.instructions, /Advisor 2 \(required for each consultation\)/);
+        assert.ok(
+          payload.instructions.includes(
+            "Consult all Advisors in one parallel call: Advisor 1 (pi-delegation-policy.advisor), Advisor 2 (pi-delegation-policy.advisor).",
+          ),
         );
         assert.match(payload.instructions, /agreement neither proof nor authority/);
       } else if (available.length === 1) {
@@ -984,11 +985,11 @@ test("role redirects to one background host call with the policy's exact launch 
       assert.match(answer, /^Not an error:/);
       assert.match(answer, /do not call this tool again while Advisor launch is "role"/);
       assert.match(answer, /host subagent tool "subagent"/);
-      // The redirect states the shared sentence, with the profiles this configuration resolves.
-      assert.match(
-        answer,
-        /Consult all Advisors in one parallel call: pi-delegation-policy\.advisor\./,
-      );
+      const roster =
+        advisors.length === 1
+          ? "pi-delegation-policy.advisor"
+          : "Advisor 1 (pi-delegation-policy.advisor), Advisor 2 (pi-delegation-policy.advisor)";
+      assert.ok(answer.includes(`Consult all Advisors in one parallel call: ${roster}.`));
       assert.doesNotMatch(answer, /every listed Advisor/i);
       assert.match(answer, /agent profile: "pi-delegation-policy.advisor"/);
       assert.match(answer, /pi-subagents form: "example\/first:LEVEL"/);
@@ -1033,7 +1034,11 @@ test("role redirection lists only valid Advisors without substituting an invalid
   const run = await harness({ ...base, advisorLaunch: "role" }, [models[1]!]);
   try {
     const answer = await run.call();
-    assert.match(answer, /Advisor 2 \(optional\)/);
+    assert.match(answer, /Advisor 2 \(required for each consultation\)/);
+    assert.match(
+      answer,
+      /Consult all Advisors in one parallel call: Advisor 2 \(pi-delegation-policy\.advisor\)\./,
+    );
     assert.match(answer, /example\/second:LEVEL/);
     assert.doesNotMatch(answer, /example\/first/);
     assert.equal(run.bus.requests.length, 0);
@@ -2872,9 +2877,24 @@ test("role policy keeps Advisor 4 in position when an earlier model is unavailab
       })) as { instructions: string };
       assert.match(
         payload.instructions,
-        /Advisor 4 \(optional\): exact model base: "example\/fourth"/,
+        /Advisor 4 \(required for each consultation\): exact model base: "example\/fourth"/,
       );
-      assert.equal(payload.instructions.includes("Advisor 2 (optional)"), !missing);
+      const slots = missing ? [1, 3, 4] : [1, 2, 3, 4];
+      const roster = slots
+        .map((slot) => `Advisor ${slot} (pi-delegation-policy.advisor)`)
+        .join(", ");
+      const instruction = `Consult all Advisors in one parallel call: ${roster}. Include each slot once, even when slots share a profile. Use each slot's own model.`;
+      for (const text of [payload.instructions, await run.call()]) {
+        assert.ok(text.includes(instruction), text);
+        assert.doesNotMatch(text, /Advisor \d+ \(optional\)/);
+        assert.deepEqual(
+          [...text.matchAll(/^- Advisor (\d+) \(required for each consultation\):/gm)].map(
+            (match) => Number(match[1]),
+          ),
+          slots,
+        );
+      }
+      assert.equal(run.bus.requests.length, 0);
       assert.equal(run.statuses.at(-1), missing ? "D:OFF A:PART" : "D:OFF A:ON");
     } finally {
       await run.close();
@@ -2916,6 +2936,20 @@ test("four simultaneous launches resume four separate threads", async () => {
   const run = await harness({ ...base, advisors }, available);
   const rpc = new RpcHost(run.bus);
   try {
+    const payload = (await run.hook("before_provider_request", {
+      payload: { model: "example", stream: true, store: false, instructions: "host" },
+    })) as { instructions: string };
+    assert.match(payload.instructions, /Call consult_advisor once/);
+    assert.doesNotMatch(
+      payload.instructions,
+      /Advisor \d+ \(optional\)|Consult all Advisors in one parallel call/,
+    );
+    assert.deepEqual(
+      [
+        ...payload.instructions.matchAll(/^- Advisor (\d+) \(required for each consultation\):/gm),
+      ].map((match) => Number(match[1])),
+      [1, 2, 3, 4],
+    );
     const pending = run.call();
     await until(() => run.bus.requests.length === 4);
     for (const request of [...run.bus.requests].reverse()) run.bus.finish(request);

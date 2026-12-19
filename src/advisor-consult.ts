@@ -5,8 +5,7 @@
  * to state the same instruction, and none of them should depend on another to do it: this file has no
  * imports, so the text can be shared in one direction only.
  *
- * `advisors` are the packaged profiles the configuration resolves, de-duplicated. `role` launch names
- * them and never counts them, so no count and no model text reaches what a model reads.
+ * Each entry identifies a valid slot and its packaged profile. Model references stay in Roles.
  */
 export type ConsultLauncher = "role" | "tool";
 
@@ -15,7 +14,9 @@ export function consultSentence(
   advisors: readonly string[] = [],
 ): string {
   if (launcher === "tool") return "Call consult_advisor once; it asks all Advisors.";
-  return advisors.length === 0
-    ? "Consult all Advisors in one parallel call."
-    : `Consult all Advisors in one parallel call: ${advisors.join(", ")}.`;
+  if (advisors.length === 0) return "Consult all Advisors in one parallel call.";
+  const roster = `Consult all Advisors in one parallel call: ${advisors.join(", ")}.`;
+  return advisors.length === 1
+    ? roster
+    : `${roster} Include each slot once, even when slots share a profile. Use each slot's own model.`;
 }

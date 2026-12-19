@@ -1182,6 +1182,12 @@ const PARALLEL_ADVISORS = {
   },
 };
 const THREE_ADVISORS: GlobalDefaults = { ...defaults, advisors: [advisor, advisor, advisor] };
+const THREE_ADVISOR_GATE = gateMessage(
+  "role",
+  false,
+  false,
+  [1, 2, 3].map((slot) => `Advisor ${slot} (${ADVISOR_AGENT})`),
+);
 /** The child the host starts for one of those Advisors, as the nested call reports it. */
 const advisorChild = (workflowRunId: string, key: string, overrides = {}) => ({
   workflowRunId,
@@ -1283,7 +1289,7 @@ test("a background consultation child is exempt only with the fields the host se
       if (exempt) assert.equal(result, undefined, why);
       else {
         assert.equal(result?.block, true, why);
-        assert.equal(result?.reason, gateText("role"), why);
+        assert.equal(result?.reason, THREE_ADVISOR_GATE, why);
       }
     }
   });
@@ -1308,7 +1314,7 @@ test("a background consultation child is exempt only for the profile the launch 
     ] as const) {
       const refused = await harness.toolCall("subagent_launch", child);
       assert.equal(refused?.block, true, why);
-      assert.equal(refused?.reason, gateText("role"), why);
+      assert.equal(refused?.reason, THREE_ADVISOR_GATE, why);
     }
   });
 });
@@ -1359,7 +1365,7 @@ test("a background consultation child is bound to the thinking level the call as
       backgroundChild("task-1", { model: "example/advisor:medium" }),
     );
     assert.equal(other?.block, true);
-    assert.equal(other?.reason, gateText("role"));
+    assert.equal(other?.reason, THREE_ADVISOR_GATE);
     // A refusal consumes nothing: the level the call asked for still passes.
     assert.equal(await harness.toolCall("subagent_launch", backgroundChild("task-1")), undefined);
   });
@@ -1395,7 +1401,7 @@ test("a refused background consultation leaves no slot that exempts a child", as
       harness.toolCall("subagent_launch", backgroundChild("task-1")),
     );
     assert.equal(child?.block, true, "a refused launch left no slot behind");
-    assert.equal(child?.reason, gateText("role"));
+    assert.equal(child?.reason, THREE_ADVISOR_GATE);
   });
 });
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Require each valid Advisor in consultation instructions, even when several slots share a profile
+
 ## 0.44.0 - 2026-12-18
 
 ### Added

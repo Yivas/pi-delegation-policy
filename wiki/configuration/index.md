@@ -1074,12 +1074,13 @@ more line instead of changing anything it already said:
 Two consultations have not answered, so ask the user and stop rather than calling this again.
 ```
 
-In `role` launch the third line states `Consult all Advisors in one parallel call: <the configured
-Advisor profiles>.` and then the background launch that answers it, so the model launches what this
-configuration resolves instead of counting copies. In
-`tool` launch with `/delegate advisor context manual` it asks for a question, and for a brief on a
-first consultation, instead of saying the call needs no arguments. `consult_advisor` in `role` launch
-also redirects to a background launch.
+Configuring Advisors is optional. When a consultation is required, the policy asks for every valid
+Advisor. In `role` mode, it names the profile of a single configured Advisor. With multiple Advisors,
+it lists each valid slot by its original number and profile. The instruction calls for one parallel
+launch with one child per slot, each using its own model, even when two slots share a profile.
+This is guidance, not a check that blocks partial consultations. In `role` mode, `consult_advisor`
+redirects to the same instruction. In `tool` mode, one call asks all valid Advisors. With
+`/delegate advisor context manual`, supply a question and, for the first consultation, a brief.
 
 It refuses nothing when a consultation is not possible: no valid Advisor, no launcher for the
 configured launch mode, no open task, or a subagent child process. A consultation that is merely

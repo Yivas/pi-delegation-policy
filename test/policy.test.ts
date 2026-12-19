@@ -1628,7 +1628,7 @@ test("Advisor guidance names observable checkpoints and asks for a brief in fres
   // A saved legacy Advisor policy is ignored: the main agent always chooses Advisor thinking.
   assert.ok(
     policy.includes(
-      'Advisor (optional): exact model base: "example/advisor"; pi-subagents form: "example/advisor:LEVEL"; thinking: unset (choose per run); agent profile: "pi-delegation-policy.advisor".',
+      'Advisor (required for each consultation): exact model base: "example/advisor"; pi-subagents form: "example/advisor:LEVEL"; thinking: unset (choose per run); agent profile: "pi-delegation-policy.advisor".',
     ),
   );
 });
@@ -7561,7 +7561,7 @@ test("no flagged Advisor keeps the policy block byte identical", () => {
     return buildDelegationPolicy(state) ?? "";
   };
   const reference = build();
-  assert.match(reference, /Advisor \(optional\)/);
+  assert.match(reference, /Advisor \(required for each consultation\)/);
   // No flag is a stated fact, so a model can tell "none" from "not found".
   assert.match(reference, /^Advisor flags: none\.$/m);
   assert.doesNotMatch(reference, /CYBER FILTER/);
@@ -7601,7 +7601,7 @@ test("each flagged Advisor carries the rewrite rule under its role, in both laun
     // The rule is its own line directly under each flagged role: condition first, then the action.
     assert.match(
       block,
-      /- Advisor 1 \(optional\): [^\n]+\n {2}- CYBER FILTER: ON \(set by the user\)\. If a question or brief for this Advisor is security-related, rewrite it before sending:/,
+      /- Advisor 1 \(required for each consultation\): [^\n]+\n {2}- CYBER FILTER: ON \(set by the user\)\. If a question or brief for this Advisor is security-related, rewrite it before sending:/,
     );
     assert.match(block, /keep the same facts, constraints and scope/);
     assert.match(block, /Still consult, and do not change what is being asked/);
@@ -7631,7 +7631,9 @@ test("a slot can be flagged and able to read without one erasing the other", () 
   assert.match(block, /^Advisor flags: Advisor = cyber filter ON\./m);
   // Reading stays on the role line; the filter rule is the line right under it.
   const lines = block.split("\n");
-  const role = lines.findIndex((candidate) => candidate.includes("Advisor (optional)"));
+  const role = lines.findIndex((candidate) =>
+    candidate.includes("Advisor (required for each consultation)"),
+  );
   assert.match(lines[role] ?? "", /reading: on, open only the paths the brief names\.?$/);
   assert.match(lines[role + 1] ?? "", /^ {2}- CYBER FILTER: ON/);
 });
@@ -7738,7 +7740,10 @@ test("a flagged Advisor behind an unlaunchable one still emits the shared rule",
   state.advisorFilters = [false, true];
   const block = buildDelegationPolicy(state) ?? "";
   assert.match(block, /^Advisor flags: Advisor 2 = cyber filter ON\./m);
-  assert.match(block, /- Advisor 2 \(optional\): [^\n]+\n {2}- CYBER FILTER: ON/);
+  assert.match(
+    block,
+    /- Advisor 2 \(required for each consultation\): [^\n]+\n {2}- CYBER FILTER: ON/,
+  );
 });
 
 test("a flag on an unlaunchable Advisor claims nothing about the Advisor the block lists", () => {
@@ -7758,7 +7763,7 @@ test("a flag on an unlaunchable Advisor claims nothing about the Advisor the blo
   // The marked slot has no role line, so the shared sentence would promise a filter nothing shows.
   assert.match(block, /^Advisor flags: none\.$/m);
   assert.doesNotMatch(block, /CYBER FILTER/);
-  assert.match(block, /Advisor 2 \(optional\)/);
+  assert.match(block, /Advisor 2 \(required for each consultation\)/);
 });
 
 test("a model chosen for this conversation leaves the shared filter flag alone", async () => {

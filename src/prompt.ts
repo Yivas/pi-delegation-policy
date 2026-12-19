@@ -471,15 +471,15 @@ export function buildPolicyPreview(
 }
 
 /**
- * The packaged profiles a consultation launches, in slot order and de-duplicated: the names the
- * policy block, the reminder and the refusal state, and never a count.
+ * Each valid slot needs its own consultation even when several slots use the same profile.
+ * Keep the original position if another Advisor is unavailable.
  */
 export function advisorConsultNames(state: RuntimeState): string[] {
-  return [
-    ...new Set(
-      validAdvisors(state).map(({ setting, index }) => advisorAgentNameFor(state, setting, index)),
-    ),
-  ];
+  const count = state.effective.advisors.length;
+  return validAdvisors(state).map(({ setting, index }) => {
+    const profile = advisorAgentNameFor(state, setting, index);
+    return count === 1 ? profile : `${advisorLabel(count, index)} (${profile})`;
+  });
 }
 
 /** Shared with role-mode tool redirection so launch models and thinking stay identical. */
@@ -489,7 +489,7 @@ export function advisorRoleLines(state: RuntimeState): string {
     .map(({ index, setting }) => {
       // Advisor thinking is never configured, so the main agent always chooses it per run.
       const thinking: RoleThinking = { kind: "unset" };
-      const label = `${advisorLabel(effective.advisors.length, index)} (optional)`;
+      const label = `${advisorLabel(effective.advisors.length, index)} (required for each consultation)`;
       const profile = advisorProfile(setting, state.admissions);
       const extension =
         profile === "anthropic-auth"
