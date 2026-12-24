@@ -2673,6 +2673,12 @@ function createPanelHarness(
     onSaveAdvisorRead?: DelegatePanelOptions["onSaveAdvisorRead"];
     advisorFilter?: DelegatePanelOptions["advisorFilter"];
     onSaveAdvisorFilter?: DelegatePanelOptions["onSaveAdvisorFilter"];
+    specialists?: DelegatePanelOptions["specialists"];
+    specialistOverrides?: DelegatePanelOptions["specialistOverrides"];
+    onSaveSpecialists?: DelegatePanelOptions["onSaveSpecialists"];
+    videoRole?: DelegatePanelOptions["videoRole"];
+    videoOverrides?: DelegatePanelOptions["videoOverrides"];
+    onSaveVideo?: DelegatePanelOptions["onSaveVideo"];
   } = {},
 ) {
   const terminal = { rows: options.rows ?? 30 };
@@ -2715,6 +2721,12 @@ function createPanelHarness(
     onSaveAdvisorRead: options.onSaveAdvisorRead,
     advisorFilter: options.advisorFilter,
     onSaveAdvisorFilter: options.onSaveAdvisorFilter,
+    specialists: options.specialists,
+    specialistOverrides: options.specialistOverrides,
+    onSaveSpecialists: options.onSaveSpecialists,
+    videoRole: options.videoRole,
+    videoOverrides: options.videoOverrides,
+    onSaveVideo: options.onSaveVideo,
     onDone: (result) => done.push(result),
   });
   panel.focused = true;
@@ -6785,6 +6797,88 @@ test("the editor applies all nine visual slots, promotes them and keeps models w
     );
     assert.ok(disabled.effective.design3d3);
   });
+});
+
+test("the editor configures Video, applies it to the branch and promotes it", async () => {
+  await withAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, { ...defaults, intensity: "normal" });
+    const branch: unknown[] = [];
+    const pi = {
+      appendEntry: (customType: string, data: unknown) =>
+        branch.push({ type: "custom", customType, data }),
+    } as never;
+    const videoRefs = [
+      { provider: "example", model: "video-1" },
+      { provider: "example", model: "video-2" },
+      { provider: "example", model: "video-3" },
+    ] as const;
+    const availableModels = [...[small, medium, large, uiDesign], ...videoRefs].map((ref) => ({
+      ...model(ref),
+      input: ["text", "image"],
+    }));
+    const open = (runCustom: (panel: InteractiveComponent) => Promise<void>) =>
+      openDelegateEditor(context({ branch, availableModels, runCustom }), pi);
+    await open(async (panel) => {
+      focusField(panel, "videoEnabled");
+      assert.match(panel.render(120).join("\n"), /^> Enable Video\s+off/m);
+      sendKeys(panel, KEY_ENTER);
+      for (const [index, field] of ["video", "video2", "video3"].entries()) {
+        focusField(panel, field);
+        sendKeys(panel, KEY_ENTER);
+        for (const character of `video-${index + 1}`) sendKeys(panel, character);
+        sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+        assert.match(panel.render(130).join("\n"), /^> Video/m);
+      }
+      sendKeys(panel, "t", KEY_HOME, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_HOME, KEY_ENTER);
+      sendKeys(panel, "a");
+    });
+    const local = await loadRuntime(context({ availableModels, branch }));
+    assert.equal(local.videoRole?.enabled, true);
+    assert.deepEqual(local.effective.video, videoRefs[0]);
+    assert.deepEqual(local.effective.video2, videoRefs[1]);
+    assert.deepEqual(local.effective.video3, videoRefs[2]);
+    assert.deepEqual(local.effective.thinking.video3, { level: "off" });
+    assert.equal(
+      await readFile(getVideoRolePath(path), "utf8").catch(() => "absent"),
+      "absent",
+      "Apply never writes the Video sidecar",
+    );
+
+    await open(async (panel) => {
+      focusField(panel, "videoEnabled");
+      assert.match(panel.render(130).join("\n"), /Enable Video\s+on/);
+      saveAsDefaults(panel);
+      await waitForRenderedText(panel, "Saved effective delegation settings as global defaults.");
+      sendKeys(panel, KEY_ESCAPE);
+    });
+    const saved = await loadRuntime(context({ availableModels }));
+    assert.equal(saved.videoRole?.enabled, true);
+    assert.equal(saved.videoRole?.entries.length, 3);
+    assert.deepEqual(saved.effective.video3, local.effective.video3);
+    assert.deepEqual(saved.effective.thinking.video3, { level: "off" });
+
+    await open(async (panel) => {
+      focusField(panel, "videoEnabled");
+      sendKeys(panel, KEY_ENTER, "a");
+    });
+    const disabled = await loadRuntime(context({ availableModels, branch }));
+    assert.equal(disabled.effective.video, undefined);
+    assert.deepEqual(disabled.videoRole?.entries, saved.videoRole?.entries);
+  });
+});
+
+test("reset clears staged Video values", () => {
+  const harness = createPanelHarness({
+    videoRole: { enabled: false, entries: [{ provider: "example", model: "video-1" }] },
+    onSaveVideo: async () => "saved",
+  });
+  focusField(harness.panel, "videoEnabled");
+  sendKeys(harness.panel, KEY_ENTER);
+  assert.match(harness.panel.render(120).join("\n"), /^> Enable Video\s+on/m);
+  sendKeys(harness.panel, KEY_END, KEY_UP, KEY_ENTER);
+  focusField(harness.panel, "videoEnabled");
+  assert.match(harness.panel.render(120).join("\n"), /^> Enable Video\s+off/m);
 });
 
 test("an entry row stages an override for the branch and Save writes the sidecar", async () => {

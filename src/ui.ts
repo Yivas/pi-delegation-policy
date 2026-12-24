@@ -29,10 +29,15 @@ import {
 } from "./advisor-filter-mode.ts";
 import {
   emptySessionOverrides,
+  emptySessionVideoRole,
   emptySessionVisualSpecialists,
+  isEmptySessionVideoRole,
   isEmptySessionVisualSpecialists,
+  mergeVideoRole,
   mergeVisualSpecialists,
+  VIDEO_SESSION_ENTRY_TYPE,
   VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+  sessionVideoRoleEntry,
   sessionVisualSpecialistsEntry,
   mergeGuardMode,
   mergeRoleEntries,
@@ -40,6 +45,7 @@ import {
   sessionOverridesEntry,
 } from "./session-overrides.ts";
 import { readVisualSpecialists, writeVisualSpecialists } from "./visual-specialists.ts";
+import { readVideoRole, writeVideoRole } from "./video-role.ts";
 import { listProviderExtensionCandidates } from "./provider-package.ts";
 import {
   hasRuntimeError,
@@ -151,6 +157,19 @@ export async function openDelegateEditor(
               next,
               state.visualSpecialistsOverrides,
             );
+          }
+          return result;
+        },
+        videoRole: state.sidecarFiles?.videoRole,
+        videoOverrides: state.videoRoleOverrides,
+        onSaveVideo: async (patch) => {
+          const fresh = await readVideoRole();
+          if (fresh.invalid) return "unknown-state";
+          const next = mergeVideoRole(fresh.setting, patch);
+          const result = await writeVideoRole(next);
+          if (result === "saved" || result === "unchanged") {
+            if (state.sidecarFiles) state.sidecarFiles.videoRole = next;
+            state.videoRole = mergeVideoRole(next, state.videoRoleOverrides);
           }
           return result;
         },
@@ -335,6 +354,20 @@ export async function openDelegateEditor(
             }
             state.visualSpecialistsOverrides = emptySessionVisualSpecialists();
           }
+          if (state.videoRoleOverrides && !isEmptySessionVideoRole(state.videoRoleOverrides)) {
+            try {
+              pi.appendEntry(VIDEO_SESSION_ENTRY_TYPE, emptySessionVideoRole());
+            } catch {
+              const message = "Defaults saved. Could not clear the Video overrides for this branch.";
+              return {
+                kind: "partial",
+                defaults,
+                diagnostics: [message],
+                message,
+              };
+            }
+            state.videoRoleOverrides = emptySessionVideoRole();
+          }
           return { kind: "saved", defaults };
         },
         onDone: done,
@@ -356,7 +389,8 @@ function sameBranchGroups(committed: BranchWrite, write: BranchWrite): boolean {
     (write.session === undefined || committed.session !== undefined) &&
     (write.advisorLevel === undefined || committed.advisorLevel !== undefined) &&
     (write.overrides === undefined || committed.overrides !== undefined) &&
-    (write.specialists === undefined || committed.specialists !== undefined)
+    (write.specialists === undefined || committed.specialists !== undefined) &&
+    (write.video === undefined || committed.video !== undefined)
   );
 }
 
@@ -398,6 +432,14 @@ function appendBranch(pi: ExtensionAPI, write: BranchWrite): BranchWrite {
       return committed;
     }
   }
+  if (write.video) {
+    try {
+      pi.appendEntry(VIDEO_SESSION_ENTRY_TYPE, sessionVideoRoleEntry(write.video));
+      committed.video = write.video;
+    } catch {
+      return committed;
+    }
+  }
   return committed;
 }
 
@@ -430,6 +472,10 @@ function adoptRuntime(state: RuntimeState, refreshed: RuntimeState): void {
   state.visualSpecialistsOverrides = refreshed.visualSpecialistsOverrides;
   state.visualSpecialistsInvalid = refreshed.visualSpecialistsInvalid;
   state.visualSpecialistsPresent = refreshed.visualSpecialistsPresent;
+  state.videoRole = refreshed.videoRole;
+  state.videoRoleOverrides = refreshed.videoRoleOverrides;
+  state.videoRoleInvalid = refreshed.videoRoleInvalid;
+  state.videoRolePresent = refreshed.videoRolePresent;
   state.roleWarnings = refreshed.roleWarnings;
   state.sessionOverrides = refreshed.sessionOverrides;
   state.sidecarFiles = refreshed.sidecarFiles;

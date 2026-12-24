@@ -25,11 +25,17 @@ import {
   type SessionGuardOverrides,
   type SessionOverrides,
   sameSessionOverrides,
+  copySessionVideoRole,
   copySessionVisualSpecialists,
+  emptySessionVideoRole,
   emptySessionVisualSpecialists,
+  isEmptySessionVideoRole,
   isEmptySessionVisualSpecialists,
+  mergeVideoRole,
   mergeVisualSpecialists,
+  sameSessionVideoRole,
   sameSessionVisualSpecialists,
+  type SessionVideoRole,
   type SessionVisualSpecialists,
 } from "./session-overrides.ts";
 import {
@@ -77,7 +83,9 @@ import {
   type ModelRef,
   type ModelRole,
   type RoleFamily,
+  type VideoFamily,
   type VisualSpecialistFamily,
+  VIDEO_ENTRY_KEYS,
   VISUAL_SPECIALIST_FAMILIES,
   VISUAL_SPECIALIST_ENTRY_KEYS,
   optionalRoleEntryKeys,
@@ -101,6 +109,12 @@ import {
   type VisualSpecialists,
   type VisualSpecialistsSaveResult,
 } from "./visual-specialists.ts";
+import {
+  copyVideoRole,
+  emptyVideoRole,
+  type VideoRoleSaveResult,
+  type VideoRoleSetting,
+} from "./video-role.ts";
 import { copyRoleEntries, type RoleEntriesSaveResult } from "./role-entries.ts";
 import { trimAdvisorRead, type AdvisorReadSaveResult } from "./advisor-read-mode.ts";
 import { trimAdvisorFilter, type AdvisorFilterSaveResult } from "./advisor-filter-mode.ts";
@@ -153,6 +167,10 @@ const FIELD_IDS = [
   "design3d",
   "design3d2",
   "design3d3",
+  "videoEnabled",
+  "video",
+  "video2",
+  "video3",
   "guardConsult",
   "guardReviewerModel",
   "guardReviewerMode",
@@ -188,6 +206,7 @@ const ENTRY_FIELDS = [
   "writing2",
   "writing3",
   ...VISUAL_SPECIALIST_ENTRY_KEYS,
+  ...VIDEO_ENTRY_KEYS,
 ] as const;
 type EntryField = (typeof ENTRY_FIELDS)[number];
 type ModelField = ThinkingKey | AdvisorField | EntryField;
@@ -197,20 +216,24 @@ type ModelField = ThinkingKey | AdvisorField | EntryField;
  */
 type PanelModelField = ModelField | "guardReviewerModel";
 type LevelField = ThinkingField | EntryField;
-function specialistSwitch(field: "visionEnabled" | "design3dEnabled"): VisualSpecialistFamily {
-  return field === "visionEnabled" ? "imageAnalysis" : "design3d";
+function specialistSwitch(
+  field: "visionEnabled" | "design3dEnabled" | "videoEnabled",
+): VisualSpecialistFamily | VideoFamily {
+  return field === "visionEnabled" ? "imageAnalysis" : field === "design3dEnabled" ? "design3d" : "video";
 }
 function isEntryField(field: string): field is EntryField {
   return (ENTRY_FIELDS as readonly string[]).includes(field);
 }
-function entryFamilyOf(key: EntryField): RoleFamily {
+function entryFamilyOf(key: EntryField): RoleFamily | VideoFamily {
   return (
     VISUAL_SPECIALIST_FAMILIES.find((family) => key.startsWith(family)) ??
-    (key.startsWith("writing") ? "writing" : "uiDesign")
+    (key.startsWith("video") ? "video" : key.startsWith("writing") ? "writing" : "uiDesign")
   );
 }
-function isSpecialist(family: RoleFamily): family is VisualSpecialistFamily {
-  return family === "imageAnalysis" || family === "design3d";
+function isSpecialist(
+  family: RoleFamily | VideoFamily,
+): family is VisualSpecialistFamily | VideoFamily {
+  return family === "imageAnalysis" || family === "design3d" || family === "video";
 }
 /**
  * The row that must already be configured before this one can appear. `writing` has none: the family
@@ -225,6 +248,9 @@ const ENTRY_FIELD_PARENT: Record<EntryField, EntryField | "uiDesign" | "always">
   design3d: "always",
   design3d2: "design3d",
   design3d3: "design3d2",
+  video: "always",
+  video2: "video",
+  video3: "video2",
   writing: "always",
   writing2: "writing",
   writing3: "writing2",
@@ -347,6 +373,7 @@ export type BranchWrite = {
   /** The full session-overrides snapshot; an empty snapshot is how every override is cleared. */
   overrides?: SessionOverrides;
   specialists?: SessionVisualSpecialists;
+  video?: SessionVideoRole;
 };
 
 /**
@@ -405,6 +432,10 @@ export interface DelegatePanelOptions {
   specialists?: VisualSpecialists;
   specialistOverrides?: SessionVisualSpecialists;
   onSaveSpecialists?: (patch: SessionVisualSpecialists) => Promise<VisualSpecialistsSaveResult>;
+  /** Video switch and list as the file holds them; absent means none configured. */
+  videoRole?: VideoRoleSetting;
+  videoOverrides?: SessionVideoRole;
+  onSaveVideo?: (patch: SessionVideoRole) => Promise<VideoRoleSaveResult>;
   /** Stores the families this save changes; a family left out keeps the list the file holds. */
   onSaveRoleEntries?: (
     entries: Partial<Record<OptionalRoleFamily, RoleEntry[]>>,
@@ -505,12 +536,16 @@ const FIELD_LABELS: Record<DelegateField, string> = {
   large: "Large model",
   visionEnabled: "Enable Vision",
   design3dEnabled: "Enable 3D Design",
+  videoEnabled: "Enable Video",
   imageAnalysis: ROLE_LABELS.imageAnalysis,
   imageAnalysis2: ROLE_LABELS.imageAnalysis2,
   imageAnalysis3: ROLE_LABELS.imageAnalysis3,
   design3d: ROLE_LABELS.design3d,
   design3d2: ROLE_LABELS.design3d2,
   design3d3: ROLE_LABELS.design3d3,
+  video: ROLE_LABELS.video,
+  video2: ROLE_LABELS.video2,
+  video3: ROLE_LABELS.video3,
   uiDesign: "Visual Design",
   // Every row above the actions is a value of this conversation: it is applied to the branch, and
   // Save is what turns it into a shared default. The row value marks the ones already written to
@@ -578,6 +613,10 @@ const SETTINGS_SECTIONS: readonly { label: string; fields: readonly DelegateFiel
       "design3d",
       "design3d2",
       "design3d3",
+      "videoEnabled",
+      "video",
+      "video2",
+      "video3",
     ],
   },
   {
@@ -621,6 +660,10 @@ const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
     "Model objects, materials and scenes. Image references need image input. T edits thinking.",
   design3d2: "Second model for 3D work. T edits thinking.",
   design3d3: "Third model for 3D work. T edits thinking.",
+  videoEnabled: "Enter toggles video work without removing the models.",
+  video: "Edit video in an editor or with code, check frames and export. T edits thinking.",
+  video2: "Second model for video work. T edits thinking.",
+  video3: "Third model for video work. T edits thinking.",
   uiDesign: "Presentation edits and visual checks. Handles standalone analysis when Vision is off.",
   uiDesign2: "Second presentation model. T edits thinking.",
   uiDesign3: "Third presentation model. T edits thinking.",
@@ -803,6 +846,7 @@ type GlobalStep =
   | "advisorFilter"
   | "roleEntries"
   | "specialists"
+  | "video"
   | "advisorLevel"
   | "guardMode"
   | "imageReadRouting"
@@ -813,6 +857,7 @@ const GLOBAL_STEP_FILES: Record<GlobalStep, string> = {
   advisorFilter: "delegation-policy.advisor-filters.json",
   roleEntries: "delegation-policy.roles.json",
   specialists: "delegation-policy.visual-specialists.json",
+  video: "delegation-policy.video.json",
   advisorLevel: "delegation-policy.advisor-level.json",
   guardMode: "delegation-policy.guard.json",
   imageReadRouting: "delegation-policy.image-read-routing.json",
@@ -1094,6 +1139,10 @@ export class DelegatePanel implements Component, Focusable {
   private originalSpecialists: SessionVisualSpecialists;
   private stagedSpecialists: SessionVisualSpecialists;
   private readonly onSaveSpecialists: DelegatePanelOptions["onSaveSpecialists"];
+  private videoRole: VideoRoleSetting;
+  private originalVideoRole: SessionVideoRole;
+  private stagedVideoRole: SessionVideoRole;
+  private readonly onSaveVideo: DelegatePanelOptions["onSaveVideo"];
   /** The state the branch holds now: an appended Apply moves it, so only new edits stay dirty. */
   private original: SessionDelegateState;
   /** The overrides snapshot the branch holds, so Apply writes only what changed. */
@@ -1152,6 +1201,12 @@ export class DelegatePanel implements Component, Focusable {
       options.specialistOverrides ?? emptySessionVisualSpecialists(),
     );
     this.stagedSpecialists = copySessionVisualSpecialists(this.originalSpecialists);
+    this.onSaveVideo = options.onSaveVideo;
+    this.videoRole = copyVideoRole(options.videoRole ?? emptyVideoRole());
+    this.originalVideoRole = copySessionVideoRole(
+      options.videoOverrides ?? emptySessionVideoRole(),
+    );
+    this.stagedVideoRole = copySessionVideoRole(this.originalVideoRole);
     this.onSaveAdvisorRead = options.onSaveAdvisorRead;
     this.onSaveAdvisorFilter = options.onSaveAdvisorFilter;
     this.extensionCandidates = options.extensionCandidates ?? [];
@@ -1252,6 +1307,7 @@ export class DelegatePanel implements Component, Focusable {
       !sameSessionState(this.original, this.draft) ||
       !sameSessionOverrides(this.stagedOverrides(), this.originalOverrides) ||
       !sameSessionVisualSpecialists(this.stagedSpecialists, this.originalSpecialists) ||
+      !sameSessionVideoRole(this.stagedVideoRole, this.originalVideoRole) ||
       this.stagedAdvisorLevel() !== this.originalAdvisorLevel
     );
   }
@@ -1411,6 +1467,7 @@ export class DelegatePanel implements Component, Focusable {
     if (overrides.advisorFilters) steps.push("advisorFilter");
     if (overrides.roleEntries) steps.push("roleEntries");
     if (!isEmptySessionVisualSpecialists(this.stagedSpecialists)) steps.push("specialists");
+    if (!isEmptySessionVideoRole(this.stagedVideoRole)) steps.push("video");
     if (this.stagedAdvisorLevel() !== undefined) steps.push("advisorLevel");
     if (overrides.guard) steps.push("guardMode");
     if (this.imageReadRoutingDirty()) steps.push("imageReadRouting");
@@ -1981,15 +2038,15 @@ export class DelegatePanel implements Component, Focusable {
       const current = this.entryList(field);
       const family = entryFamilyOf(field);
       const fromSession = isSpecialist(family)
-        ? this.stagedSpecialists[family]?.entries
+        ? this.stagedSpecialistEntries(family)
         : this.stagedOverrides().roleEntries?.[family];
       const level = current?.thinking ? ` · ${thinkingSummary(current.thinking)}` : "";
       return `${current ? modelText(current) : "disabled"}${level}${fromSession ? SESSION_MARK : ""}`;
     }
-    if (field === "visionEnabled" || field === "design3dEnabled") {
+    if (field === "visionEnabled" || field === "design3dEnabled" || field === "videoEnabled") {
       const family = specialistSwitch(field);
-      const staged = this.stagedSpecialists[family]?.enabled;
-      const enabled = staged ?? this.specialists[family].enabled;
+      const staged = this.stagedSpecialistEnabled(family);
+      const enabled = this.specialistEnabled(family);
       const usable = this.entriesFor(family).some((entry) =>
         this.candidates.some(
           (model) =>
@@ -2143,17 +2200,71 @@ export class DelegatePanel implements Component, Focusable {
     return list.length ? list.map((entry) => modelText(entry)).join(", ") : "none";
   }
 
-  /** The sidecar list this panel is editing, so an entry row never touches the session draft. */
-  private entriesFor(family: RoleFamily, global = false): RoleEntry[] {
-    if (!isSpecialist(family)) return (global ? this.roleEntries : this.draftRoleEntries)[family];
+  private specialistEnabled(family: VisualSpecialistFamily | VideoFamily): boolean {
+    return (
+      this.stagedSpecialistEnabled(family) ?? this.globalSpecialistEnabled(family)
+    );
+  }
+  private stagedSpecialistEnabled(
+    family: VisualSpecialistFamily | VideoFamily,
+  ): boolean | undefined {
+    return family === "video"
+      ? this.stagedVideoRole.video?.enabled
+      : this.stagedSpecialists[family]?.enabled;
+  }
+  private globalSpecialistEnabled(family: VisualSpecialistFamily | VideoFamily): boolean {
+    return family === "video" ? this.videoRole.enabled : this.specialists[family].enabled;
+  }
+  private stagedSpecialistEntries(
+    family: VisualSpecialistFamily | VideoFamily,
+  ): RoleEntry[] | undefined {
+    return family === "video"
+      ? this.stagedVideoRole.video?.entries
+      : this.stagedSpecialists[family]?.entries;
+  }
+  private specialistEntries(
+    family: VisualSpecialistFamily | VideoFamily,
+    global = false,
+  ): RoleEntry[] {
+    if (family === "video") {
+      const local = this.stagedVideoRole.video;
+      const entries = local?.entries;
+      if (!global && local && Object.hasOwn(local, "entries") && entries) return entries;
+      return this.videoRole.entries;
+    }
     return (
       (!global ? this.stagedSpecialists[family]?.entries : undefined) ??
       this.specialists[family].entries
     );
   }
-  private stageEntries(family: RoleFamily, entries?: RoleEntry[]): void {
-    if (!isSpecialist(family)) {
-      this.draftRoleEntries[family] = entries ?? copyRoleEntries(this.roleEntries)[family];
+  private stageSpecialistEnabled(
+    family: VisualSpecialistFamily | VideoFamily,
+    enabled: boolean | undefined,
+  ): void {
+    if (family === "video") {
+      const patch = { ...this.stagedVideoRole.video };
+      if (enabled === undefined) delete patch.enabled;
+      else patch.enabled = enabled;
+      if (Object.keys(patch).length) this.stagedVideoRole.video = patch;
+      else delete this.stagedVideoRole.video;
+      return;
+    }
+    const patch = { ...this.stagedSpecialists[family] };
+    if (enabled === undefined) delete patch.enabled;
+    else patch.enabled = enabled;
+    if (Object.keys(patch).length) this.stagedSpecialists[family] = patch;
+    else delete this.stagedSpecialists[family];
+  }
+  private stageSpecialistEntries(
+    family: VisualSpecialistFamily | VideoFamily,
+    entries?: RoleEntry[],
+  ): void {
+    if (family === "video") {
+      const patch = { ...this.stagedVideoRole.video };
+      if (entries) patch.entries = entries;
+      else delete patch.entries;
+      if (Object.keys(patch).length) this.stagedVideoRole.video = patch;
+      else delete this.stagedVideoRole.video;
       return;
     }
     const patch = { ...this.stagedSpecialists[family] };
@@ -2161,6 +2272,18 @@ export class DelegatePanel implements Component, Focusable {
     else delete patch.entries;
     if (Object.keys(patch).length) this.stagedSpecialists[family] = patch;
     else delete this.stagedSpecialists[family];
+  }
+  /** The sidecar list this panel is editing, so an entry row never touches the session draft. */
+  private entriesFor(family: RoleFamily | VideoFamily, global = false): RoleEntry[] {
+    if (!isSpecialist(family)) return (global ? this.roleEntries : this.draftRoleEntries)[family];
+    return this.specialistEntries(family, global);
+  }
+  private stageEntries(family: RoleFamily | VideoFamily, entries?: RoleEntry[]): void {
+    if (!isSpecialist(family)) {
+      this.draftRoleEntries[family] = entries ?? copyRoleEntries(this.roleEntries)[family];
+      return;
+    }
+    this.stageSpecialistEntries(family, entries);
   }
   private entryList(key: EntryField, global = false): RoleEntry | undefined {
     const family = entryFamilyOf(key);
@@ -2483,7 +2606,7 @@ export class DelegatePanel implements Component, Focusable {
     if (isEntryField(field)) {
       const family = entryFamilyOf(field);
       const local = isSpecialist(family)
-        ? this.stagedSpecialists[family]?.entries
+        ? this.stagedSpecialistEntries(family)
         : this.stagedOverrides().roleEntries?.[family];
       return [
         "built-in disabled",
@@ -2491,12 +2614,12 @@ export class DelegatePanel implements Component, Focusable {
         `session ${local ? "set" : "inherit"}`,
       ];
     }
-    if (field === "visionEnabled" || field === "design3dEnabled") {
+    if (field === "visionEnabled" || field === "design3dEnabled" || field === "videoEnabled") {
       const family = specialistSwitch(field);
-      const local = this.stagedSpecialists[family]?.enabled;
+      const local = this.stagedSpecialistEnabled(family);
       return [
         "built-in off",
-        `global ${this.specialists[family].enabled ? "on" : "off"}`,
+        `global ${this.globalSpecialistEnabled(family) ? "on" : "off"}`,
         `session ${local === undefined ? "inherit" : local ? "on" : "off"}`,
       ];
     }
@@ -3492,15 +3615,11 @@ export class DelegatePanel implements Component, Focusable {
   private activateSettingsItem(): void {
     const item = this.settingsItems()[this.settingsIndex];
     if (!item) return;
-    if (item === "visionEnabled" || item === "design3dEnabled") {
+    if (item === "visionEnabled" || item === "design3dEnabled" || item === "videoEnabled") {
       const family = specialistSwitch(item);
-      const patch = { ...this.stagedSpecialists[family] };
-      const inherited = this.specialists[family].enabled;
-      const next = !(patch.enabled ?? inherited);
-      if (next === inherited) delete patch.enabled;
-      else patch.enabled = next;
-      if (Object.keys(patch).length) this.stagedSpecialists[family] = patch;
-      else delete this.stagedSpecialists[family];
+      const inherited = this.globalSpecialistEnabled(family);
+      const next = !(this.stagedSpecialistEnabled(family) ?? inherited);
+      this.stageSpecialistEnabled(family, next === inherited ? undefined : next);
       return;
     }
     if (item === "contextAdvanced") {
@@ -3616,6 +3735,7 @@ export class DelegatePanel implements Component, Focusable {
     this.draftLaunchCorrection = this.launchCorrection;
     this.draftRoleEntries = copyRoleEntries(this.roleEntries);
     this.stagedSpecialists = emptySessionVisualSpecialists();
+    this.stagedVideoRole = emptySessionVideoRole();
     this.draftAdvisorRead = [...this.advisorRead];
     this.draftAdvisorFilter = [...this.advisorFilter];
   }
@@ -3671,7 +3791,7 @@ export class DelegatePanel implements Component, Focusable {
       if (!isEntryField(field)) return 0;
       const family = entryFamilyOf(field);
       const fromSession = isSpecialist(family)
-        ? this.stagedSpecialists[family]?.entries
+        ? this.stagedSpecialistEntries(family)
         : this.stagedOverrides().roleEntries?.[family];
       return fromSession ? 1 : 0;
     }
@@ -4441,6 +4561,8 @@ export class DelegatePanel implements Component, Focusable {
     if (!sameSessionOverrides(overrides, this.originalOverrides)) write.overrides = overrides;
     if (!sameSessionVisualSpecialists(this.stagedSpecialists, this.originalSpecialists))
       write.specialists = copySessionVisualSpecialists(this.stagedSpecialists);
+    if (!sameSessionVideoRole(this.stagedVideoRole, this.originalVideoRole))
+      write.video = copySessionVideoRole(this.stagedVideoRole);
     const level = this.stagedAdvisorLevel();
     if (level !== this.originalAdvisorLevel) write.advisorLevel = level ?? null;
     return write;
@@ -4483,6 +4605,7 @@ export class DelegatePanel implements Component, Focusable {
     if (write.overrides) this.originalOverrides = copySessionOverrides(write.overrides);
     if (write.specialists)
       this.originalSpecialists = copySessionVisualSpecialists(write.specialists);
+    if (write.video) this.originalVideoRole = copySessionVideoRole(write.video);
     if (write.advisorLevel !== undefined)
       this.originalAdvisorLevel = write.advisorLevel ?? undefined;
     this.branchApplied = true;
@@ -4561,6 +4684,8 @@ export class DelegatePanel implements Component, Focusable {
     this.originalOverrides = emptySessionOverrides();
     this.originalSpecialists = emptySessionVisualSpecialists();
     this.stagedSpecialists = emptySessionVisualSpecialists();
+    this.originalVideoRole = emptySessionVideoRole();
+    this.stagedVideoRole = emptySessionVideoRole();
     this.originalAdvisorLevel = undefined;
   }
 
@@ -4713,6 +4838,18 @@ export class DelegatePanel implements Component, Focusable {
       this.specialists = mergeVisualSpecialists(this.specialists, this.stagedSpecialists);
       this.savedGlobals.set("specialists", "the Vision and 3D Design settings");
     }
+    if (steps.includes("video")) {
+      const result = await this.onSaveVideo?.(copySessionVideoRole(this.stagedVideoRole));
+      if (result !== "saved" && result !== "unchanged") {
+        this.message = {
+          kind: "error",
+          text: `Could not save delegation-policy.video.json. Check the file before retrying.${this.globalFailureTail()}`,
+        };
+        return false;
+      }
+      this.videoRole = mergeVideoRole(this.videoRole, this.stagedVideoRole);
+      this.savedGlobals.set("video", "the Video settings");
+    }
     if (steps.includes("advisorLevel")) {
       const result = await this.saveAdvisorLevel();
       if (result !== "saved" && result !== "unchanged") {
@@ -4823,6 +4960,7 @@ export class DelegatePanel implements Component, Focusable {
     if (overrides.roleEntries) keys.push("the optional role entries");
     for (const family of VISUAL_SPECIALIST_FAMILIES)
       if (this.stagedSpecialists[family]) keys.push(ROLE_LABELS[family]);
+    if (this.stagedVideoRole.video) keys.push(ROLE_LABELS.video);
     if (overrides.guard) keys.push("the guard settings");
     if (this.imageReadRoutingDirty()) keys.push(FIELD_LABELS.imageReadRouting);
     if (overrides.launchCorrection) keys.push(FIELD_LABELS.launchCorrection);
