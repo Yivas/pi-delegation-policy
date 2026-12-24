@@ -613,6 +613,17 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   const visionEntries = entryKeys("imageAnalysis");
   const sceneEntries = entryKeys("design3d");
   const videoEntries = entryKeys("video");
+  // Video joins the conflict sentence only when it has an advertised entry; without one the text
+  // stays byte-identical to the policy that predates the Video family.
+  const specialistConflictRoles = videoEntries.length
+    ? [
+        ...(visionEntries.length ? ["Vision"] : []),
+        ...(sceneEntries.length ? ["3D Design"] : []),
+        "Video",
+      ]
+        .join(", ")
+        .replace(/, ([^,]*)$/, " or $1")
+    : "Vision or 3D Design";
   const separateAnalysis = state.visualSpecialists?.imageAnalysis.enabled === true;
   const optionalEntries = [
     ...visualEntries,
@@ -650,7 +661,7 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
           "Choose specialists by the requested result, not by price.",
           correction === "correct"
             ? "Keep the real agent profile in agent. When roles share a model, put the role and slot name with the thinking level in model, never in agent. Use the pi-subagents form below for each child."
-            : "Use exact models in measurement mode. If the same model and level match multiple roles including Vision or 3D Design, stop and report the conflict. Do not retry with a role in agent.",
+            : `Use exact models in measurement mode. If the same model and level match multiple roles including ${specialistConflictRoles}, stop and report the conflict. Do not retry with a role in agent.`,
         ]
       : []),
     ...(writingEntries.length

@@ -3140,7 +3140,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           return;
         }
         ctx.ui.notify(
-          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|vision or 3d-design on|off|[2|3] PROVIDER/MODEL [LEVEL or MIN..MAX]|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES]",
+          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|vision, 3d-design or video on|off|[2|3] PROVIDER/MODEL [LEVEL or MIN..MAX]|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES]",
           "error",
         );
       },

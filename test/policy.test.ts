@@ -85,6 +85,7 @@ import {
   SESSION_OVERRIDES_SCHEMA_VERSION,
   VIDEO_SESSION_ENTRY_TYPE,
   VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+  emptySessionVideoRole,
   sessionVideoRoleEntry,
 } from "../src/session-overrides.ts";
 import { readProviderAdmissions, writeProviderAdmissions } from "../src/provider-admissions.ts";
@@ -1024,6 +1025,57 @@ test("Video rule covers editor and code, its 3D Design boundary and its brief", 
   );
 });
 
+test("block conflict sentence names advertised Video and keeps the prior text without it", () => {
+  const video = { provider: "example", model: "video" };
+  const eye = { provider: "example", model: "eye" };
+  const availableModels = [
+    model(small),
+    model(medium),
+    model(large),
+    model(uiDesign),
+    { ...model(eye), input: ["text", "image"] } as TestModel,
+    { ...model(video), input: ["text", "image"] } as TestModel,
+  ];
+  const ctx = context({ availableModels });
+  const withVision = {
+    imageAnalysis: { enabled: true, entries: [eye] },
+    design3d: { enabled: false, entries: [] },
+  };
+  const state = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+  state.launchCorrection = "block";
+  state.visualSpecialists = withVision;
+  validateRuntime(ctx, state);
+  const withoutVideo = buildDelegationPolicy(state) ?? "";
+  assert.match(withoutVideo, /including Vision or 3D Design, stop and report the conflict/);
+
+  const off = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+  off.launchCorrection = "block";
+  off.visualSpecialists = withVision;
+  off.videoRole = { enabled: false, entries: [video] };
+  validateRuntime(ctx, off);
+  assert.equal(
+    buildDelegationPolicy(off),
+    withoutVideo,
+    "Video off keeps the block text byte-identical",
+  );
+
+  state.videoRole = { enabled: true, entries: [video] };
+  validateRuntime(ctx, state);
+  assert.match(
+    buildDelegationPolicy(state) ?? "",
+    /including Vision or Video, stop and report the conflict/,
+  );
+
+  const onlyVideo = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+  onlyVideo.launchCorrection = "block";
+  onlyVideo.videoRole = { enabled: true, entries: [video] };
+  validateRuntime(ctx, onlyVideo);
+  assert.match(
+    buildDelegationPolicy(onlyVideo) ?? "",
+    /including Video, stop and report the conflict/,
+  );
+});
+
 test("image read routing switches the Visual Design and Writing text in normal and orchestrator", () => {
   const writer = { provider: "example", model: "writer" };
   const visualOff =
@@ -1588,6 +1640,7 @@ test("video commands read, write and report the three slots without touching oth
       thinking: { min: "low", max: "high" },
     });
     assert.equal(parseCommand("video 4 example/fourth").kind, "invalid");
+    assert.equal(parseCommand("video bogus").kind, "invalid");
     const completions = getArgumentCompletions("video")?.map((item) => item.value) ?? [];
     for (const expected of [
       "video",
@@ -1622,6 +1675,9 @@ test("video commands read, write and report the three slots without touching oth
     await run("video 3 remove");
     await run("video 3 example/large");
     await run("video off");
+    await run("video bogus");
+    assert.match(notices.at(-1) ?? "", /Usage: \/delegate/);
+    assert.match(notices.at(-1) ?? "", /vision, 3d-design or video on\|off/);
 
     const loaded = await loadRuntime(commandContext);
     assert.deepEqual(loaded.videoRole, {
@@ -3842,6 +3898,126 @@ test("a failed clear of the visual specialist overrides reports that failure on 
       view,
       /Defaults saved\. Could not clear the visual specialist overrides for this branch\./,
     );
+    assert.doesNotMatch(
+      view,
+      /Partially saved: the delegation file and the Advisor companion may disagree\./,
+    );
+  });
+});
+
+test("Save as defaults clears a branch Video override with an empty Video entry", async () => {
+  await withAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, { ...defaults, intensity: "normal" });
+    const video = { provider: "example", model: "video-1" };
+    const availableModels = [
+      model(small),
+      model(medium),
+      model(large),
+      model(uiDesign),
+      { ...model(video), input: ["text", "image"] } as TestModel,
+    ];
+    const branch: Array<Record<string, unknown>> = [
+      {
+        type: "custom",
+        customType: VIDEO_SESSION_ENTRY_TYPE,
+        data: sessionVideoRoleEntry({
+          schemaVersion: 1,
+          video: { enabled: true, entries: [video] },
+        }),
+      },
+    ];
+    const before = await loadRuntime(context({ branch, availableModels }));
+    assert.equal(before.videoRoleOverrides?.video?.enabled, true);
+
+    const pi = {
+      appendEntry: (customType: string, data?: unknown) =>
+        branch.push({ type: "custom", customType, data }),
+    } as never;
+    let view = "";
+    const editorContext = context({
+      branch,
+      availableModels,
+      runCustom: async (component) => {
+        saveAsDefaults(component);
+        view = await waitForRenderedText(
+          component,
+          "Saved effective delegation settings as global defaults.",
+        );
+        sendKeys(component, KEY_ESCAPE);
+      },
+    });
+    await openDelegateEditor(editorContext, pi);
+
+    assert.match(view, /Saved effective delegation settings as global defaults\./);
+    const videoEntries = branch.filter((entry) => entry.customType === VIDEO_SESSION_ENTRY_TYPE);
+    assert.equal(videoEntries.length, 2, "the branch keeps the override and gains the empty entry");
+    assert.deepEqual(videoEntries.at(-1)?.data, emptySessionVideoRole());
+    const after = await loadRuntime(context({ branch, availableModels }));
+    assert.deepEqual(after.videoRoleOverrides, emptySessionVideoRole());
+    assert.equal(
+      after.videoRole?.enabled,
+      true,
+      "the promoted Video sidecar is inherited once more",
+    );
+  });
+});
+
+test("a failed clear of the Video overrides reports that failure on Save", async () => {
+  await withAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, { ...defaults, intensity: "normal" });
+    const video = { provider: "example", model: "video-1" };
+    const availableModels = [
+      model(small),
+      model(medium),
+      model(large),
+      model(uiDesign),
+      { ...model(video), input: ["text", "image"] } as TestModel,
+    ];
+    const branch: unknown[] = [
+      {
+        type: "custom",
+        customType: VIDEO_SESSION_ENTRY_TYPE,
+        data: sessionVideoRoleEntry({
+          schemaVersion: 1,
+          video: { enabled: true, entries: [video] },
+        }),
+      },
+    ];
+    const clearing: string[] = [];
+    const pi = {
+      appendEntry: (customType: string, data: unknown) => {
+        if (customType === VIDEO_SESSION_ENTRY_TYPE) {
+          clearing.push(customType);
+          throw new Error("append failed");
+        }
+        branch.push({ type: "custom", customType, data });
+      },
+    } as never;
+
+    let view = "";
+    const editorContext = context({
+      branch,
+      availableModels,
+      runCustom: async (component) => {
+        saveAsDefaults(component);
+        view = await waitForRenderedText(
+          component,
+          "Defaults saved. Could not clear the Video overrides for this branch.",
+          140,
+        );
+        sendKeys(component, KEY_ESCAPE);
+      },
+    });
+    await openDelegateEditor(editorContext, pi);
+
+    assert.equal(
+      clearing.length,
+      1,
+      "the failed append is the one that clears the Video overrides",
+    );
+    assert.match(view, /Defaults saved\. Could not clear the Video overrides for this branch\./);
     assert.doesNotMatch(
       view,
       /Partially saved: the delegation file and the Advisor companion may disagree\./,

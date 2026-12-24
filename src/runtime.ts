@@ -311,9 +311,9 @@ export function thinkingSatisfiable(
 }
 
 /**
- * Whether an optional entry's model resolved to a usable status. Vision and 3D Design require an
- * available status. Vision also requires image input. The other families tolerate
- * an absent status because no validation has run, though a known non-available status cannot launch.
+ * Whether an optional entry's model resolved to a usable status. Vision, 3D Design and Video require
+ * an available status; Vision also requires image input. Visual Design and Writing tolerate an absent
+ * status because no validation has run, though a known non-available status cannot launch.
  */
 export function isOptionalEntryModelUsable(state: RuntimeState, key: ModelConfigKey): boolean {
   const status = state.modelStatuses.get(key);
@@ -327,9 +327,9 @@ export function isOptionalEntryModelUsable(state: RuntimeState, key: ModelConfig
 /**
  * An optional entry is offered only while it could launch: a model that resolved to a non-available
  * status is refused by the launch check, and so is an entry whose own thinking policy its model cannot
- * honour, so the policy block and the allowed list must not name either as an exact launch. Vision
- * and 3D Design require an available model. Vision also requires image input. Other families
- * stay listed as unverified until validation runs.
+ * honour, so the policy block and the allowed list must not name either as an exact launch. Vision,
+ * 3D Design and Video require an available model. Vision also requires image input. Visual Design
+ * and Writing stay listed as unverified until validation runs.
  */
 export function isAdvertisedOptionalEntry(state: RuntimeState, key: ModelConfigKey): boolean {
   const status = state.modelStatuses.get(key);
