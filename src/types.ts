@@ -49,6 +49,11 @@ export const VISUAL_SPECIALIST_ENTRY_KEYS = [
   "design3d3",
 ] as const;
 export type VisualSpecialistEntryKey = (typeof VISUAL_SPECIALIST_ENTRY_KEYS)[number];
+/** Video keeps its own switch and list in delegation-policy.video.json, beside the visual sidecar. */
+export const VIDEO_FAMILY = "video" as const;
+export type VideoFamily = typeof VIDEO_FAMILY;
+export const VIDEO_ENTRY_KEYS = ["video", "video2", "video3"] as const;
+export type VideoEntryKey = (typeof VIDEO_ENTRY_KEYS)[number];
 /** The three visual role families: Vision, Visual Design and 3D Design. */
 export const VISUAL_ROLE_FAMILIES = ["imageAnalysis", "uiDesign", "design3d"] as const;
 export type VisualRoleFamily = (typeof VISUAL_ROLE_FAMILIES)[number];
@@ -58,18 +63,21 @@ export type RoleFamily = OptionalRoleFamily | VisualSpecialistFamily;
 export const LAUNCH_ENTRY_KEYS = [
   ...OPTIONAL_ROLE_ENTRY_KEYS,
   ...VISUAL_SPECIALIST_ENTRY_KEYS,
+  ...VIDEO_ENTRY_KEYS,
 ] as const;
 export type LaunchEntryKey = (typeof LAUNCH_ENTRY_KEYS)[number];
 /** The entry keys of one family, in preference order. */
 export function optionalRoleEntryKeys(family: OptionalRoleFamily): OptionalRoleEntryKey[];
 export function optionalRoleEntryKeys(family: VisualSpecialistFamily): VisualSpecialistEntryKey[];
+export function optionalRoleEntryKeys(family: VideoFamily): VideoEntryKey[];
 export function optionalRoleEntryKeys(family: VisualRoleFamily): VisualRoleEntryKey[];
 export function optionalRoleEntryKeys(
-  family: RoleFamily,
-): Array<OptionalRoleEntryKey | VisualSpecialistEntryKey>;
+  family: RoleFamily | VideoFamily,
+): Array<OptionalRoleEntryKey | VisualSpecialistEntryKey | VideoEntryKey>;
 export function optionalRoleEntryKeys(
-  family: RoleFamily,
-): Array<OptionalRoleEntryKey | VisualSpecialistEntryKey> {
+  family: RoleFamily | VideoFamily,
+): Array<OptionalRoleEntryKey | VisualSpecialistEntryKey | VideoEntryKey> {
+  if (family === VIDEO_FAMILY) return [...VIDEO_ENTRY_KEYS];
   if (family === "imageAnalysis" || family === "design3d")
     return VISUAL_SPECIALIST_ENTRY_KEYS.filter((key) => key.startsWith(family));
   return OPTIONAL_ROLE_ENTRY_KEYS.filter((key) => key.startsWith(family));
@@ -88,6 +96,9 @@ export const ROLE_LABELS: Record<ModelConfigKey | VisualSpecialistEntryKey, stri
   design3d: "3D Design",
   design3d2: "3D Design 2",
   design3d3: "3D Design 3",
+  video: "Video",
+  video2: "Video 2",
+  video3: "Video 3",
   writing: "Writing",
   writing2: "Writing 2",
   writing3: "Writing 3",
@@ -208,7 +219,9 @@ export type EffectiveContextShunt = {
   suspended: boolean;
   source: Record<keyof Required<ContextShuntSettings>, ValueSource>;
 };
-export type EffectiveDelegateState = Partial<Record<VisualSpecialistEntryKey, ModelRef>> & {
+export type EffectiveDelegateState = Partial<
+  Record<VisualSpecialistEntryKey | VideoEntryKey, ModelRef>
+> & {
   intensity: Intensity;
   preference: Preference;
   small?: OrdinaryRoleSetting;
