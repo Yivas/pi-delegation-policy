@@ -3,7 +3,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getGlobalConfigPath, writeConfig } from "../src/config.ts";
 import { getRoleEntriesPath, writeRoleEntries } from "../src/role-entries.ts";
+import { loadRuntime, statusLabel } from "../src/runtime.ts";
 import {
   VIDEO_SESSION_ENTRY_TYPE,
   copySessionVideoRole,
@@ -32,6 +35,7 @@ import {
   type VisualSpecialists,
 } from "../src/visual-specialists.ts";
 import {
+  CURRENT_SCHEMA_VERSION,
   LAUNCH_ENTRY_KEYS,
   OPTIONAL_ROLE_ENTRY_KEYS,
   OPTIONAL_ROLE_FAMILIES,
@@ -291,4 +295,179 @@ test("the video branch entry inherits, replaces one field and skips unknown entr
     true,
   );
   assert.deepEqual(sessionVideoRole([entry({ schemaVersion: 1 })]), emptySessionVideoRole());
+});
+
+function videoRuntimeContext(branch: unknown[]): ExtensionContext {
+  const models = [
+    { provider: "example", id: "small", input: ["text"] },
+    { provider: "example", id: "medium", input: ["text"] },
+    { provider: "example", id: "large", input: ["text"] },
+    { provider: "example", id: "video-image", input: ["text", "image"] },
+    { provider: "example", id: "video-text", input: ["text"] },
+  ].map((model) => ({ ...model, name: model.id, reasoning: true }));
+  return {
+    cwd: "/project",
+    sessionManager: { getBranch: () => branch },
+    modelRegistry: {
+      find: (provider: string, id: string) =>
+        models.find((candidate) => candidate.provider === provider && candidate.id === id),
+      getAvailable: () => models,
+      hasConfiguredAuth: () => true,
+      getRegisteredProviderIds: () => [],
+    },
+  } as unknown as ExtensionContext;
+}
+
+async function withVideoAgentDirectory(callback: (directory: string) => Promise<void>) {
+  const directory = await mkdtemp(join(tmpdir(), "pi-delegation-video-runtime-"));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = directory;
+  try {
+    await callback(directory);
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+}
+
+function baseDefaults() {
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION as typeof CURRENT_SCHEMA_VERSION,
+    intensity: "normal" as const,
+    small: { provider: "example", model: "small" },
+    medium: { provider: "example", model: "medium" },
+    large: { provider: "example", model: "large" },
+  };
+}
+
+test("the runtime resolves Video only while its switch is on", async () => {
+  await withVideoAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, baseDefaults());
+    const videoImage = {
+      provider: "example",
+      model: "video-image",
+      thinking: { level: "high" as const },
+    };
+    const videoText = { provider: "example", model: "video-text" };
+    const file: VideoRoleSetting = { enabled: false, entries: [videoImage, videoText] };
+    assert.equal(await writeVideoRole(file, path), "saved");
+
+    const off = await loadRuntime(videoRuntimeContext([]));
+    assert.deepEqual(off.videoRole, file);
+    assert.equal(off.videoRoleInvalid, false);
+    assert.equal(off.videoRolePresent, true);
+    assert.deepEqual(off.sidecarFiles?.videoRole, file);
+    assert.equal(off.effective.video, undefined);
+    assert.equal(off.effective.video2, undefined);
+    assert.deepEqual(off.roleWarnings, []);
+    assert.equal(statusLabel(off), "D:NORM");
+
+    const enableEntry = {
+      type: "custom",
+      customType: VIDEO_SESSION_ENTRY_TYPE,
+      data: sessionVideoRoleEntry({ schemaVersion: 1, video: { enabled: true } }),
+    };
+    const enabled = await loadRuntime(videoRuntimeContext([enableEntry]));
+    assert.equal(enabled.videoRole?.enabled, true);
+    assert.deepEqual(enabled.videoRoleOverrides, parseSessionVideoRole(enableEntry.data));
+    assert.deepEqual(enabled.effective.video, { provider: "example", model: "video-image" });
+    assert.deepEqual(enabled.effective.video2, { provider: "example", model: "video-text" });
+    assert.equal(enabled.effective.video3, undefined);
+    assert.deepEqual(enabled.effective.thinking.video, { level: "high" });
+    assert.equal(enabled.effective.source.thinking.video, "global");
+    assert.equal(enabled.modelStatuses.get("video")?.kind, "available");
+    assert.ok(
+      enabled.roleWarnings?.includes(
+        "Video 2 requires confirmed image input to review frames.",
+      ),
+    );
+
+    const replaceEntries = {
+      type: "custom",
+      customType: VIDEO_SESSION_ENTRY_TYPE,
+      data: sessionVideoRoleEntry({
+        schemaVersion: 1,
+        video: {
+          enabled: true,
+          entries: [{ provider: "example", model: "video-text", thinking: { level: "low" } }],
+        },
+      }),
+    };
+    const replaced = await loadRuntime(videoRuntimeContext([enableEntry, replaceEntries]));
+    assert.deepEqual(replaced.effective.video, { provider: "example", model: "video-text" });
+    assert.equal(replaced.effective.video2, undefined);
+    assert.deepEqual(replaced.effective.thinking.video, { level: "low" });
+    assert.equal(replaced.effective.source.thinking.video, "session");
+    assert.ok(
+      replaced.roleWarnings?.includes("Video requires confirmed image input to review frames."),
+    );
+
+    const disabledBranch = {
+      type: "custom",
+      customType: VIDEO_SESSION_ENTRY_TYPE,
+      data: sessionVideoRoleEntry({ schemaVersion: 1, video: { enabled: false } }),
+    };
+    const disabled = await loadRuntime(videoRuntimeContext([disabledBranch]));
+    assert.equal(disabled.effective.video, undefined);
+    assert.deepEqual(disabled.roleWarnings, []);
+  });
+});
+
+test("a broken or unusable Video sidecar stays a side setting", async () => {
+  await withVideoAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, baseDefaults());
+    const videoFile = getVideoRolePath(path);
+    await writeFile(videoFile, "{\n", "utf8");
+    const malformed = await readFile(videoFile, "utf8");
+    const broken = await loadRuntime(videoRuntimeContext([]));
+    assert.equal(broken.videoRoleInvalid, true);
+    assert.deepEqual(broken.videoRole, emptyVideoRole());
+    assert.ok(broken.diagnostics.some(({ message }) => /Video settings are invalid/.test(message)));
+    assert.equal(
+      broken.runtimeErrors.some((message) => /Video/.test(message)),
+      false,
+      "a side setting never invalidates the delegation axis",
+    );
+    assert.equal(statusLabel(broken), "D:NORM");
+    assert.equal(await readFile(videoFile, "utf8"), malformed);
+
+    const invalidBytes = Buffer.concat([
+      Buffer.from('{"schemaVersion":1,"video":{"enabled":true,"entries":[{"provider":"example","model":"bad'),
+      Buffer.from([0xff]),
+      Buffer.from('"}]}}'),
+    ]);
+    await writeFile(videoFile, invalidBytes);
+    const strict = await readVideoRole(path);
+    assert.equal(strict.invalid, true);
+    assert.deepEqual(strict.setting, emptyVideoRole());
+    assert.equal(await writeVideoRole({ enabled: true, entries: [] }, path), "unknown-state");
+    assert.deepEqual(
+      await readFile(videoFile),
+      invalidBytes,
+      "invalid UTF-8 keeps the original bytes",
+    );
+
+    await rm(videoFile);
+    assert.equal(
+      await writeVideoRole(
+        { enabled: true, entries: [{ provider: "example", model: "missing" }] },
+        path,
+      ),
+      "saved",
+    );
+    const unavailable = await loadRuntime(videoRuntimeContext([]));
+    assert.equal(unavailable.modelStatuses.get("video")?.kind, "missing-model");
+    assert.ok(unavailable.roleWarnings?.includes("Video model is not registered in Pi."));
+    assert.ok(unavailable.roleWarnings?.includes("Video is on but has no usable model."));
+
+    assert.equal(
+      await writeVideoRole({ enabled: true, entries: [] }, path),
+      "saved",
+    );
+    const empty = await loadRuntime(videoRuntimeContext([]));
+    assert.ok(empty.roleWarnings?.includes("Video is on but has no usable model."));
+  });
 });

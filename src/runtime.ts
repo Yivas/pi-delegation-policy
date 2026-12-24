@@ -72,10 +72,13 @@ import {
   mergeGuardMode,
   mergeLaunchCorrection,
   mergeRoleEntries,
+  mergeVideoRole,
   mergeVisualSpecialists,
   type SessionOverrides,
+  type SessionVideoRole,
   type SessionVisualSpecialists,
   sessionOverrides,
+  sessionVideoRole,
   sessionVisualSpecialists,
 } from "./session-overrides.ts";
 import {
@@ -83,6 +86,11 @@ import {
   VISUAL_SPECIALISTS_SCOPE,
   type VisualSpecialists,
 } from "./visual-specialists.ts";
+import {
+  readVideoRole,
+  VIDEO_ROLE_SCOPE,
+  type VideoRoleSetting,
+} from "./video-role.ts";
 import {
   type AdvisorSetting,
   MODEL_ROLES,
@@ -111,6 +119,8 @@ export type SidecarFiles = {
   roleEntries: RoleEntries;
   /** Vision and 3D Design switches and lists as the global sidecar holds them. */
   visualSpecialists: VisualSpecialists;
+  /** Video switch and list as the global sidecar holds them. */
+  videoRole: VideoRoleSetting;
   advisorRead: boolean[];
   advisorFilters: boolean[];
   guardMode: GuardMode;
@@ -131,6 +141,13 @@ export type RuntimeState = {
   /** The visual-specialists sidecar was unreadable or invalid and was left in place. */
   visualSpecialistsInvalid?: boolean;
   visualSpecialistsPresent?: boolean;
+  /** Video settings this branch runs: file switch and list with branch fields in place. */
+  videoRole?: VideoRoleSetting;
+  /** The branch snapshot that overrides Video; absent means none was written. */
+  videoRoleOverrides?: SessionVideoRole;
+  /** The video sidecar was unreadable or invalid and was left in place. */
+  videoRoleInvalid?: boolean;
+  videoRolePresent?: boolean;
   /** A retired `vision` list the file still holds, kept so the merge survives re-validation. */
   legacyVision?: RoleEntry[];
   /** The branch snapshot that decides every session-scoped value; absent means none was written. */
@@ -307,6 +324,7 @@ export function isOptionalEntryModelUsable(state: RuntimeState, key: ModelConfig
   if (key.startsWith("imageAnalysis"))
     return status?.kind === "available" && status.model.input?.includes("image") === true;
   if (key.startsWith("design3d")) return status?.kind === "available";
+  if (key.startsWith("video")) return status?.kind === "available";
   return status === undefined || status.kind === "available";
 }
 
@@ -469,6 +487,7 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
   const branch = ctx.sessionManager.getBranch();
   const roleFiles = await readRoleEntries(path);
   const visualSpecialistsFile = await readVisualSpecialists(path);
+  const videoRoleFile = await readVideoRole(path);
   const advisorReading = await readAdvisorRead(path);
   const advisorFilterFile = await readAdvisorFilters(path);
   const guard = await readGuardMode(path);
@@ -481,6 +500,8 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
     visualSpecialistsFile.specialists,
     visualSpecialistsOverrides,
   );
+  const videoRoleOverrides = sessionVideoRole(branch);
+  const videoRole = mergeVideoRole(videoRoleFile.setting, videoRoleOverrides);
   // A file that still holds only the retired `vision` family supplies Visual Design before any branch
   // override applies, so the branch decides as it always did and the models survive the upgrade.
   const fileEntries = adoptLegacyRoleEntries(roleFiles.entries, roleFiles.legacyVision);
@@ -512,6 +533,10 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
     visualSpecialistsOverrides,
     visualSpecialistsInvalid: visualSpecialistsFile.invalid,
     visualSpecialistsPresent: visualSpecialistsFile.present,
+    videoRole,
+    videoRoleOverrides,
+    videoRoleInvalid: videoRoleFile.invalid,
+    videoRolePresent: videoRoleFile.present,
     legacyVision: roleFiles.legacyVision,
     sessionOverrides: overrides,
     sidecarFiles: {
@@ -519,6 +544,7 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
       // `vision` list already folded into Visual Design.
       roleEntries: fileEntries,
       visualSpecialists: visualSpecialistsFile.specialists,
+      videoRole: videoRoleFile.setting,
       advisorRead: advisorReading.read,
       advisorFilters: advisorFilterFile.filters,
       guardMode: guard.mode,
@@ -531,6 +557,7 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
       ...loaded.diagnostics,
       ...roleFiles.diagnostics,
       ...visualSpecialistsFile.diagnostics,
+      ...videoRoleFile.diagnostics,
       ...(resolved.roleEntriesMigration ? [roleEntriesMigrationDiagnostic()] : []),
       ...(advisorReadDiagnostic(advisorReading.invalid)
         ? [advisorReadDiagnostic(advisorReading.invalid)!]
@@ -596,6 +623,7 @@ const SIDE_SETTING_SCOPES: ReadonlySet<string> = new Set([
   "role-entries-migration",
   "guard",
   VISUAL_SPECIALISTS_SCOPE,
+  VIDEO_ROLE_SCOPE,
 ]);
 
 export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): void {
@@ -615,6 +643,17 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
       state.effective[key] = { provider: entry.provider, model: entry.model };
       if (entry.thinking) state.effective.thinking[key] = entry.thinking;
       state.effective.source.thinking[key] = state.visualSpecialistsOverrides?.[family]?.entries
+        ? "session"
+        : "global";
+    }
+  }
+  if (state.videoRole?.enabled) {
+    for (const [index, key] of optionalRoleEntryKeys("video").entries()) {
+      const entry = state.videoRole.entries[index];
+      if (!entry) continue;
+      state.effective[key] = { provider: entry.provider, model: entry.model };
+      if (entry.thinking) state.effective.thinking[key] = entry.thinking;
+      state.effective.source.thinking[key] = state.videoRoleOverrides?.video?.entries
         ? "session"
         : "global";
     }
@@ -743,6 +782,12 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
         );
       }
     }
+    if (key.startsWith("video") && status.kind === "available") {
+      const input = status.model.input as readonly string[] | undefined;
+      if (Array.isArray(input) && !input.includes("image")) {
+        state.roleWarnings.push(`${ROLE_LABELS[key]} requires confirmed image input to review frames.`);
+      }
+    }
   }
 
   for (const family of VISUAL_SPECIALIST_FAMILIES) {
@@ -754,6 +799,14 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
     ) {
       state.roleWarnings.push(`${ROLE_LABELS[family]} is on but has no usable model.`);
     }
+  }
+  if (
+    state.videoRole?.enabled &&
+    !optionalRoleEntryKeys("video").some(
+      (key) => state.effective[key] && isAdvertisedOptionalEntry(state, key),
+    )
+  ) {
+    state.roleWarnings.push(`${ROLE_LABELS.video} is on but has no usable model.`);
   }
   const readerDiagnostic = readerRoleDiagnostic(state);
   if (readerDiagnostic) state.runtimeErrors.push(readerDiagnostic);

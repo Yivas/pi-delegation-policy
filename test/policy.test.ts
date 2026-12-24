@@ -4948,6 +4948,7 @@ test("public package contents exclude private planning, tests, archives, and old
     "src/state-change.ts",
     "src/types.ts",
     "src/ui.ts",
+    "src/video-role.ts",
     "src/vision-read.ts",
     "src/visual-specialists.ts",
   ].sort();

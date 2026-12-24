@@ -100,9 +100,9 @@ export type LoadedVideoRole = {
 
 /** A missing file is the clean default: Video off with an empty list. */
 export async function readVideoRole(configPath = getGlobalConfigPath()): Promise<LoadedVideoRole> {
-  let text: string;
+  let bytes: Buffer;
   try {
-    text = await readFile(getVideoRolePath(configPath), "utf8");
+    bytes = await readFile(getVideoRolePath(configPath));
   } catch (error) {
     return isAbsentPathError(error)
       ? {
@@ -117,6 +117,17 @@ export async function readVideoRole(configPath = getGlobalConfigPath()): Promise
           invalid: true,
           diagnostics: [diagnostic(UNREADABLE_MESSAGE)],
         };
+  }
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return {
+      setting: emptyVideoRole(),
+      present: true,
+      invalid: true,
+      diagnostics: [diagnostic(INVALID_MESSAGE)],
+    };
   }
   const parsed = parseVideoRoleFile(parseJson(text));
   return parsed
