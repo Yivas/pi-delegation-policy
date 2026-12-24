@@ -42,6 +42,16 @@ test("visual launches keep independent family and slot counts", () => {
   );
 });
 
+test("video launches keep independent family and slot counts", () => {
+  const roles = ["video3", "video", "video2", "video3"] as const;
+  const counts = tallyLaunchLines(line({ event: "launch", outcome: "allowed", roles }));
+  assert.deepEqual(counts.byRole, { video3: 2, video: 1, video2: 1 });
+  assert.equal(
+    launchSummaryText(counts, ["video", "video2", "video3"]),
+    "launches=1 (Video 1, Video 2 1, Video 3 2)",
+  );
+});
+
 test("a role that never launched stays absent instead of counting zero", () => {
   const counts = tallyLaunchLines(line({ event: "launch", outcome: "allowed", roles: ["small"] }));
   assert.equal(counts.byRole.medium, undefined);

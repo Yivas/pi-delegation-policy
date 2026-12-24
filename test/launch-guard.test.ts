@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
-import { checkSubagentLaunch, inspectSubagentLaunch } from "../src/launch-guard.ts";
+import {
+  checkSubagentLaunch,
+  executionModelForm,
+  inspectSubagentLaunch,
+} from "../src/launch-guard.ts";
 import { ADVISOR_AGENT_NAME, ADVISOR_READ_AGENT_NAME } from "../src/advisor-executor.ts";
 import {
   ANTHROPIC_ADVISOR_AGENT,
@@ -166,6 +170,112 @@ test("a vision or 3D Design alias tells a missing slot from a disabled family", 
     assert.equal(refused.refusal?.code, "wrong-model", alias);
     assert.match(refused.refusal?.message ?? "", /is disabled/, alias);
   }
+});
+
+test("video aliases bind a particular slot and never resolve to vision", () => {
+  const disabled = state();
+  const offVideo = inspectSubagentLaunch({ model: "video" }, disabled);
+  assert.equal(offVideo.refusal?.code, "wrong-model");
+  assert.match(offVideo.refusal?.message ?? "", /role "video" is disabled/);
+
+  const empty = state();
+  empty.videoRole = { enabled: true, entries: [] };
+  const noModel = inspectSubagentLaunch({ model: "video" }, empty);
+  assert.equal(noModel.refusal?.code, "wrong-model");
+  assert.match(noModel.refusal?.message ?? "", /role "video" has no configured model/);
+  const missingSlot = inspectSubagentLaunch({ model: "video-2" }, empty);
+  assert.equal(missingSlot.refusal?.code, "wrong-model");
+  assert.match(missingSlot.refusal?.message ?? "", /role "video-2" has no configured model/);
+
+  const runtime = state();
+  const refs = [
+    { provider: "video", model: "one" },
+    { provider: "video", model: "two" },
+    { provider: "video", model: "three" },
+  ] as const;
+  const keys = ["video", "video2", "video3"] as const;
+  const levels = ["low", "high", "low"] as const;
+  runtime.videoRole = { enabled: true, entries: [...refs] };
+  for (const [index, key] of keys.entries()) {
+    runtime.effective[key] = refs[index]!;
+    runtime.effective.thinking[key] = { level: levels[index]! };
+    runtime.modelStatuses.set(key, {
+      kind: "available",
+      model: { ...model(refs[index]!), input: ["text", "image"] } as never,
+    });
+  }
+  const tasks = [
+    { agent: "worker", model: "video" },
+    { agent: "worker", model: "video-2" },
+    { agent: "worker", model: "video-3" },
+  ];
+  const result = inspectSubagentLaunch({ workflow: "parallel", args: { tasks } }, runtime);
+  assert.equal(result.refusal, undefined);
+  assert.deepEqual(result.children, ["video", "video2", "video3"]);
+  assert.equal(tasks[0]?.model, "video/one:low");
+  assert.equal(tasks[1]?.model, "video/two:high");
+  assert.equal(tasks[2]?.model, "video/three:low");
+  assert.deepEqual(inspectSubagentLaunch({ model: "Video 2:high" }, runtime).children, ["video2"]);
+});
+
+test("a Video entry sharing a model follows the specialist conflict rule", () => {
+  const runtime = state();
+  runtime.videoRole = { enabled: true, entries: [large] };
+  runtime.effective.video = large;
+  runtime.effective.thinking.video = { level: "high" };
+  runtime.modelStatuses.set("video", { kind: "available", model: model(large) as never });
+
+  const aliasCall = { agent: "worker", model: "video:high" };
+  const alias = inspectSubagentLaunch(aliasCall, runtime);
+  assert.equal(alias.refusal, undefined);
+  assert.deepEqual(alias.children, ["video"]);
+  assert.equal(aliasCall.model, "other/large-model:high");
+
+  const refused = inspectSubagentLaunch({ agent: "worker", model: "other/large-model:high" }, runtime);
+  assert.equal(refused.refusal?.code, "shared-model-conflict");
+  assert.match(
+    refused.refusal?.message ?? "",
+    /Choose the model field for the intended role: model: "Large:high" or model: "Video:high"/,
+  );
+
+  runtime.launchCorrection = "block";
+  const blocked = inspectSubagentLaunch(
+    { agent: "worker", model: "other/large-model:high" },
+    runtime,
+  );
+  assert.equal(blocked.refusal?.code, "shared-model-conflict");
+  assert.match(blocked.refusal?.message ?? "", /Launch correction is set to block/);
+  const conflict = executionModelForm(runtime, "large", "high");
+  assert.equal(conflict.kind, "conflict");
+  assert.match(
+    conflict.kind === "conflict" ? conflict.message : "",
+    /shared with a Video entry\. Role aliases require correct mode/,
+  );
+
+  const vision = state();
+  vision.videoRole = { enabled: true, entries: [large] };
+  vision.effective.video = large;
+  vision.effective.thinking.video = { level: "high" };
+  vision.modelStatuses.set("video", { kind: "available", model: model(large) as never });
+  vision.visualSpecialists = {
+    imageAnalysis: { enabled: true, entries: [large] },
+    design3d: { enabled: false, entries: [] },
+  };
+  vision.effective.imageAnalysis = large;
+  vision.effective.thinking.imageAnalysis = { level: "high" };
+  vision.modelStatuses.set("imageAnalysis", {
+    kind: "available",
+    model: { ...model(large), input: ["text", "image"] } as never,
+  });
+  const all = inspectSubagentLaunch({ agent: "worker", model: "other/large-model:high" }, vision);
+  assert.equal(all.refusal?.code, "shared-model-conflict");
+  vision.launchCorrection = "block";
+  const combined = executionModelForm(vision, "large", "high");
+  assert.equal(combined.kind, "conflict");
+  assert.match(
+    combined.kind === "conflict" ? combined.message : "",
+    /shared with a Vision, 3D Design or Video entry/,
+  );
 });
 
 test("an Advisor child is refused when the call asks the host to branch the session", () => {

@@ -76,6 +76,28 @@ test("shared execution roles advertise usable model aliases without changing the
   for (const task of tasks) assert.deepEqual(task, raw);
 });
 
+test("a shared Video slot advertises its own alias without changing the agent", () => {
+  const state = fixture();
+  state.videoRole = { enabled: true, entries: [shared] };
+  state.effective.video = shared;
+  state.modelStatuses.set("video", {
+    kind: "available",
+    model: {
+      provider: shared.provider,
+      id: shared.model,
+      api: "openai-completions",
+      reasoning: true,
+      input: ["text", "image"],
+    } as never,
+  });
+  const policy = buildDelegationPolicy(state) ?? "";
+  const raw = { agent: "implementer", model: "example/shared:high" };
+  const refused = inspectSubagentLaunch(raw, state).refusal;
+  assert.equal(refused?.code, "shared-model-conflict");
+  assert.match(refused!.message, /model: "Video:high"/);
+  assert.ok(policy.includes('pi-subagents form: "Video:LEVEL"'));
+});
+
 test("measurement mode does not suggest aliases it refuses", () => {
   const state = fixture();
   state.launchCorrection = "block";

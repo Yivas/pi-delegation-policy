@@ -37,6 +37,7 @@ import {
 } from "./runtime.ts";
 import {
   LAUNCH_ENTRY_KEYS,
+  VIDEO_ENTRY_KEYS,
   VISUAL_SPECIALIST_ENTRY_KEYS,
   ROLE_LABELS,
   THINKING_LEVEL_NAMES,
@@ -84,6 +85,9 @@ const ROLE_ALIASES: ReadonlyMap<string, { role: Role } | { advisor: number }> = 
   ["3d-design", { role: "design3d" }],
   ["3d-design-2", { role: "design3d2" }],
   ["3d-design-3", { role: "design3d3" }],
+  ["video", { role: "video" }],
+  ["video-2", { role: "video2" }],
+  ["video-3", { role: "video3" }],
   ["writing", { role: "writing" }],
   ["writing-2", { role: "writing2" }],
   ["writing-3", { role: "writing3" }],
@@ -257,28 +261,42 @@ function isVisualSpecialistRole(role: Role): boolean {
   return VISUAL_SPECIALIST_ENTRY_KEYS.some((key) => key === role);
 }
 
+function isVideoRole(role: Role): boolean {
+  return VIDEO_ENTRY_KEYS.some((key) => key === role);
+}
+
+function isSpecialistRole(role: Role): boolean {
+  return isVisualSpecialistRole(role) || isVideoRole(role);
+}
+
 /**
- * Whether `role`'s exact model collides with a Vision or 3D Design entry at some level the role
- * launches: the level matches several enabled roles and one is a specialist, which is the condition
+ * Whether `role`'s exact model collides with a specialist entry at some level the role launches: the
+ * level matches several enabled roles and one is a specialist, which is the condition
  * `checkOrdinaryChild` refuses as `shared-model-conflict`. Roles whose policies admit disjoint levels
  * keep their exact model, because each level already identifies one role.
  */
 function visualCollision(state: RuntimeState, role: Role, level?: ThinkingLevelName): boolean {
   const base = reference(roleSetting(state, role));
   const candidates = executionCandidates(state, base);
-  if (
-    candidates.length < 2 ||
-    !candidates.includes(role) ||
-    !candidates.some(isVisualSpecialistRole)
-  )
+  if (candidates.length < 2 || !candidates.includes(role) || !candidates.some(isSpecialistRole))
     return false;
   const levels = level ? [level] : THINKING_LEVEL_NAMES;
   return levels.some((candidateLevel) => {
     const matches = candidates.filter(
       (candidate) => !checkNamedRole(state, candidate, candidateLevel),
     );
-    return matches.includes(role) && matches.length > 1 && matches.some(isVisualSpecialistRole);
+    return matches.includes(role) && matches.length > 1 && matches.some(isSpecialistRole);
   });
+}
+
+/** Names the specialist entries a shared model collides with, keeping the old wording for visual ones. */
+function specialistCollisionText(state: RuntimeState, base: string): string {
+  const candidates = executionCandidates(state, base);
+  const visual = candidates.some(isVisualSpecialistRole);
+  const video = candidates.some(isVideoRole);
+  if (visual && video) return "shared with a Vision, 3D Design or Video entry";
+  if (video) return "shared with a Video entry";
+  return "shared with a Vision or 3D Design entry";
 }
 
 /** Whether the role alias resolves to this role and level the way `correctModel` accepts it. */
@@ -305,17 +323,16 @@ export function executionModelForm(
 ): ExecutionModelForm {
   const base = reference(roleSetting(state, role));
   if (!visualCollision(state, role, level)) return { kind: "model", base };
+  const collision = specialistCollisionText(state, base);
   if ((state.launchCorrection ?? DEFAULT_LAUNCH_CORRECTION_MODE) !== "correct")
     return {
       kind: "conflict",
-      message:
-        "shared with a Vision or 3D Design entry. Role aliases require correct mode. Ask the user to select distinct models or enable correction in /delegate",
+      message: `${collision}. Role aliases require correct mode. Ask the user to select distinct models or enable correction in /delegate`,
     };
   if (!aliasAvailable(state, role, level))
     return {
       kind: "conflict",
-      message:
-        "shared with a Vision or 3D Design entry, and this role has no available model for its alias. Check /delegate status",
+      message: `${collision}, and this role has no available model for its alias. Check /delegate status`,
     };
   return { kind: "alias", base: ROLE_LABELS[role] };
 }
@@ -456,7 +473,7 @@ function checkOrdinaryChild(
     if (why) failures.push(why);
     else matches.push(role);
   }
-  if (matches.length > 1 && matches.some(isVisualSpecialistRole)) {
+  if (matches.length > 1 && matches.some(isSpecialistRole)) {
     const correct = (state.launchCorrection ?? DEFAULT_LAUNCH_CORRECTION_MODE) === "correct";
     const aliases = matches.flatMap((role) => {
       const form = executionModelForm(state, role, level);
@@ -603,14 +620,16 @@ function correctModel(state: RuntimeState, stated: string): ModelCorrection {
         : role.startsWith("design3d")
           ? ("design3d" as const)
           : undefined;
+      const switchOn = family
+        ? state.visualSpecialists?.[family].enabled === true
+        : isVideoRole(role) && state.videoRole?.enabled === true;
       return {
         kind: "refused",
         refusal: {
           code: "wrong-model",
-          message:
-            family && state.visualSpecialists?.[family].enabled
-              ? `role "${base}" has no configured model`
-              : `role "${base}" is disabled`,
+          message: switchOn
+            ? `role "${base}" has no configured model`
+            : `role "${base}" is disabled`,
         },
       };
     }
