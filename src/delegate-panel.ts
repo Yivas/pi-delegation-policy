@@ -219,7 +219,11 @@ type LevelField = ThinkingField | EntryField;
 function specialistSwitch(
   field: "visionEnabled" | "design3dEnabled" | "videoEnabled",
 ): VisualSpecialistFamily | VideoFamily {
-  return field === "visionEnabled" ? "imageAnalysis" : field === "design3dEnabled" ? "design3d" : "video";
+  return field === "visionEnabled"
+    ? "imageAnalysis"
+    : field === "design3dEnabled"
+      ? "design3d"
+      : "video";
 }
 function isEntryField(field: string): field is EntryField {
   return (ENTRY_FIELDS as readonly string[]).includes(field);
@@ -2201,9 +2205,7 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   private specialistEnabled(family: VisualSpecialistFamily | VideoFamily): boolean {
-    return (
-      this.stagedSpecialistEnabled(family) ?? this.globalSpecialistEnabled(family)
-    );
+    return this.stagedSpecialistEnabled(family) ?? this.globalSpecialistEnabled(family);
   }
   private stagedSpecialistEnabled(
     family: VisualSpecialistFamily | VideoFamily,

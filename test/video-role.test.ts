@@ -60,22 +60,14 @@ test("Video keeps its own three ordered keys and labels beside the other familie
   assert.deepEqual([...OPTIONAL_ROLE_FAMILIES], ["uiDesign", "writing"]);
   assert.deepEqual([...VISUAL_SPECIALIST_FAMILIES], ["imageAnalysis", "design3d"]);
   assert.deepEqual([...VISUAL_ROLE_FAMILIES], ["imageAnalysis", "uiDesign", "design3d"]);
-  assert.deepEqual([...OPTIONAL_ROLE_ENTRY_KEYS], [
-    "uiDesign",
-    "uiDesign2",
-    "uiDesign3",
-    "writing",
-    "writing2",
-    "writing3",
-  ]);
-  assert.deepEqual([...VISUAL_SPECIALIST_ENTRY_KEYS], [
-    "imageAnalysis",
-    "imageAnalysis2",
-    "imageAnalysis3",
-    "design3d",
-    "design3d2",
-    "design3d3",
-  ]);
+  assert.deepEqual(
+    [...OPTIONAL_ROLE_ENTRY_KEYS],
+    ["uiDesign", "uiDesign2", "uiDesign3", "writing", "writing2", "writing3"],
+  );
+  assert.deepEqual(
+    [...VISUAL_SPECIALIST_ENTRY_KEYS],
+    ["imageAnalysis", "imageAnalysis2", "imageAnalysis3", "design3d", "design3d2", "design3d3"],
+  );
 });
 
 test("Video joins launch keys and stays out of the document thinking keys", () => {
@@ -118,10 +110,13 @@ test("the video sidecar is strict and never overwrites a file it cannot read", a
   assert.equal(
     parseVideoRoleFile({
       schemaVersion: 1,
-      video: { enabled: true, entries: [1, 2, 3, 4].map((slot) => ({
-        provider: "example",
-        model: `v-${slot}`,
-      })) },
+      video: {
+        enabled: true,
+        entries: [1, 2, 3, 4].map((slot) => ({
+          provider: "example",
+          model: `v-${slot}`,
+        })),
+      },
     }),
     undefined,
     "three entries are the limit",
@@ -257,10 +252,7 @@ test("the video branch entry inherits, replaces one field and skips unknown entr
   assert.deepEqual(mergeVideoRole(file, undefined), file);
 
   assert.equal(parseSessionVideoRole({ schemaVersion: 2 }), undefined);
-  assert.equal(
-    parseSessionVideoRole({ schemaVersion: 1, video: { enabled: "yes" } }),
-    undefined,
-  );
+  assert.equal(parseSessionVideoRole({ schemaVersion: 1, video: { enabled: "yes" } }), undefined);
   assert.equal(
     parseSessionVideoRole({ schemaVersion: 1, video: { entries: [firstVideo, firstVideo] } }),
     undefined,
@@ -273,7 +265,10 @@ test("the video branch entry inherits, replaces one field and skips unknown entr
   assert.equal(sameSessionVideoRole(replaced, copied), true);
   assert.equal(
     sessionVideoRoleKey(replaced),
-    sessionVideoRoleKey({ schemaVersion: 1, video: { entries: [{ ...firstVideo, model: "branch-video" }] } }),
+    sessionVideoRoleKey({
+      schemaVersion: 1,
+      video: { entries: [{ ...firstVideo, model: "branch-video" }] },
+    }),
   );
   assert.equal(isEmptySessionVideoRole(emptySessionVideoRole()), true);
   assert.equal(isEmptySessionVideoRole(replaced), false);
@@ -379,9 +374,7 @@ test("the runtime resolves Video only while its switch is on", async () => {
     assert.equal(enabled.effective.source.thinking.video, "global");
     assert.equal(enabled.modelStatuses.get("video")?.kind, "available");
     assert.ok(
-      enabled.roleWarnings?.includes(
-        "Video 2 requires confirmed image input to review frames.",
-      ),
+      enabled.roleWarnings?.includes("Video 2 requires confirmed image input to review frames."),
     );
 
     const replaceEntries = {
@@ -435,7 +428,9 @@ test("a broken or unusable Video sidecar stays a side setting", async () => {
     assert.equal(await readFile(videoFile, "utf8"), malformed);
 
     const invalidBytes = Buffer.concat([
-      Buffer.from('{"schemaVersion":1,"video":{"enabled":true,"entries":[{"provider":"example","model":"bad'),
+      Buffer.from(
+        '{"schemaVersion":1,"video":{"enabled":true,"entries":[{"provider":"example","model":"bad',
+      ),
       Buffer.from([0xff]),
       Buffer.from('"}]}}'),
     ]);
@@ -463,10 +458,7 @@ test("a broken or unusable Video sidecar stays a side setting", async () => {
     assert.ok(unavailable.roleWarnings?.includes("Video model is not registered in Pi."));
     assert.ok(unavailable.roleWarnings?.includes("Video is on but has no usable model."));
 
-    assert.equal(
-      await writeVideoRole({ enabled: true, entries: [] }, path),
-      "saved",
-    );
+    assert.equal(await writeVideoRole({ enabled: true, entries: [] }, path), "saved");
     const empty = await loadRuntime(videoRuntimeContext([]));
     assert.ok(empty.roleWarnings?.includes("Video is on but has no usable model."));
   });

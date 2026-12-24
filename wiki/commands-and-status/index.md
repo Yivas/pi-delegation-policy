@@ -34,8 +34,9 @@ available. The editor requires TUI mode, while these arguments also work in othe
 | `/delegate context allow TOKEN MAX_LINES MAX_BYTES`                    | Approve the next matching blocked read once.                              |
 | `/delegate visual-design 2\|3 PROVIDER/MODEL`                          | Set Visual Design entry 2 or 3; `remove` clears it.                       |
 | `/delegate writing [2\|3] PROVIDER/MODEL`                              | Set a Writing entry; `remove` clears it.                                  |
+| `/delegate video [2\|3] PROVIDER/MODEL`                                | Set a Video entry; `remove` clears it.                                    |
 
-**Vision and 3D Design.** Each command below changes global defaults except a bare role name, which shows its effective settings. Replace the example references with models in your registry.
+**Vision, 3D Design and Video.** Each command below changes global defaults except a bare role name, which shows its effective settings. Replace the example references with models in your registry.
 
 ```text
 /delegate vision example/reader low
@@ -46,11 +47,14 @@ available. The editor requires TUI mode, while these arguments also work in othe
 /delegate 3d-design example/modeler
 /delegate 3d-design on
 /delegate 3d-design off
+/delegate video example/editor low
+/delegate video on
+/delegate video off
 ```
 
-Both commands accept the same forms. Omit the number for slot 1. Fill slots 2 and 3 in order. A model takes an optional fixed level or inclusive range. Omitting the level on replacement clears the old policy. Use `remove` instead of a model to close a gap. For example, `/delegate vision 2 remove` moves the third model and its level to slot 2. Turning a family off preserves the list. A session override takes precedence over a global command.
+All three commands accept the same forms. Omit the number for slot 1. Fill slots 2 and 3 in order. A model takes an optional fixed level or inclusive range. Omitting the level on replacement clears the old policy. Use `remove` instead of a model to close a gap. For example, `/delegate vision 2 remove` moves the third model and its level to slot 2. Turning a family off preserves the list. A session override takes precedence over a global command.
 
-In the panel, configure Visual Design under **Extras** and Vision and 3D Design under **Visual**. Press `T` on a configured entry to edit its level. The first Visual Design slot uses **Visual Design thinking** instead. **Apply** sets a list on this branch, **Use global default** restores the inherited list and **Save as defaults** promotes it. Visual Design slot 1 uses `uiDesign` in the main document. Its entry commands refuse to copy a session-only first model to global defaults.
+In the panel, configure Visual Design under **Extras** and Vision, 3D Design and Video under **Visual**. Press `T` on a configured entry to edit its level. The first Visual Design slot uses **Visual Design thinking** instead. **Apply** sets a list on this branch, **Use global default** restores the inherited list and **Save as defaults** promotes it. Visual Design slot 1 uses `uiDesign` in the main document. Its entry commands refuse to copy a session-only first model to global defaults.
 
 Advisor configuration also works without the panel:
 
@@ -231,7 +235,7 @@ launches=41 (Small 12, Medium 0, Large 4, Visual Design 0, Advisor 25)
 ```
 
 The source is `default`, `global`, or `session`. `image-read-routing=` reports the effective mode and
-the selected family. `vision-mode=` and `3d-design-mode=` show whether each specialist is off, on or missing a usable model. With Vision off, Visual Design is `routed`, `configured-not-routed` or `not-configured`, so a configured role
+the selected family. `vision-mode=`, `3d-design-mode=` and `video-mode=` show whether each specialist is off, on or missing a usable model. Video prints `video=`, `video-2=` and `video-3=` for its configured slots. With Vision off, Visual Design is `routed`, `configured-not-routed` or `not-configured`, so a configured role
 is not confused with one in use for image reading. The optional role tokens `ui-design=` and `advisor=`
 keep their order. `advisor=` repeats the first configured entry while `advisor-N=` reports each entry
 once with its profile and whether that profile reads, so a stored reading flag the slot cannot use is

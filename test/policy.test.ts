@@ -983,10 +983,7 @@ test("Video rule covers editor and code, its 3D Design boundary and its brief", 
   const videoParagraph =
     policy.split("\n\n").find((paragraph) => paragraph.startsWith("Video:")) ?? "";
   assert.ok(videoParagraph.length > 0, "the Video rule is present");
-  assert.match(
-    videoParagraph,
-    /whether editing in a video editor or assembling it with code/,
-  );
+  assert.match(videoParagraph, /whether editing in a video editor or assembling it with code/);
   assert.match(
     videoParagraph,
     /Name the project and timeline, or the editable source and composition/,
@@ -1017,12 +1014,8 @@ test("Video rule covers editor and code, its 3D Design boundary and its brief", 
   const crossed = buildDelegationPolicy(state) ?? "";
   const crossedVideo =
     crossed.split("\n\n").find((paragraph) => paragraph.startsWith("Video:")) ?? "";
-  const scene =
-    crossed.split("\n\n").find((paragraph) => paragraph.startsWith("3D Design:")) ?? "";
-  assert.match(
-    crossedVideo,
-    /3D Design owns the scene, camera, animation and rendered shots/,
-  );
+  const scene = crossed.split("\n\n").find((paragraph) => paragraph.startsWith("3D Design:")) ?? "";
+  assert.match(crossedVideo, /3D Design owns the scene, camera, animation and rendered shots/);
   assert.match(crossedVideo, /A render that needs no editing stays with 3D Design/);
   assert.match(crossedVideo, /Video never changes the 3D scene/);
   assert.match(

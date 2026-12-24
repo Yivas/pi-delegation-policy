@@ -969,10 +969,7 @@ function videoStatus(state: RuntimeState): string {
   return [`video-mode=${mode} (${source})`, ...slots].join(" | ");
 }
 
-type SpecialistCommandAction = Extract<
-  CommandAction,
-  { kind: "specialist" | "specialist-entry" }
->;
+type SpecialistCommandAction = Extract<CommandAction, { kind: "specialist" | "specialist-entry" }>;
 
 function applySpecialistAction(
   setting: { enabled: boolean; entries: RoleEntry[] },
@@ -2728,7 +2725,8 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       },
     });
     pi.registerCommand("delegate", {
-      description: "Configure delegation, Vision, Visual Design, 3D Design, Video and context protection",
+      description:
+        "Configure delegation, Vision, Visual Design, 3D Design, Video and context protection",
       getArgumentCompletions,
       handler: async (args, ctx) => {
         const action = parseCommand(args);

@@ -358,7 +358,8 @@ export async function openDelegateEditor(
             try {
               pi.appendEntry(VIDEO_SESSION_ENTRY_TYPE, emptySessionVideoRole());
             } catch {
-              const message = "Defaults saved. Could not clear the Video overrides for this branch.";
+              const message =
+                "Defaults saved. Could not clear the Video overrides for this branch.";
               return {
                 kind: "partial",
                 defaults,

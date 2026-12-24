@@ -217,13 +217,14 @@ Advisor-only sessions carry no brief guidance.
 
 Visual Design changes layout, spacing, typography and styling. Writing edits the words. Both accept up to three exact models each. Visual Design can compare an interface against a screenshot and check the result after editing.
 
-**Vision and 3D Design** each have three more slots. Choose by what you want back:
+**Vision, 3D Design and Video** each have three more slots. Choose by what you want back:
 
 - To identify defects in an existing render, use Vision. It reports what it sees without editing files.
 - To match a page to a screenshot, use Visual Design.
 - To edit geometry, materials or lighting and verify the resulting render, use 3D Design. The model needs the appropriate tools and image input if it must inspect a reference or render.
+- To edit video in an editor or assemble it with code, use Video. It covers cuts, pacing, titles, transitions, audio and export. 3D Design owns a 3D scene, its animation and its render, and Video edits and exports the rendered clips without changing the scene. A render that needs no editing stays with 3D Design.
 
-Both switches start off. Filling a slot leaves its switch alone. Turning it off keeps the models and levels. A missing image reader with Vision enabled leaves analysis to the main agent if it can see the image. Visual Design handles standalone analysis only while Vision is off.
+All three switches start off. Filling a slot leaves its switch alone. Turning it off keeps the models and levels. A missing image reader with Vision enabled leaves analysis to the main agent if it can see the image. Visual Design handles standalone analysis only while Vision is off. A Video brief names the project and timeline, or the editable source and composition, the allowed files, the export folder and the final check. It requires confirmed image input to review frames and treats hearing audio as a separate capability: without it, measure the track and ask the user to listen. Only one agent writes to the editor at a time. Duplicate the timeline before changing it, confirm the copy is active, and never overwrite sources or an existing export.
 
 The cheapest-role comparison applies only to Small, Medium and Large. With entries, the block carries one rule per family, one line per entry with its exact
 model and thinking policy, and one line stating what the host registry reports for each configured
@@ -259,6 +260,8 @@ exact forms.
 
 Vision and 3D Design use `delegation-policy.visual-specialists.json` (version 1). Each family (`imageAnalysis`, `design3d`) has an `enabled` switch and an ordered `entries` list. A branch can override either field independently. An empty list means no models on that branch. Older versions ignore this file. The legacy `vision` key still feeds Visual Design only. It never turns Vision on.
 
+Video uses `delegation-policy.video.json` (version 1). Its `video` object carries its own `enabled` switch and an ordered `entries` list. A branch can override either field through the `pi-delegation-policy:video` entry, schema 1. An empty list means no models on that branch. Older versions ignore the file and the branch entry, so Video stays off there and the other roles keep their settings.
+
 Visual Design and Writing use `delegation-policy.roles.json` next to the delegation defaults, one ordered list
 per family (`uiDesign`, `writing`), each entry an exact `provider`/`model` plus an optional
 thinking policy. A file written before Visual Design absorbed image reading still carries a `vision`
@@ -290,7 +293,7 @@ Every configured entry is validated against the host registry. An entry whose mo
 outside the scope, unauthenticated, or whose thinking level is unsupported is reported as a warning
 and simply cannot be launched; it never turns delegation into `D:ERR` and never affects the other
 roles. A Visual Design entry whose model does not accept image input is reported the same way: the
-entry keeps its place and serves presentation edits, and the block already says that model cannot see.
+entry keeps its place and serves presentation edits, and the block already says that model cannot see. A Video entry whose model does not accept image input is reported the same way: the entry keeps its place, and the policy requires confirmed image input only to review frames.
 
 ## Advisor reading
 
@@ -731,10 +734,10 @@ before.
 While delegation is active, or while an Advisor is enabled, the launch check corrects three
 unambiguous cases instead of refusing them, and tells the agent what it applied. The three cases, and
 the refusals that remain, are listed under [launch check](/limits-and-privacy/#launch-check). Accepted
-role names are `small`, `medium`, `large`, `visual-design`, `ui-design`, `uidesign`, `writing`, `vision`, `3d-design`, `advisor`,
+role names are `small`, `medium`, `large`, `visual-design`, `ui-design`, `uidesign`, `writing`, `vision`, `3d-design`, `video`, `advisor`,
 `advisor-1`, `advisor-2` and `advisor-3`, case-insensitive. The added level is the role's fixed level,
 the lowest supported level inside its range, or `medium` clamped to what the model supports when the
-role has no policy. Append `-2` or `-3` to `visual-design`, `ui-design`, `writing`, `vision` or `3d-design` to select another slot. If an exact model and level match several roles including Vision or 3D Design, use a role name such as `vision-2`.
+role has no policy. Append `-2` or `-3` to `visual-design`, `ui-design`, `writing`, `vision`, `3d-design` or `video` to select another slot. If an exact model and level match several roles including Vision, 3D Design or Video, use a role name such as `vision-2`.
 
 A test mode refuses those cases instead, which keeps the pre-correction behaviour for measurement.
 Set it in `/delegate`, on the **Launch correction** row. `correct` is the default, and `block` is the
@@ -1273,6 +1276,9 @@ What it costs and what it does not:
   means off, an unreadable or invalid file is reported and means off with no reviewer, and writing
   everything off removes the file. Schema 1 is still read, as a reviewer that is off. A `mode` other
   than `off` needs a model, and the writer stores a mode with no model as `off`.
+- Video sidecar: `delegation-policy.video.json`, schema 1 with a `video` object holding an `enabled`
+  switch and its ordered `entries`. A branch uses `pi-delegation-policy:video`, schema 1. Older
+  versions ignore both, so Video stays off there and the other roles keep their settings.
 - Launch correction mode: `delegation-policy.launch-correction.json`, schema 1 with `mode`. Missing
   or invalid state means `correct`. Older versions ignore it.
 - Advisor nudge level: `delegation-policy.advisor-level.json`, schema 1 with `level`, optional

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Configure up to three Video models in `/delegate` with its own switch, `/delegate video` commands and launch aliases `video`, `video-2` and `video-3`.
+- Video preferences live in `delegation-policy.video.json` version 1 and in the `pi-delegation-policy:video` branch entry, so other roles keep their settings when returning to `0.44.2`.
+- The Video rule covers editing in a video editor and assembling video with code, sets the boundary with 3D Design and asks for confirmed image input to review frames.
+
 ## 0.44.2 - 2026-12-19
 
 ### Fixed

@@ -231,7 +231,10 @@ test("a Video entry sharing a model follows the specialist conflict rule", () =>
   assert.deepEqual(alias.children, ["video"]);
   assert.equal(aliasCall.model, "other/large-model:high");
 
-  const refused = inspectSubagentLaunch({ agent: "worker", model: "other/large-model:high" }, runtime);
+  const refused = inspectSubagentLaunch(
+    { agent: "worker", model: "other/large-model:high" },
+    runtime,
+  );
   assert.equal(refused.refusal?.code, "shared-model-conflict");
   assert.match(
     refused.refusal?.message ?? "",

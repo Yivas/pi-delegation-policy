@@ -68,9 +68,7 @@ const DELEGATION_RESTRICTIONS =
  * produced a launch and fought this very sentence.
  */
 function roleFitPolicy(writing: boolean, video: boolean): string {
-  const chosenByUser = video
-    ? "Visual Design, Video and Writing"
-    : "Visual Design and Writing";
+  const chosenByUser = video ? "Visual Design, Video and Writing" : "Visual Design and Writing";
   return (
     `Weigh demand, ambiguity, dependencies, risk, quantity, and error/review cost together, and choose the least costly of Small, Medium and Large that meets the acceptance criteria and evidence; if none can, keep the work. ${chosenByUser} are outside that comparison: their reason is the model the user chose, not its price.` +
     // Only claimed for a role that the same block lists. Claiming it for a family with no advertised

@@ -86,11 +86,7 @@ import {
   VISUAL_SPECIALISTS_SCOPE,
   type VisualSpecialists,
 } from "./visual-specialists.ts";
-import {
-  readVideoRole,
-  VIDEO_ROLE_SCOPE,
-  type VideoRoleSetting,
-} from "./video-role.ts";
+import { readVideoRole, VIDEO_ROLE_SCOPE, type VideoRoleSetting } from "./video-role.ts";
 import {
   type AdvisorSetting,
   MODEL_ROLES,
@@ -785,7 +781,9 @@ export function validateRuntime(ctx: ExtensionContext, state: RuntimeState): voi
     if (key.startsWith("video") && status.kind === "available") {
       const input = status.model.input as readonly string[] | undefined;
       if (Array.isArray(input) && !input.includes("image")) {
-        state.roleWarnings.push(`${ROLE_LABELS[key]} requires confirmed image input to review frames.`);
+        state.roleWarnings.push(
+          `${ROLE_LABELS[key]} requires confirmed image input to review frames.`,
+        );
       }
     }
   }

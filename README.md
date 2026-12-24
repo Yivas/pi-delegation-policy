@@ -52,7 +52,7 @@ While delegation is active, every ordinary role needs an explicit decision: an e
 
 The policy weighs task fit and then picks the least costly enabled role that can meet the acceptance criteria. When none can, the work stays with the main agent. Preference (`efficient`, `standard`, `intensive`) only breaks ties between Small and Medium, and does nothing when either is disabled.
 
-Visual Design and Writing each take up to three models. In `/delegate`, the **Visual** section has three slots each for Vision and 3D Design. Enable **Vision** to analyze images without editing them, or **3D Design** to model objects and edit scenes. Both start off. Turning either off keeps its models and thinking levels. Visual Design still handles presentation edits and checks its own results.
+Visual Design, Writing and Video each take up to three models. In `/delegate`, the **Visual** section has three slots each for Vision, 3D Design and Video. Enable **Vision** to analyze images without editing them, **3D Design** to model objects and edit scenes, or **Video** to edit video in an editor or with code, review frames and export. All three start off. Turning either off keeps its models and thinking levels. 3D Design owns a 3D scene and its animation and render, and Video edits and exports the rendered clips without changing the scene. Visual Design still handles presentation edits and checks its own results.
 
 **Image read routing** is a separate global setting, `off` by default. Turn it on and save as defaults for a one-time `read` prompt per image path. It suggests Vision when enabled, otherwise Visual Design. If Vision has no usable image reader, the read passes without a substitute. See [image reads and settings](https://yivas.github.io/pi-delegation-policy/configuration/#image-reads-by-the-main-agent).
 
@@ -96,6 +96,7 @@ ContextShunt is a separate opt-in layer, off by default. `observe` records what 
 /delegate visual-design 2|3 PROVIDER/MODEL    Add a Visual Design entry
 /delegate vision [2|3] PROVIDER/MODEL        Set an image reader
 /delegate 3d-design [2|3] PROVIDER/MODEL     Set a 3D modeler
+/delegate video [2|3] PROVIDER/MODEL         Set a video editor
 /delegate writing [2|3] PROVIDER/MODEL        Add a Writing entry
 /delegate context off|observe|enforce|status   Set or inspect ContextShunt
 /delegate context allow TOKEN LINES BYTES     Approve the next blocked read once
@@ -107,7 +108,7 @@ Panel changes stay in a draft until **Apply to this conversation** (`A`), which 
 
 State lives under `~/.pi/agent`. The extension stores no credentials and no prompts.
 
-`delegation-policy.json` (schema 7 on disk) holds the intensity, the preference, the three ordinary roles, `uiDesign`, the thinking policies, and the ContextShunt configuration. Companions sit beside it: the Advisor pair, optional entries, Vision and 3D Design in `delegation-policy.visual-specialists.json`, provider admissions, launch correction, image read routing in `delegation-policy.image-read-routing.json`, and the private threads journal. Content-free events go to `delegation-policy.events.jsonl`.
+`delegation-policy.json` (schema 7 on disk) holds the intensity, the preference, the three ordinary roles, `uiDesign`, the thinking policies, and the ContextShunt configuration. Companions sit beside it: the Advisor pair, optional entries, Vision and 3D Design in `delegation-policy.visual-specialists.json`, Video in `delegation-policy.video.json`, provider admissions, launch correction, image read routing in `delegation-policy.image-read-routing.json`, and the private threads journal. Content-free events go to `delegation-policy.events.jsonl`.
 
 Loading never rewrites a file. [Persistence](https://yivas.github.io/pi-delegation-policy/configuration/#persistence-and-compatibility) lists the schemas each version reads and the downgrade steps.
 
