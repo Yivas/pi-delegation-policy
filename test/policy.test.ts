@@ -83,10 +83,14 @@ import {
 import {
   SESSION_OVERRIDES_ENTRY_TYPE,
   SESSION_OVERRIDES_SCHEMA_VERSION,
+  VIDEO_SESSION_ENTRY_TYPE,
   VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
+  sessionVideoRoleEntry,
 } from "../src/session-overrides.ts";
 import { readProviderAdmissions, writeProviderAdmissions } from "../src/provider-admissions.ts";
 import { getRoleEntriesPath, readRoleEntries } from "../src/role-entries.ts";
+import { getVideoRolePath } from "../src/video-role.ts";
+import { getVisualSpecialistsPath } from "../src/visual-specialists.ts";
 import { ADVISOR_WORKSPACE_PREFIX } from "../src/advisor-workspace.ts";
 import { getAdvisorReadPath } from "../src/advisor-read-mode.ts";
 import { REVIEWED_PACKAGE } from "../src/advisor-provider-extension.ts";
@@ -1550,6 +1554,125 @@ test("specialist commands preserve three independent slots and never change lega
       "absent",
       "specialist commands leave the older roles file alone",
     );
+  });
+});
+
+test("video commands read, write and report the three slots without touching other files", async () => {
+  await withAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, { ...defaults, intensity: "normal" });
+    const commands = new Map<
+      string,
+      { handler: (args: string, ctx: ExtensionContext) => Promise<void> }
+    >();
+    const pi = {
+      on: () => undefined,
+      registerTool: () => undefined,
+      getAllTools: () => [],
+      registerCommand: (
+        name: string,
+        options: { handler: (args: string, ctx: ExtensionContext) => Promise<void> },
+      ) => commands.set(name, options),
+      registerShortcut: () => undefined,
+      appendEntry: () => undefined,
+    };
+    piDelegationPolicy(pi as never);
+    assert.deepEqual(parseCommand("video"), {
+      kind: "specialist",
+      family: "video",
+      action: "status",
+    });
+    assert.deepEqual(parseCommand("video on"), {
+      kind: "specialist",
+      family: "video",
+      action: "on",
+    });
+    assert.deepEqual(parseCommand("video 2 example/second low..high"), {
+      kind: "specialist-entry",
+      family: "video",
+      index: 1,
+      value: "example/second",
+      thinking: { min: "low", max: "high" },
+    });
+    assert.equal(parseCommand("video 4 example/fourth").kind, "invalid");
+    const completions = getArgumentCompletions("video")?.map((item) => item.value) ?? [];
+    for (const expected of [
+      "video",
+      "video on",
+      "video off",
+      "video model",
+      "video 2 model",
+      "video 3 model",
+    ])
+      assert.ok(completions.includes(expected), expected);
+
+    const notices: string[] = [];
+    const commandContext = context();
+    commandContext.ui.notify = (message: string) => notices.push(message);
+    const run = (args: string) => commands.get("delegate")!.handler(args, commandContext);
+
+    await run("video");
+    assert.match(notices.at(-1) ?? "", /video-mode=off \(default\)/);
+    await run("video 2 example/medium");
+    assert.match(notices.join("\n"), /in order/);
+    await run("video example/small low");
+    await run("video 2 example/medium low..high");
+    await run("video 3 example/large");
+    await run("video");
+    assert.match(notices.at(-1) ?? "", /video=example\/small/);
+    assert.match(notices.at(-1) ?? "", /video-2=example\/medium/);
+    assert.match(notices.at(-1) ?? "", /video-3=example\/large/);
+    await run("video 3 example/small");
+    assert.match(notices.at(-1) ?? "", /already configured/);
+    await run("video on");
+    assert.match(notices.at(-1) ?? "", /video-mode=on/);
+    await run("video 3 remove");
+    await run("video 3 example/large");
+    await run("video off");
+
+    const loaded = await loadRuntime(commandContext);
+    assert.deepEqual(loaded.videoRole, {
+      enabled: false,
+      entries: [
+        { provider: "example", model: "small", thinking: { level: "low" } },
+        { provider: "example", model: "medium", thinking: { min: "low", max: "high" } },
+        { provider: "example", model: "large" },
+      ],
+    });
+    assert.match(statusText(loaded), /video-mode=off \(global\)/);
+    assert.equal(
+      await readFile(getRoleEntriesPath(path), "utf8").catch(() => "absent"),
+      "absent",
+      "video commands leave the roles file alone",
+    );
+    assert.equal(
+      await readFile(getVisualSpecialistsPath(path), "utf8").catch(() => "absent"),
+      "absent",
+      "video commands leave the visual specialists file alone",
+    );
+
+    const branch = [
+      {
+        type: "custom",
+        customType: VIDEO_SESSION_ENTRY_TYPE,
+        data: sessionVideoRoleEntry({ schemaVersion: 1, video: { enabled: true } }),
+      },
+    ];
+    const branchNotices: string[] = [];
+    const branchContext = context({ branch });
+    branchContext.ui.notify = (message: string) => branchNotices.push(message);
+    await commands.get("delegate")!.handler("video on", branchContext);
+    assert.match(branchNotices.at(-1) ?? "", /A session override takes precedence\./);
+    assert.match(branchNotices.at(-1) ?? "", /video-mode=on \(session\)/);
+
+    const videoFile = getVideoRolePath(path);
+    await writeFile(videoFile, "{\n", "utf8");
+    const malformed = await readFile(videoFile, "utf8");
+    await commands.get("delegate")!.handler("video on", commandContext);
+    assert.match(notices.at(-1) ?? "", /Fix delegation-policy\.video\.json/);
+    assert.equal(await readFile(videoFile, "utf8"), malformed, "the invalid file is preserved");
+    await commands.get("delegate")!.handler("video", commandContext);
+    assert.match(notices.at(-1) ?? "", /video-mode=off \(invalid\)/);
   });
 });
 

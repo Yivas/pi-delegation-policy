@@ -184,6 +184,8 @@ import {
   MAX_ADVISORS,
   VISUAL_SPECIALIST_FAMILIES,
   type VisualSpecialistFamily,
+  type VideoFamily,
+  type RoleEntry,
   optionalRoleEntryKeys,
   OPTIONAL_ROLE_ENTRY_KEYS,
   OPTIONAL_ROLE_FAMILIES,
@@ -195,6 +197,7 @@ import {
 } from "./types.ts";
 import { openDelegateEditor, type ContinuityActions } from "./ui.ts";
 import { copyVisualSpecialists, writeVisualSpecialists } from "./visual-specialists.ts";
+import { copyVideoRole, writeVideoRole } from "./video-role.ts";
 import {
   emptySessionVisualSpecialists,
   isEmptySessionVisualSpecialists,
@@ -236,15 +239,16 @@ export type CommandAction =
   | { kind: "context-status" }
   | { kind: "context-allow"; token: string; maxLines: number; maxBytes: number }
   | { kind: "role-entry"; key: OptionalRoleEntryKey; values: string[] }
-  | { kind: "specialist"; family: VisualSpecialistFamily; action: "status" | "on" | "off" }
+  | { kind: "specialist"; family: SpecialistCommandFamily; action: "status" | "on" | "off" }
   | {
       kind: "specialist-entry";
-      family: VisualSpecialistFamily;
+      family: SpecialistCommandFamily;
       index: number;
       value: string;
       thinking?: ThinkingPolicy;
     }
   | { kind: "invalid" };
+type SpecialistCommandFamily = VisualSpecialistFamily | VideoFamily;
 export const ADVISOR_THREADS_ACTIONS = ["status", "recover", "reset"] as const;
 export type AdvisorThreadsAction = (typeof ADVISOR_THREADS_ACTIONS)[number];
 const ADVISOR_LEVEL_CHOICES = [...ADVISOR_LEVELS, "default"] as const;
@@ -331,8 +335,9 @@ export function parseCommand(args: string): CommandAction {
       };
     return { kind: "invalid" };
   }
-  if (parts[0] === "vision" || parts[0] === "3d-design") {
-    const family = parts[0] === "vision" ? "imageAnalysis" : "design3d";
+  if (parts[0] === "vision" || parts[0] === "3d-design" || parts[0] === "video") {
+    const family: SpecialistCommandFamily =
+      parts[0] === "vision" ? "imageAnalysis" : parts[0] === "3d-design" ? "design3d" : "video";
     if (parts.length === 1) return { kind: "specialist", family, action: "status" };
     if (parts.length === 2 && (parts[1] === "on" || parts[1] === "off"))
       return { kind: "specialist", family, action: parts[1] };
@@ -349,7 +354,7 @@ export function parseCommand(args: string): CommandAction {
       return { kind: "invalid" };
     const entry = {
       kind: "specialist-entry" as const,
-      family: family as VisualSpecialistFamily,
+      family,
       index,
       value,
     };
@@ -402,7 +407,7 @@ export function getArgumentCompletions(prefix: string): AutocompleteItem[] | nul
     ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context ${mode}`),
     ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context global ${mode}`),
     ...Array.from({ length: MAX_ADVISORS }, (_, index) => `advisor ${index + 1} model`),
-    ...["vision", "3d-design"].flatMap((name) => [
+    ...["vision", "3d-design", "video"].flatMap((name) => [
       name,
       ...["on", "off", "model", "2 model", "3 model"].map((suffix) => `${name} ${suffix}`),
     ]),
@@ -934,6 +939,73 @@ function specialistStatus(state: RuntimeState, family: VisualSpecialistFamily): 
   return [`${name}-mode=${mode} (${source})`, ...slots].join(" | ");
 }
 
+function videoStatus(state: RuntimeState): string {
+  const setting = state.videoRole;
+  const local = state.videoRoleOverrides?.video;
+  const keys = optionalRoleEntryKeys("video");
+  const available = keys.some(
+    (key) => state.effective[key] && isAdvertisedOptionalEntry(state, key),
+  );
+  const mode = !setting?.enabled
+    ? "off"
+    : state.effective.intensity === "off"
+      ? "on (delegation off)"
+      : available
+        ? "on"
+        : "on (no usable model)";
+  const source =
+    local?.enabled !== undefined
+      ? "session"
+      : state.videoRoleInvalid
+        ? "invalid"
+        : state.videoRolePresent
+          ? "global"
+          : "default";
+  const slots =
+    setting?.entries.map(
+      (entry, i) =>
+        `video${i ? `-${i + 1}` : ""}=${formatModelRef(entry)}:${thinkingToken(entry.thinking)} (${local?.entries ? "session" : "global"})`,
+    ) ?? [];
+  return [`video-mode=${mode} (${source})`, ...slots].join(" | ");
+}
+
+type SpecialistCommandAction = Extract<
+  CommandAction,
+  { kind: "specialist" | "specialist-entry" }
+>;
+
+function applySpecialistAction(
+  setting: { enabled: boolean; entries: RoleEntry[] },
+  action: SpecialistCommandAction,
+  notify: (message: string) => void,
+): boolean {
+  if (action.kind === "specialist") {
+    setting.enabled = action.action === "on";
+    return true;
+  }
+  const label = ROLE_LABELS[action.family];
+  const { index, value, thinking } = action;
+  if (index > setting.entries.length || (index === setting.entries.length && value === "remove")) {
+    notify(`Configure ${label} entries in order before changing slot ${index + 1}.`);
+    return false;
+  }
+  if (value === "remove") {
+    setting.entries.splice(index, 1);
+    return true;
+  }
+  if (setting.entries.some((entry, i) => i !== index && formatModelRef(entry) === value)) {
+    notify(`${value} is already configured for ${label}.`);
+    return false;
+  }
+  const slash = value.indexOf("/");
+  setting.entries[index] = {
+    provider: value.slice(0, slash),
+    model: value.slice(slash + 1),
+    ...(thinking ? { thinking } : {}),
+  };
+  return true;
+}
+
 export function statusText(state: RuntimeState): string {
   const { effective } = state;
   const context = effective.contextShunt;
@@ -946,6 +1018,7 @@ export function statusText(state: RuntimeState): string {
     `ui-design=${effective.uiDesign ? formatModelRef(effective.uiDesign) : "disabled"} (${effective.source.uiDesign})`,
     imageReadRoutingStatus(state),
     ...VISUAL_SPECIALIST_FAMILIES.map((family) => specialistStatus(state, family)),
+    videoStatus(state),
     ...OPTIONAL_ROLE_ENTRY_KEYS.filter(
       (key) => key !== "uiDesign" && effective[key] !== undefined,
     ).map(
@@ -2655,7 +2728,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       },
     });
     pi.registerCommand("delegate", {
-      description: "Configure delegation, Vision, Visual Design, 3D Design and context protection",
+      description: "Configure delegation, Vision, Visual Design, 3D Design, Video and context protection",
       getArgumentCompletions,
       handler: async (args, ctx) => {
         const action = parseCommand(args);
@@ -2688,7 +2761,40 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           const current = await refreshRuntime(ctx);
           const { family } = action;
           if (action.kind === "specialist" && action.action === "status") {
-            ctx.ui.notify(specialistStatus(current, family), "info");
+            ctx.ui.notify(
+              family === "video" ? videoStatus(current) : specialistStatus(current, family),
+              "info",
+            );
+            return;
+          }
+          const notifyError = (message: string) => ctx.ui.notify(message, "error");
+          if (family === "video") {
+            if (!current.sidecarFiles || current.videoRoleInvalid) {
+              ctx.ui.notify(
+                "Fix delegation-policy.video.json before changing these defaults.",
+                "error",
+              );
+              return;
+            }
+            const next = copyVideoRole(current.sidecarFiles.videoRole);
+            if (!applySpecialistAction(next, action, notifyError)) return;
+            const result = await writeVideoRole(next);
+            if (result !== "saved" && result !== "unchanged") {
+              ctx.ui.notify(
+                "Could not save delegation-policy.video.json. Check the file and retry.",
+                "error",
+              );
+              return;
+            }
+            const updated = await refreshRuntime(ctx);
+            const shadowed =
+              updated.videoRoleOverrides?.video?.[
+                action.kind === "specialist" ? "enabled" : "entries"
+              ] !== undefined;
+            ctx.ui.notify(
+              `Global defaults ${result}.${shadowed ? " A session override takes precedence." : ""} ${videoStatus(updated)}`,
+              "info",
+            );
             return;
           }
           if (!current.sidecarFiles || current.visualSpecialistsInvalid) {
@@ -2700,38 +2806,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           }
           const next = copyVisualSpecialists(current.sidecarFiles.visualSpecialists);
           const setting = next[family];
-          if (action.kind === "specialist") setting.enabled = action.action === "on";
-          else {
-            const { index, value, thinking } = action;
-            if (
-              index > setting.entries.length ||
-              (index === setting.entries.length && value === "remove")
-            ) {
-              ctx.ui.notify(
-                `Configure ${ROLE_LABELS[family]} entries in order before changing slot ${index + 1}.`,
-                "error",
-              );
-              return;
-            }
-            if (value === "remove") setting.entries.splice(index, 1);
-            else {
-              if (
-                setting.entries.some((entry, i) => i !== index && formatModelRef(entry) === value)
-              ) {
-                ctx.ui.notify(
-                  `${value} is already configured for ${ROLE_LABELS[family]}.`,
-                  "error",
-                );
-                return;
-              }
-              const slash = value.indexOf("/");
-              setting.entries[index] = {
-                provider: value.slice(0, slash),
-                model: value.slice(slash + 1),
-                ...(thinking ? { thinking } : {}),
-              };
-            }
-          }
+          if (!applySpecialistAction(setting, action, notifyError)) return;
           const result = await writeVisualSpecialists(next);
           if (result !== "saved" && result !== "unchanged") {
             ctx.ui.notify(
