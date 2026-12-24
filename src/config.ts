@@ -95,6 +95,7 @@ export type ConfigDiagnostic = {
     | "role-entries"
     | "role-entries-migration"
     | "visual-specialists"
+    | "video"
     | "advisor-read"
     | "advisor-filters"
     | "advisor-level"

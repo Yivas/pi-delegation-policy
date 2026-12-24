@@ -7,6 +7,7 @@ import {
 import { type GuardMode, type GuardReviewer, parseGuardReviewer } from "./guard-mode.ts";
 import { LEGACY_VISION_FAMILY, parseRoleEntryList } from "./role-entries.ts";
 import { emptyVisualSpecialists, type VisualSpecialists } from "./visual-specialists.ts";
+import type { VideoRoleSetting } from "./video-role.ts";
 import {
   emptyRoleEntries,
   OPTIONAL_ROLE_FAMILIES,
@@ -62,18 +63,33 @@ export const VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE = "pi-delegation-policy:visua
 export const VISUAL_SPECIALISTS_SESSION_SCHEMA_VERSION = 1;
 
 /** Each field is inherited from the file when absent; `false` and `[]` are explicit overrides. */
-export type VisualSpecialistSessionOverride = {
+export type SessionFieldOverride = {
   enabled?: boolean;
   entries?: RoleEntry[];
 };
+export type VisualSpecialistSessionOverride = SessionFieldOverride;
 export type SessionVisualSpecialists = {
   schemaVersion: typeof VISUAL_SPECIALISTS_SESSION_SCHEMA_VERSION;
   imageAnalysis?: VisualSpecialistSessionOverride;
   design3d?: VisualSpecialistSessionOverride;
 };
 
+/** Video branch state is its own versioned entry type for the same reason. */
+export const VIDEO_SESSION_ENTRY_TYPE = "pi-delegation-policy:video";
+export const VIDEO_SESSION_SCHEMA_VERSION = 1;
+
+export type VideoSessionOverride = SessionFieldOverride;
+export type SessionVideoRole = {
+  schemaVersion: typeof VIDEO_SESSION_SCHEMA_VERSION;
+  video?: VideoSessionOverride;
+};
+
 export function emptySessionVisualSpecialists(): SessionVisualSpecialists {
   return { schemaVersion: VISUAL_SPECIALISTS_SESSION_SCHEMA_VERSION };
+}
+
+export function emptySessionVideoRole(): SessionVideoRole {
+  return { schemaVersion: VIDEO_SESSION_SCHEMA_VERSION };
 }
 
 export function emptySessionOverrides(): SessionOverrides {
@@ -292,12 +308,10 @@ export function sessionOverridesEntry(overrides: SessionOverrides): unknown {
   return copySessionOverrides(overrides);
 }
 
-function parseVisualSpecialistSessionOverride(
-  value: unknown,
-): VisualSpecialistSessionOverride | undefined {
+function parseSpecialistSessionOverride(value: unknown): SessionFieldOverride | undefined {
   if (!isRecord(value)) return undefined;
   if (!Object.keys(value).every((key) => key === "enabled" || key === "entries")) return undefined;
-  const override: VisualSpecialistSessionOverride = {};
+  const override: SessionFieldOverride = {};
   if (Object.hasOwn(value, "enabled")) {
     if (typeof value.enabled !== "boolean") return undefined;
     override.enabled = value.enabled;
@@ -327,17 +341,28 @@ export function parseSessionVisualSpecialists(
   const overrides = emptySessionVisualSpecialists();
   for (const family of VISUAL_SPECIALIST_FAMILIES) {
     if (!Object.hasOwn(value, family)) continue;
-    const override = parseVisualSpecialistSessionOverride(value[family]);
+    const override = parseSpecialistSessionOverride(value[family]);
     if (!override) return undefined;
     if (Object.keys(override).length) overrides[family] = override;
   }
   return overrides;
 }
 
-function copyVisualSpecialistSessionOverride(
-  override: VisualSpecialistSessionOverride,
-): VisualSpecialistSessionOverride {
-  const copy: VisualSpecialistSessionOverride = {};
+/** Strict parse of the independent video branch entry. */
+export function parseSessionVideoRole(value: unknown): SessionVideoRole | undefined {
+  if (!isRecord(value) || value.schemaVersion !== VIDEO_SESSION_SCHEMA_VERSION) return undefined;
+  if (!Object.keys(value).every((key) => key === "schemaVersion" || key === "video"))
+    return undefined;
+  const overrides = emptySessionVideoRole();
+  if (!Object.hasOwn(value, "video")) return overrides;
+  const override = parseSpecialistSessionOverride(value.video);
+  if (!override) return undefined;
+  if (Object.keys(override).length) overrides.video = override;
+  return overrides;
+}
+
+function copySpecialistSessionOverride(override: SessionFieldOverride): SessionFieldOverride {
+  const copy: SessionFieldOverride = {};
   if (Object.hasOwn(override, "enabled")) copy.enabled = override.enabled;
   if (Object.hasOwn(override, "entries")) copy.entries = override.entries!.map(copyEntry);
   return copy;
@@ -349,8 +374,14 @@ export function copySessionVisualSpecialists(
   const copy = emptySessionVisualSpecialists();
   for (const family of VISUAL_SPECIALIST_FAMILIES) {
     const override = overrides[family];
-    if (override) copy[family] = copyVisualSpecialistSessionOverride(override);
+    if (override) copy[family] = copySpecialistSessionOverride(override);
   }
+  return copy;
+}
+
+export function copySessionVideoRole(overrides: SessionVideoRole): SessionVideoRole {
+  const copy = emptySessionVideoRole();
+  if (overrides.video) copy.video = copySpecialistSessionOverride(overrides.video);
   return copy;
 }
 
@@ -403,6 +434,43 @@ export function sessionVisualSpecialistsEntry(overrides: SessionVisualSpecialist
   return copySessionVisualSpecialists(overrides);
 }
 
+/** Canonical text of the video branch snapshot. */
+export function sessionVideoRoleKey(overrides: SessionVideoRole): string {
+  const copy = copySessionVideoRole(overrides);
+  return JSON.stringify({
+    schemaVersion: copy.schemaVersion,
+    ...(copy.video ? { video: copy.video } : {}),
+  });
+}
+
+export function sameSessionVideoRole(left: SessionVideoRole, right: SessionVideoRole): boolean {
+  return sessionVideoRoleKey(left) === sessionVideoRoleKey(right);
+}
+
+export function isEmptySessionVideoRole(overrides: SessionVideoRole): boolean {
+  return sessionVideoRoleKey(overrides) === sessionVideoRoleKey(emptySessionVideoRole());
+}
+
+/** The newest valid video entry on the branch decides whole; unknown entries are skipped. */
+export function sessionVideoRole(branch: readonly unknown[]): SessionVideoRole {
+  for (let index = branch.length - 1; index >= 0; index -= 1) {
+    const entry = branch[index];
+    if (
+      !isRecord(entry) ||
+      entry.type !== "custom" ||
+      entry.customType !== VIDEO_SESSION_ENTRY_TYPE
+    )
+      continue;
+    const parsed = parseSessionVideoRole(entry.data);
+    if (parsed) return parsed;
+  }
+  return emptySessionVideoRole();
+}
+
+export function sessionVideoRoleEntry(overrides: SessionVideoRole): unknown {
+  return copySessionVideoRole(overrides);
+}
+
 /**
  * Resolve each visual-specialist field on its own: an absent field inherits the file, while an
  * explicit `false` switch or `[]` list replaces only that field.
@@ -421,6 +489,17 @@ export function mergeVisualSpecialists(
     merged[family] = { enabled, entries: entries.map(copyEntry) };
   }
   return merged;
+}
+
+/** Resolve the Video switch and list: an absent field inherits the file, `false` and `[]` replace it. */
+export function mergeVideoRole(
+  file: VideoRoleSetting,
+  overrides: SessionVideoRole | undefined,
+): VideoRoleSetting {
+  const local = overrides?.video;
+  const enabled = local && Object.hasOwn(local, "enabled") ? local.enabled === true : file.enabled;
+  const entries = local && Object.hasOwn(local, "entries") ? local.entries! : file.entries;
+  return { enabled, entries: entries.map(copyEntry) };
 }
 
 /** The optional-role lists this conversation runs: a present family replaces the file's whole list. */
