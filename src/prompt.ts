@@ -14,6 +14,7 @@ import {
 import {
   OPTIONAL_ROLE_FAMILIES,
   VISUAL_SPECIALIST_FAMILIES,
+  VIDEO_FAMILY,
   LAUNCH_ENTRY_KEYS,
   optionalRoleEntryKeys,
   ROLE_LABELS,
@@ -30,6 +31,7 @@ import type {
   ModelRole,
   LaunchEntryKey,
   RoleFamily,
+  VideoFamily,
   Preference,
   ThinkingPolicy,
 } from "./types.ts";
@@ -65,9 +67,12 @@ const DELEGATION_RESTRICTIONS =
  * the only reason they are configured. This replaced a forward reference to Visual Design that never
  * produced a launch and fought this very sentence.
  */
-function roleFitPolicy(writing: boolean): string {
+function roleFitPolicy(writing: boolean, video: boolean): string {
+  const chosenByUser = video
+    ? "Visual Design, Video and Writing"
+    : "Visual Design and Writing";
   return (
-    "Weigh demand, ambiguity, dependencies, risk, quantity, and error/review cost together, and choose the least costly of Small, Medium and Large that meets the acceptance criteria and evidence; if none can, keep the work. Visual Design and Writing are outside that comparison: their reason is the model the user chose, not its price." +
+    `Weigh demand, ambiguity, dependencies, risk, quantity, and error/review cost together, and choose the least costly of Small, Medium and Large that meets the acceptance criteria and evidence; if none can, keep the work. ${chosenByUser} are outside that comparison: their reason is the model the user chose, not its price.` +
     // Only claimed for a role that the same block lists. Claiming it for a family with no advertised
     // entry would leave the text with a role the launch rules forbid, and no way out.
     (writing
@@ -102,6 +107,16 @@ const WRITING_POLICY =
   "Writing: these entries are the models the user chose for text other people will read — public prose, articles, announcements, release notes, issues, documentation prose and interface microcopy. Use the first entry that fits when the deliverable is that text. It changes only the words: code, commands, data, identifiers and numbers stay exactly as they are, and prose that carries them keeps them intact. When the same work also changes how something looks, Visual Design owns the presentation and Writing owns the words.";
 const WRITING_IMAGE_EVIDENCE =
   " If the text has to be checked against an image, that evidence is Visual Design work.";
+/**
+ * One rule for editor-based and code-based video. The 3D Design boundary is appended only when both
+ * families have an advertised entry, so a rule never cites a role the block leaves out.
+ */
+const VIDEO_POLICY =
+  "Video: use the first suitable entry for video work whose result is a video, whether editing in a video editor or assembling it with code. Name the project and timeline, or the editable source and composition, every allowed file, the export folder and the final check. Require confirmed image input to review frames. Hearing audio is a separate capability: when the model cannot hear, measure the track, report it as measured and not heard, and ask the user to listen before delivery. A single agent writes to the editor at a time: duplicate the timeline before changing it and confirm the copy is active. With code, never overwrite sources or an existing export. Wait for the render to finish and verify the file before closing.";
+const VIDEO_3D_BOUNDARY =
+  " When 3D work ends as a video, 3D Design owns the scene, camera, animation and rendered shots, and Video owns cuts, titles, sound and the final export. A render that needs no editing stays with 3D Design. If an edit needs a different shot, return it to 3D Design. Video never changes the 3D scene.";
+const SCENE_VIDEO_BOUNDARY =
+  " When 3D work ends as a video, finish and render the scene before Video edits it: Video owns cuts, titles, sound and the final export and never changes the scene.";
 
 /**
  * The optional-role text follows the resolved image-read routing setting: on keeps the 0.41.1
@@ -122,13 +137,14 @@ const OPTIONAL_ROLE_ROUTING_ORCHESTRATOR =
 const CHILD_BRIEF_POLICY = `Write each child's brief before launching it: bounded outcome and owner; decided context and invariants; scope, permissions and exclusions; verification and acceptance; return format and destination; stop and ask conditions. An unresolved decision stays a question the child may answer, never a settled invariant. Forbid edits during a review or search, implementation during a plan, and changes outside the scope. Tests establish named expected behaviors, not a coverage count. Apply this to host workers and reviewers: an agent name does not stand in for the model role or grant permission. A child sees only the brief: if the answer depends on a file or an image, name its path, because nothing you did not write travels with the launch. A missing heading alone never blocks a launch; ask only when a material decision or authorization cannot be inferred from the session.`;
 
 /** One short emphasis and example per role family; only enabled roles are rendered. */
-const BRIEF_ROLE_EMPHASIS: Record<ModelRole | RoleFamily | "advisor", string> = {
+const BRIEF_ROLE_EMPHASIS: Record<ModelRole | RoleFamily | VideoFamily | "advisor", string> = {
   imageAnalysis: `image analysis only. "Read shots/home.png, list clipped controls and note what you cannot verify. Do not edit files."`,
   design3d: `3D objects and scenes. "Adjust the key light in studio.blend and check a new render. Leave the geometry unchanged."`,
   small: `defined execution. "Add SameSite=Lax in session.ts; keep expiry; return the patch and the attribute test; stop if expiry must change."`,
   medium: `the open question the child must resolve. "Compare the three stores and recommend one; return the trade-offs and the files each step touches; do not change the public API."`,
   large: `unconverged work: failure evidence, hypotheses tested, stop condition. "Diagnose the contradictory failures in both modules; return the cause and the smallest fix; stop before editing."`,
   uiDesign: `presentation or image evidence, never logic, state, ARIA or keyboard. "Read shots/home.png and shots/pricing.png and list every control whose label is clipped, then say what you could not read and do not change files."`,
+  video: `video editing or assembly only, never 3D scenes, UI or logic. "Cut these clips into a 30-second video in the project at D:/video/demo, duplicate the timeline, export an MP4 to D:/video/out and verify the file. Do not change the source clips."`,
   writing: `public prose and microcopy only, never code, data or identifiers. "Rewrite the release announcement for readers who do not know the project; keep every version, path and command exactly as written; return the text only."`,
   advisor: `advice only, never implementation or tool checks. "Keep sliding expiry? Return the risks and the indispensable missing facts; do not implement."`,
 };
@@ -141,10 +157,10 @@ function childBriefPolicy(
 ): string {
   // One line per family: the entries of a family share their brief, so three entries do not print
   // the same emphasis three times.
-  const families = [...OPTIONAL_ROLE_FAMILIES, ...VISUAL_SPECIALIST_FAMILIES].filter((family) =>
-    optional.some((key) => key.startsWith(family)),
+  const families = [...OPTIONAL_ROLE_FAMILIES, ...VISUAL_SPECIALIST_FAMILIES, VIDEO_FAMILY].filter(
+    (family) => optional.some((key) => key.startsWith(family)),
   );
-  const keys: Array<ModelRole | RoleFamily | "advisor"> = [
+  const keys: Array<ModelRole | RoleFamily | VideoFamily | "advisor"> = [
     ...enabled,
     ...families,
     ...(advisor ? (["advisor"] as const) : []),
@@ -523,8 +539,8 @@ export function advisorRoleLines(state: RuntimeState): string {
 }
 
 /** The role rules are generated only for the enabled subset; a disabled role never gains a rule. */
-function roleRules(enabled: readonly ModelRole[], writing: boolean): string {
-  const rules = [roleFitPolicy(writing)];
+function roleRules(enabled: readonly ModelRole[], writing: boolean, video: boolean): string {
+  const rules = [roleFitPolicy(writing, video)];
   if (enabled.includes("small")) rules.push(SMALL_ROLE_POLICY);
   if (enabled.includes("medium")) rules.push(MEDIUM_ROLE_POLICY);
   if (enabled.includes("large")) {
@@ -590,7 +606,7 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   const restrictions = advisorEnabled ? USER_RESTRICTIONS : DELEGATION_RESTRICTIONS;
   // One paragraph and one line per configured entry; an unconfigured family leaves no trace, and an
   // entry whose model is not available is left out because the launch check refuses it.
-  const entryKeys = (family: RoleFamily) =>
+  const entryKeys = (family: RoleFamily | VideoFamily) =>
     optionalRoleEntryKeys(family).filter(
       (key) => effective[key] !== undefined && isAdvertisedOptionalEntry(state, key),
     );
@@ -598,8 +614,15 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   const writingEntries = entryKeys("writing");
   const visionEntries = entryKeys("imageAnalysis");
   const sceneEntries = entryKeys("design3d");
+  const videoEntries = entryKeys("video");
   const separateAnalysis = state.visualSpecialists?.imageAnalysis.enabled === true;
-  const optionalEntries = [...visualEntries, ...visionEntries, ...sceneEntries, ...writingEntries];
+  const optionalEntries = [
+    ...visualEntries,
+    ...visionEntries,
+    ...sceneEntries,
+    ...videoEntries,
+    ...writingEntries,
+  ];
   const designRule = separateAnalysis
     ? "Visual Design: use the first suitable model for presentation edits, including layout, typography and styling. Name the files to edit. It can compare a reference and verify its own edits only with confirmed image input. It does not own standalone image analysis."
     : visualDesignPolicy(imageReadRouting);
@@ -618,10 +641,13 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
       : []),
     ...(sceneEntries.length
       ? [
-          "3D Design: use the first suitable entry to create or edit 3D geometry, materials, lighting or scene composition. Name the permitted files, required tools and verification. A reference image or checking the resulting render stays part of that job. Require confirmed image input for those steps. Report missing capabilities before delegating. This choice grants no extra permissions.",
+          `3D Design: use the first suitable entry to create or edit 3D geometry, materials, lighting or scene composition. Name the permitted files, required tools and verification. A reference image or checking the resulting render stays part of that job. Require confirmed image input for those steps. Report missing capabilities before delegating. This choice grants no extra permissions.${videoEntries.length ? SCENE_VIDEO_BOUNDARY : ""}`,
         ]
       : []),
-    ...(visionEntries.length || sceneEntries.length
+    ...(videoEntries.length
+      ? [`${VIDEO_POLICY}${sceneEntries.length ? VIDEO_3D_BOUNDARY : ""}`]
+      : []),
+    ...(visionEntries.length || sceneEntries.length || videoEntries.length
       ? [
           "Choose specialists by the requested result, not by price.",
           correction === "correct"
@@ -649,12 +675,12 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   // that sees and one that does not is decidable at a glance and says nothing it cannot prove. It
   // lists every model the configuration holds, including an entry this policy would not launch: the
   // line is a fact about the models, not about one launch.
-  const entryKeysOf = (family: RoleFamily) =>
+  const entryKeysOf = (family: RoleFamily | VideoFamily) =>
     optionalRoleEntryKeys(family).filter((key) => effective[key] !== undefined);
   const capabilityLine = `Model input (as the host registry reports it): ${[
     ...enabled.map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
     ...entryKeysOf("uiDesign").map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
-    ...[...entryKeysOf("imageAnalysis"), ...entryKeysOf("design3d")].map(
+    ...[...entryKeysOf("imageAnalysis"), ...entryKeysOf("design3d"), ...entryKeysOf("video")].map(
       (key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`,
     ),
     ...entryKeysOf("writing").map((key) => `${ROLE_LABELS[key]} ${capabilityText(state, key)}`),
@@ -683,7 +709,7 @@ Do it yourself?
 Intensity: ${effective.intensity}. ${intensityPolicy}${orchestrator ? "" : ` ${TINY_EDIT}`}${ownership} ${restrictions}${advisorSection}
 
 Role selection:
-${roleRules(enabled, writingEntries.length > 0)}
+${roleRules(enabled, writingEntries.length > 0, videoEntries.length > 0)}
 Model preference: ${effective.preference}. ${preferenceGuidance(effective.preference, enabled)}
 ${capabilityLine}${optional}${imageFact}
 

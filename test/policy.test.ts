@@ -936,6 +936,97 @@ test("a text-only Vision entry is stated as a fact and never offered for launch"
   assert.doesNotMatch(policy, /Vision: exact model/);
 });
 
+test("Video stays out of the policy unless an advertised entry exists", () => {
+  const video = { provider: "example", model: "video" };
+  const videoModel = { ...model(video), input: ["text", "image"] } as TestModel;
+  const ctx = context({
+    availableModels: [model(small), model(medium), model(large), model(uiDesign), videoModel],
+  });
+  const baseline = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+  validateRuntime(ctx, baseline);
+  const baselinePolicy = buildDelegationPolicy(baseline) ?? "";
+  assert.doesNotMatch(baselinePolicy, /Video/);
+
+  const off = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+  off.videoRole = { enabled: false, entries: [video] };
+  validateRuntime(ctx, off);
+  assert.equal(
+    buildDelegationPolicy(off),
+    baselinePolicy,
+    "Video off keeps the policy byte identical",
+  );
+});
+
+test("Video rule covers editor and code, its 3D Design boundary and its brief", () => {
+  const video = { provider: "example", model: "video" };
+  const videoText = { provider: "example", model: "video-text" };
+  const mesh = { provider: "example", model: "mesh" };
+  const ctx = context({
+    availableModels: [
+      model(small),
+      model(medium),
+      model(large),
+      model(uiDesign),
+      { ...model(video), input: ["text", "image"] } as TestModel,
+      { ...model(videoText), input: ["text"] } as TestModel,
+      model(mesh),
+    ],
+  });
+  const state = runtime({ schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" });
+  state.videoRole = { enabled: true, entries: [video, videoText] };
+  validateRuntime(ctx, state);
+  const policy = buildDelegationPolicy(state) ?? "";
+  const videoParagraph =
+    policy.split("\n\n").find((paragraph) => paragraph.startsWith("Video:")) ?? "";
+  assert.ok(videoParagraph.length > 0, "the Video rule is present");
+  assert.match(
+    videoParagraph,
+    /whether editing in a video editor or assembling it with code/,
+  );
+  assert.match(
+    videoParagraph,
+    /Name the project and timeline, or the editable source and composition/,
+  );
+  assert.match(videoParagraph, /Require confirmed image input to review frames/);
+  assert.match(videoParagraph, /Hearing audio is a separate capability/);
+  assert.match(
+    videoParagraph,
+    /A single agent writes to the editor at a time: duplicate the timeline/,
+  );
+  assert.match(videoParagraph, /With code, never overwrite sources or an existing export/);
+  assert.match(videoParagraph, /Wait for the render to finish and verify the file before closing/);
+  assert.doesNotMatch(videoParagraph, /When 3D work ends as a video/);
+  assert.match(policy, /Visual Design, Video and Writing are outside that comparison/);
+  assert.match(policy, /Choose specialists by the requested result, not by price\./);
+  assert.match(policy, /Optional roles: Visual Design, Video, Video 2\./);
+  assert.match(policy, /- Video: exact model base: "example\/video"/);
+  assert.match(policy, /- Video: video editing or assembly only/);
+  assert.match(policy, /Model input \(as the host registry reports it\): .*Video text\+image/);
+  assert.match(policy, /Video 2 text only/);
+  assert.doesNotMatch(policy, /3D Design: exact model/);
+
+  state.visualSpecialists = {
+    imageAnalysis: { enabled: false, entries: [] },
+    design3d: { enabled: true, entries: [mesh] },
+  };
+  validateRuntime(ctx, state);
+  const crossed = buildDelegationPolicy(state) ?? "";
+  const crossedVideo =
+    crossed.split("\n\n").find((paragraph) => paragraph.startsWith("Video:")) ?? "";
+  const scene =
+    crossed.split("\n\n").find((paragraph) => paragraph.startsWith("3D Design:")) ?? "";
+  assert.match(
+    crossedVideo,
+    /3D Design owns the scene, camera, animation and rendered shots/,
+  );
+  assert.match(crossedVideo, /A render that needs no editing stays with 3D Design/);
+  assert.match(crossedVideo, /Video never changes the 3D scene/);
+  assert.match(
+    scene,
+    /3D Design: use the first suitable entry .* This choice grants no extra permissions\. When 3D work ends as a video, finish and render the scene before Video edits it: Video owns cuts, titles, sound and the final export and never changes the scene\./,
+  );
+});
+
 test("image read routing switches the Visual Design and Writing text in normal and orchestrator", () => {
   const writer = { provider: "example", model: "writer" };
   const visualOff =
