@@ -12,11 +12,27 @@ export type ConsultLauncher = "role" | "tool";
 export function consultSentence(
   launcher: ConsultLauncher,
   advisors: readonly string[] = [],
+  specialties = false,
 ): string {
-  if (launcher === "tool") return "Call consult_advisor once; it asks all Advisors.";
-  if (advisors.length === 0) return "Consult all Advisors in one parallel call.";
-  const roster = `Consult all Advisors in one parallel call: ${advisors.join(", ")}.`;
-  return advisors.length === 1
-    ? roster
-    : `${roster} Include each slot once, even when slots share a profile. Use each slot's own model.`;
+  if (launcher === "tool") {
+    if (!specialties) return "Call consult_advisor once; it asks all Advisors.";
+    return "Call consult_advisor once; pass specialty to consult only the valid Advisors that list it, or omit it to consult all valid Advisors.";
+  }
+  if (!specialties) {
+    if (advisors.length === 0) return "Consult all Advisors in one parallel call.";
+    const roster = `Consult all Advisors in one parallel call: ${advisors.join(", ")}.`;
+    return advisors.length === 1
+      ? roster
+      : `${roster} Include each slot once, even when slots share a profile. Use each slot's own model.`;
+  }
+  const coverage =
+    "When the question falls entirely within a listed specialty, consult only the valid Advisors that list it; otherwise consult all valid Advisors.";
+  if (advisors.length === 0)
+    return `Consult the valid Advisors that cover the question in one parallel call. ${coverage}`;
+  const roster = `Consult the valid Advisors that cover the question in one parallel call: ${advisors.join(", ")}.`;
+  const include =
+    advisors.length === 1
+      ? ""
+      : " Include each slot once, even when slots share a profile. Use each slot's own model.";
+  return `${roster}${include} ${coverage}`;
 }

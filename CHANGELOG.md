@@ -7,6 +7,8 @@
 - Configure up to three Video models in `/delegate` with its own switch, `/delegate video` commands and launch aliases `video`, `video-2` and `video-3`.
 - Video preferences live in `delegation-policy.video.json` version 1 and in the `pi-delegation-policy:video` branch entry, so other roles keep their settings when returning to `0.44.2`.
 - The Video rule covers editing in a video editor and assembling video with code, sets the boundary with 3D Design and asks for confirmed image input to review frames.
+- Per-Advisor specialties live in `delegation-policy.advisor-specialties.json` version 1, with up to eight unique tags per slot. The policy lists the tags and directs a question covered by a specialty to the valid Advisors that list it; `consult_advisor` accepts optional `specialty`, `/delegate advisor specialty N TAG|none` sets or clears a slot, and `/delegate status` adds `specialties=` when tags exist.
+- Without tags every policy block, status line and consultation stays byte-identical to `0.44.2`. Older versions ignore the specialties sidecar, so saved Advisors and settings survive returning to `0.44.2`; the tool profile declares no tools, so a tool-launched specialist cannot inspect frames.
 
 ## 0.44.2 - 2026-12-19
 

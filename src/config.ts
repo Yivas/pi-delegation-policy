@@ -98,6 +98,7 @@ export type ConfigDiagnostic = {
     | "video"
     | "advisor-read"
     | "advisor-filters"
+    | "advisor-specialties"
     | "advisor-level"
     | "guard";
 };

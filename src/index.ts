@@ -145,6 +145,11 @@ import {
 import { launchSummaryText, readLaunchCounts } from "./launch-report.ts";
 import { advisorFiltered } from "./advisor-filter-mode.ts";
 import {
+  parseAdvisorSpecialtyList,
+  readAdvisorSpecialties,
+  writeAdvisorSpecialties,
+} from "./advisor-specialties.ts";
+import {
   copyRoleEntries,
   dropRepeatedRoleEntries,
   writeRoleEntries,
@@ -156,9 +161,11 @@ import { updateProviderPolicy } from "./provider-policy.ts";
 import {
   advisorSlots,
   advisorAgentNameFor,
+  advisorSpecialtiesFor,
   launchedAdvisorProfile,
   advisorStatusLabel,
   validAdvisors,
+  hasActiveAdvisorSpecialties,
   hasAdvisorError,
   isAdvisorEnabled,
   formatModelRef,
@@ -231,6 +238,7 @@ export type CommandAction =
   | { kind: "advisor-level"; target: "session" | "global" | "model"; level: AdvisorLevel | null }
   | { kind: "advisor-context"; target: "session" | "global"; mode: AdvisorContextMode | null }
   | { kind: "advisor-config"; index: number; values: string[] }
+  | { kind: "advisor-specialty"; index: number; tags: string[] }
   | { kind: "advisor-thinking" }
   | { kind: "advisor-threads"; action: AdvisorThreadsAction }
   | { kind: "status" }
@@ -303,6 +311,21 @@ export function parseCommand(args: string): CommandAction {
       return { kind: "invalid" };
     }
     const position = Number(parts[1]);
+    if (parts[1] === "specialty") {
+      const specialtyPosition = Number(parts[2]);
+      const isPosition =
+        Number.isInteger(specialtyPosition) &&
+        specialtyPosition >= 1 &&
+        specialtyPosition <= MAX_ADVISORS;
+      if (!isPosition || parts.length !== 4) return { kind: "invalid" };
+      const value = parts[3]!;
+      if (value === "none")
+        return { kind: "advisor-specialty", index: specialtyPosition - 1, tags: [] };
+      const tags = parseAdvisorSpecialtyList(value.split(","));
+      return tags
+        ? { kind: "advisor-specialty", index: specialtyPosition - 1, tags }
+        : { kind: "invalid" };
+    }
     const isPosition = Number.isInteger(position) && position >= 1 && position <= MAX_ADVISORS;
     if (isPosition && parts[2] === "model" && parts.length >= 4)
       return {
@@ -407,6 +430,7 @@ export function getArgumentCompletions(prefix: string): AutocompleteItem[] | nul
     ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context ${mode}`),
     ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context global ${mode}`),
     ...Array.from({ length: MAX_ADVISORS }, (_, index) => `advisor ${index + 1} model`),
+    ...Array.from({ length: MAX_ADVISORS }, (_, index) => `advisor specialty ${index + 1}`),
     ...["vision", "3d-design", "video"].flatMap((name) => [
       name,
       ...["on", "off", "model", "2 model", "3 model"].map((suffix) => `${name} ${suffix}`),
@@ -1034,7 +1058,8 @@ export function statusText(state: RuntimeState): string {
       // Reading is reported from the profile that would launch, so a flag the slot cannot use says
       // off instead of claiming a read that never happens.
       const profile = launchedAdvisorProfile(state, entry, index);
-      return `advisor-${index + 1}=${formatModelRef(entry)}; profile=${profile}; reading=${isReadingAdvisorProfile(profile) ? "on" : "off"}; filter=${advisorFiltered(state.advisorFilters, index) ? "cyber" : "off"}${admissionText(entry, state)} (${effective.source.advisors})`;
+      const specialties = advisorSpecialtiesFor(state, index);
+      return `advisor-${index + 1}=${formatModelRef(entry)}; profile=${profile}; reading=${isReadingAdvisorProfile(profile) ? "on" : "off"}; filter=${advisorFiltered(state.advisorFilters, index) ? "cyber" : "off"}${specialties.length ? `; specialties=${specialties.join(",")}` : ""}${admissionText(entry, state)} (${effective.source.advisors})`;
     }),
     ...THINKING_ROLE_KEYS.filter((role) => role !== "advisor").map(
       (role) =>
@@ -2180,6 +2205,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
               latestRuntime?.advisorContextMode === "manual",
               consultAdvisorNames(latestRuntime),
               consultInForeground(latestRuntime),
+              latestRuntime !== undefined && hasActiveAdvisorSpecialties(latestRuntime),
             ),
           ]
         : ["Ask the user how to continue and stop."];
@@ -2218,7 +2244,11 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       // note is presented once, in the request that follows the change that earned it.
       if (advisorGate.warnDue()) advisorReminder.armHoldWarning();
       // The note states how this configuration consults, in the same sentence the refusal uses.
-      const consult = consultSentence(state.effective.advisorLaunch, advisorConsultNames(state));
+      const consult = consultSentence(
+        state.effective.advisorLaunch,
+        advisorConsultNames(state),
+        hasActiveAdvisorSpecialties(state),
+      );
       const note = advisorReminder.presentation(Date.now(), consult);
       gateNotes = advisorReminder.presentations;
       return note;
@@ -2388,12 +2418,13 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
       name: "consult_advisor",
       label: "Consult Advisor",
       description:
-        "Ask the configured Advisors for a second opinion. It needs no arguments: the host sends them the user's request, your latest messages, the files you touched and the change you are about to make. Call it before your first change in a task that involves a decision (which approach, what the root cause is, how far the change should reach), when the same error comes back, before changing approach, and before publishing or declaring a multi-step task done. Example: you are choosing between two designs - call it. Example: the same test fails for the third time - call it and pass the error text in evidence. Counter-example: renaming something the user already named - do not call it. Optionally pass question to ask something specific, and evidence with facts the host cannot see, such as an error message. Advice only: you decide, and the user's instructions win. Each call costs time and tokens. With /delegate advisor context manual, pass question and, on a first consultation, a self-contained brief.",
+        "Ask the configured Advisors for a second opinion. It needs no arguments: the host sends them the user's request, your latest messages, the files you touched and the change you are about to make. Call it before your first change in a task that involves a decision (which approach, what the root cause is, how far the change should reach), when the same error comes back, before changing approach, and before publishing or declaring a multi-step task done. Example: you are choosing between two designs - call it. Example: the same test fails for the third time - call it and pass the error text in evidence. Counter-example: renaming something the user already named - do not call it. Optionally pass question to ask something specific, and evidence with facts the host cannot see, such as an error message. Advice only: you decide, and the user's instructions win. Each call costs time and tokens. Optionally pass specialty to consult only the valid Advisors that list it; an uncovered specialty launches nobody and tells you to call without specialty for all of them. With /delegate advisor context manual, pass question and, on a first consultation, a self-contained brief.",
       parameters: Type.Object(
         {
           question: Type.Optional(Type.String({ minLength: 1 })),
           brief: Type.Optional(Type.String({ minLength: 1 })),
           evidence: Type.Optional(Type.String({ minLength: 1 })),
+          specialty: Type.Optional(Type.String({ minLength: 1 })),
         },
         { additionalProperties: false },
       ),
@@ -2429,6 +2460,21 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           );
         if (!advisors.length || !advisors.some((slot) => slot.model))
           return notRun(advisorUnavailableText(state));
+        const specialty =
+          typeof input.specialty === "string" ? input.specialty.trim().toLowerCase() : undefined;
+        const planned =
+          specialty === undefined
+            ? advisors
+            : advisors.filter(
+                (slot) =>
+                  slot.model !== undefined &&
+                  advisorSpecialtiesFor(state, slot.index).includes(specialty),
+              );
+        if (specialty !== undefined && planned.length === 0)
+          return notRun(
+            `Advisor specialty "${specialty}" has no valid Advisor listing it, so nothing was launched. Call consult_advisor without specialty to consult all valid Advisors.`,
+          );
+        const selected = specialty === undefined ? undefined : planned.map(({ index }) => index);
         if (state.effective.advisorLaunch === "role") {
           const subagentTool = pi.getActiveTools().find((name) => name === "subagent");
           if (!subagentTool)
@@ -2442,7 +2488,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
             ? "in the foreground with async: false, because this session hears no completion for a background run"
             : "in the background";
           return notRun(
-            `Not an error: Advisor launch is "role", so this tool does not launch Advisors; do not call this tool again while Advisor launch is "role". ${consultSentence("role", advisorConsultNames(state))} Launch them with the host subagent tool "${subagentTool}", using each exact agent profile and model below, ${form}, as the delegation policy describes. Replace LEVEL with a supported thinking level chosen per run.\n${advisorRoleLines(state)}`,
+            `Not an error: Advisor launch is "role", so this tool does not launch Advisors; do not call this tool again while Advisor launch is "role". ${consultSentence("role", advisorConsultNames(state, selected), hasActiveAdvisorSpecialties(state) || specialty !== undefined)} Launch them with the host subagent tool "${subagentTool}", using each exact agent profile and model below, ${form}, as the delegation policy describes. Replace LEVEL with a supported thinking level chosen per run.\n${advisorRoleLines(state, selected)}`,
           );
         }
         if (advisorExecutor.busy) return notRun(advisorContinuityText("busy"));
@@ -2472,7 +2518,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
         const brief = composed?.brief ?? input.brief;
         const evidence = composed?.evidence ?? input.evidence;
         const parentKey = advisorParentKey(sessionId);
-        const plans: AdvisorSlotPlan[] = advisors.map((slot) => {
+        const plans: AdvisorSlotPlan[] = planned.map((slot) => {
           const model = `${slot.setting.provider}/${slot.setting.model}`;
           if (!slot.model)
             return {
@@ -2980,6 +3026,42 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           );
           return;
         }
+        if (action.kind === "advisor-specialty") {
+          const current = await readAdvisorSpecialties();
+          if (current.invalid) {
+            ctx.ui.notify(
+              "Fix delegation-policy.advisor-specialties.json before changing these defaults.",
+              "error",
+            );
+            return;
+          }
+          const next = current.specialties.map((tags) => [...tags]);
+          while (next.length <= action.index) next.push([]);
+          next[action.index] = [...action.tags];
+          const result = await writeAdvisorSpecialties(next);
+          if (result === "saved" || result === "unchanged") {
+            await refreshRuntime(ctx);
+            ctx.ui.notify(
+              action.tags.length
+                ? `Advisor ${action.index + 1} specialties: ${action.tags.join(", ")}.`
+                : `Advisor ${action.index + 1} specialties cleared.`,
+              "info",
+            );
+            return;
+          }
+          if (result === "unknown-state") {
+            ctx.ui.notify(
+              "Could not read delegation-policy.advisor-specialties.json; the previous file was left in place.",
+              "error",
+            );
+            return;
+          }
+          ctx.ui.notify(
+            "Could not save delegation-policy.advisor-specialties.json. Check the file and retry.",
+            "error",
+          );
+          return;
+        }
         if (action.kind === "advisor-launch" || action.kind === "advisor-config") {
           const state = await loadRuntime(ctx);
           const draft = structuredClone(state.session);
@@ -3140,7 +3222,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           return;
         }
         ctx.ui.notify(
-          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|vision, 3d-design or video on|off|[2|3] PROVIDER/MODEL [LEVEL or MIN..MAX]|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES]",
+          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|advisor specialty 1|2|3|4 TAG[,TAG]|none|vision, 3d-design or video on|off|[2|3] PROVIDER/MODEL [LEVEL or MIN..MAX]|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES]",
           "error",
         );
       },
@@ -3583,6 +3665,8 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
                 available: consultationPath(latestRuntime),
                 wayOutBroken: advisorGate.wayOutIsBroken,
                 foreground: consultInForeground(latestRuntime),
+                specialties:
+                  latestRuntime !== undefined && hasActiveAdvisorSpecialties(latestRuntime),
               })
             : undefined;
       } catch {
@@ -3603,6 +3687,8 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
               manualContext,
               advisors: advisorNames,
               foreground: consultInForeground(latestRuntime),
+              specialties:
+                latestRuntime !== undefined && hasActiveAdvisorSpecialties(latestRuntime),
             })
           : undefined;
       const gateRefused = ruleRefused || decision?.action === "block";

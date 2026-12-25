@@ -5127,3 +5127,161 @@ test("three valid slots resume together with distinct files", async () => {
     await run.close();
   }
 });
+
+test("advisor specialty commands write the sidecar and status reports tags only on tagged slots", async () => {
+  const run = await harness({ ...base, advisors: [first, second] });
+  try {
+    const sidecar = run.path.replace(/\.json$/, ".advisor-specialties.json");
+    await run.command("advisor specialty 1 video,vision,3d");
+    assert.deepEqual(JSON.parse(await readFile(sidecar, "utf8")), {
+      schemaVersion: 1,
+      specialties: [["video", "vision", "3d"]],
+    });
+    await run.command("advisor specialty 2 writing");
+    await run.command("status");
+    const status = run.notifications.at(-1)?.message ?? "";
+    assert.match(status, /advisor-1=[^|]*specialties=video,vision,3d/);
+    assert.match(status, /advisor-2=[^|]*specialties=writing/);
+    const before = await readFile(sidecar, "utf8");
+    for (const input of [
+      "advisor specialty 1 bad_tag",
+      "advisor specialty 5 video",
+      "advisor specialty 1 video,video",
+    ]) {
+      await run.command(input);
+      assert.match(run.notifications.at(-1)?.message ?? "", /Usage: \/delegate/);
+      assert.equal(await readFile(sidecar, "utf8"), before);
+    }
+    await run.command("advisor specialty 1 none");
+    assert.deepEqual(JSON.parse(await readFile(sidecar, "utf8")), {
+      schemaVersion: 1,
+      specialties: [[], ["writing"]],
+    });
+    await run.command("advisor specialty 2 none");
+    await assert.rejects(readFile(sidecar, "utf8"));
+  } finally {
+    await run.close();
+  }
+});
+
+test("advisor specialty commands refuse an invalid sidecar without overwriting it", async () => {
+  const run = await harness({ ...base, advisors: [first, second] });
+  try {
+    const sidecar = run.path.replace(/\.json$/, ".advisor-specialties.json");
+    await writeFile(sidecar, "{ broken", "utf8");
+    await run.command("advisor specialty 1 video");
+    assert.match(
+      run.notifications.at(-1)?.message ?? "",
+      /Fix delegation-policy\.advisor-specialties\.json/,
+    );
+    assert.equal(await readFile(sidecar, "utf8"), "{ broken");
+  } finally {
+    await run.close();
+  }
+});
+
+test("consult_advisor specialty launches only the valid Advisors listing it and reports uncovered labels", async () => {
+  const run = await harness({ ...base, advisors: [first, second], advisorLaunch: "tool" });
+  try {
+    const sidecar = run.path.replace(/\.json$/, ".advisor-specialties.json");
+    const tool = run.tools.get("consult_advisor")!;
+    await writeFile(
+      sidecar,
+      `${JSON.stringify({ schemaVersion: 1, specialties: [["video"], ["writing"]] })}
+`,
+      "utf8",
+    );
+    run.bus.respond = (request) => run.bus.finish(request);
+    const execute = async (input: Record<string, unknown>) =>
+      (await tool.execute(
+        "id",
+        input as never,
+        undefined,
+        undefined,
+        run.ctx as never,
+      )) as unknown as {
+        content: Array<{ text: string }>;
+        details: {
+          advisorConsultation: {
+            summary: string;
+            slots: Array<{ slot: number; model: string }>;
+          };
+        };
+      };
+    const video = await execute({ question: "q", brief: "b", specialty: " Video " });
+    const videoText = video.content[0]!.text;
+    assert.match(videoText, /example\/first/);
+    assert.doesNotMatch(videoText, /example\/second/);
+    assert.equal(video.details.advisorConsultation.summary, "complete");
+    assert.deepEqual(
+      video.details.advisorConsultation.slots.map((slot) => slot.slot),
+      [0],
+    );
+    assert.equal(video.details.advisorConsultation.slots[0]!.model, "example/first");
+
+    const requests = run.bus.requests.length;
+    const none = await execute({ question: "q", brief: "b", specialty: "audio" });
+    assert.match(none.content[0]!.text, /specialty "audio"/);
+    assert.match(none.content[0]!.text, /without specialty/);
+    assert.equal(none.details.advisorConsultation.summary, "not-run");
+    assert.equal(run.bus.requests.length, requests);
+
+    await run.newTask();
+    const all = await execute({ question: "q", brief: "b" });
+    assert.match(all.content[0]!.text, /Consultation complete: 2 of 2 advisors answered/);
+  } finally {
+    await run.close();
+  }
+});
+
+test("role checkpoint accepts a directed subset of configured Advisors as an answer", async () => {
+  const run = await harness({ ...base, advisors: [first, second] }, models, 10_000, {
+    activeTools: ["subagent", "consult_advisor"],
+    mainProcess: true,
+  });
+  try {
+    const sidecar = run.path.replace(/\.json$/, ".advisor-specialties.json");
+    await writeFile(
+      sidecar,
+      `${JSON.stringify({ schemaVersion: 1, specialties: [["video"], ["writing"]] })}
+`,
+      "utf8",
+    );
+    await run.command("advisor level guard");
+    await run.command("advisor launch role");
+    await run.newTask();
+    for (let index = 1; index < GATE_HOLD_CHANGES; index += 1)
+      assert.equal(await gatedEdit(run, `subset-edit-${index}`), undefined);
+    const held = await gatedEdit(run, "subset-held");
+    assert.equal(held?.block, true);
+    assert.match(held?.reason ?? "", /Consult the valid Advisors that cover the question/);
+    assert.doesNotMatch(held?.reason ?? "", /Consult all Advisors in one parallel call/);
+
+    const redirect = await run.tools
+      .get("consult_advisor")!
+      .execute("redirect", { specialty: "video" } as never, undefined, undefined, run.ctx as never);
+    const redirectText = (redirect as { content: Array<{ text: string }> }).content[0]!.text;
+    assert.match(redirectText, /Advisor 1 \(pi-delegation-policy\.advisor\)/);
+    assert.doesNotMatch(redirectText, /Advisor 2 \(/);
+
+    const input = {
+      async: false,
+      tasks: [{ agent: ADVISOR_AGENT_NAME, task: "q", model: "example/first:high" }],
+    };
+    assert.equal(
+      await run.hook("tool_call", { toolCallId: "subset-consult", toolName: "subagent", input }),
+      undefined,
+    );
+    await run.hook("tool_result", {
+      toolCallId: "subset-consult",
+      toolName: "subagent",
+      input: {},
+      isError: false,
+      content: [{ type: "text", text: "the Advisor answered" }],
+      details: { results: [{ exitCode: 0, finalOutput: "the Advisor answered" }] },
+    });
+    assert.equal(await gatedEdit(run, "subset-after-answer"), undefined);
+  } finally {
+    await run.close();
+  }
+});

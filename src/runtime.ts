@@ -62,6 +62,12 @@ import {
   type AdvisorFilters,
 } from "./advisor-filter-mode.ts";
 import {
+  advisorSpecialtiesAt,
+  advisorSpecialtiesDiagnostic,
+  readAdvisorSpecialties,
+  type AdvisorSpecialties,
+} from "./advisor-specialties.ts";
+import {
   guardModeDiagnostic,
   readGuardMode,
   type GuardMode,
@@ -119,6 +125,7 @@ export type SidecarFiles = {
   videoRole: VideoRoleSetting;
   advisorRead: boolean[];
   advisorFilters: boolean[];
+  advisorSpecialties: AdvisorSpecialties;
   guardMode: GuardMode;
   launchCorrection: LaunchCorrectionMode;
   imageReadRouting: ImageReadRoutingMode;
@@ -154,6 +161,10 @@ export type RuntimeState = {
   advisorRead?: AdvisorRead;
   /** One flag per Advisor slot: whether the user flagged that Advisor's model with a content filter. */
   advisorFilters?: AdvisorFilters;
+  /** One tag list per Advisor slot: which specialties each Advisor covers. */
+  advisorSpecialties?: AdvisorSpecialties;
+  /** The specialties sidecar was unreadable or invalid and was left in place. */
+  advisorSpecialtiesInvalid?: boolean;
   diagnostics: ConfigDiagnostic[];
   modelStatuses: Map<ModelConfigKey, ModelStatus>;
   runtimeErrors: string[];
@@ -486,6 +497,7 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
   const videoRoleFile = await readVideoRole(path);
   const advisorReading = await readAdvisorRead(path);
   const advisorFilterFile = await readAdvisorFilters(path);
+  const advisorSpecialtiesFile = await readAdvisorSpecialties(path);
   const guard = await readGuardMode(path);
   const restored = restoreSessionStateWithDiagnostics(branch);
   // A branch value wins over the file it shadows, so every reader below sees the effective answer:
@@ -543,12 +555,15 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
       videoRole: videoRoleFile.setting,
       advisorRead: advisorReading.read,
       advisorFilters: advisorFilterFile.filters,
+      advisorSpecialties: advisorSpecialtiesFile.specialties,
       guardMode: guard.mode,
       launchCorrection: correction.mode,
       imageReadRouting: imageReadRouting.mode,
     },
     advisorRead,
     advisorFilters,
+    advisorSpecialties: advisorSpecialtiesFile.specialties,
+    advisorSpecialtiesInvalid: advisorSpecialtiesFile.invalid,
     diagnostics: [
       ...loaded.diagnostics,
       ...roleFiles.diagnostics,
@@ -560,6 +575,9 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
         : []),
       ...(advisorFilterDiagnostic(advisorFilterFile.invalid)
         ? [advisorFilterDiagnostic(advisorFilterFile.invalid)!]
+        : []),
+      ...(advisorSpecialtiesDiagnostic(advisorSpecialtiesFile.invalid)
+        ? [advisorSpecialtiesDiagnostic(advisorSpecialtiesFile.invalid)!]
         : []),
       ...(guardModeDiagnostic(guard.invalid) ? [guardModeDiagnostic(guard.invalid)!] : []),
       ...restored.diagnostics,
@@ -611,6 +629,7 @@ const SIDE_SETTING_SCOPES: ReadonlySet<string> = new Set([
   "advisor-extension",
   "advisor-read",
   "advisor-filters",
+  "advisor-specialties",
   "launch-correction",
   "image-read-routing",
   "advisor-reminder",
@@ -897,6 +916,16 @@ export function validAdvisors(
   return status?.kind === "available" && !state.advisorErrors?.length && state.effective.advisors[0]
     ? [{ index: 0, setting: state.effective.advisors[0], model: status.model }]
     : [];
+}
+
+/** Tags configured for one Advisor slot, empty when none. */
+export function advisorSpecialtiesFor(state: RuntimeState, slot: number): readonly string[] {
+  return advisorSpecialtiesAt(state.advisorSpecialties, slot);
+}
+
+/** True when at least one valid Advisor slot lists a specialty. */
+export function hasActiveAdvisorSpecialties(state: RuntimeState): boolean {
+  return validAdvisors(state).some(({ index }) => advisorSpecialtiesFor(state, index).length > 0);
 }
 
 /**

@@ -239,10 +239,11 @@ export function consultInstruction(
   manualContext = false,
   advisors: readonly string[] = [],
   foreground = false,
+  specialties = false,
 ): string {
   const toolPath = manualContext ? CONSULT_PATH.toolManual : CONSULT_PATH.tool;
   const rolePath = foreground ? CONSULT_PATH.roleForeground : CONSULT_PATH.role;
-  return `${consultSentence(launcher, advisors)}${launcher === "role" ? rolePath : toolPath}`;
+  return `${consultSentence(launcher, advisors, specialties)}${launcher === "role" ? rolePath : toolPath}`;
 }
 
 /**
@@ -258,10 +259,11 @@ export function gateMessage(
   wayOutBroken = false,
   advisors: readonly string[] = [],
   foreground = false,
+  specialties = false,
 ): string {
   const message = [
     ...PREFIX,
-    consultInstruction(launcher, manualContext, advisors, foreground),
+    consultInstruction(launcher, manualContext, advisors, foreground, specialties),
     AFTER,
   ];
   if (wayOutBroken) message.push(WAY_OUT_BROKEN);
@@ -348,6 +350,8 @@ export class AdvisorGate {
     advisors?: readonly string[];
     /** The session hears no background completion, so the refusal asks for the foreground launch. */
     foreground?: boolean;
+    /** At least one valid Advisor lists a specialty, so the instruction selects the matching ones. */
+    specialties?: boolean;
   }): GateDecision {
     if (!this.open || !input.changes) return { action: "pass", reason: "quiet" };
     // A `??` task at a level that holds nothing by count is free once its consultation arrived.
@@ -365,6 +369,7 @@ export class AdvisorGate {
           this.wayOutBroken,
           input.advisors ?? [],
           input.foreground ?? false,
+          input.specialties ?? false,
         ),
       };
     }

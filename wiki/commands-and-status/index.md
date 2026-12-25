@@ -35,6 +35,7 @@ available. The editor requires TUI mode, while these arguments also work in othe
 | `/delegate visual-design 2\|3 PROVIDER/MODEL`                          | Set Visual Design entry 2 or 3; `remove` clears it.                       |
 | `/delegate writing [2\|3] PROVIDER/MODEL`                              | Set a Writing entry; `remove` clears it.                                  |
 | `/delegate video [2\|3] PROVIDER/MODEL`                                | Set a Video entry; `remove` clears it.                                    |
+| `/delegate advisor specialty 1\|2\|3\|4 TAG[,TAG]\|none`               | Set or clear one Advisor's specialties.                                   |
 
 **Vision, 3D Design and Video.** Each command below changes global defaults except a bare role name, which shows its effective settings. Replace the example references with models in your registry.
 
@@ -68,6 +69,7 @@ Advisor configuration also works without the panel:
 /delegate advisor 1|2|3|4 model PROVIDER/MODEL
 /delegate advisor 1|2|3|4 model remove
 /delegate advisor 1|2|3|4 model inherit
+/delegate advisor specialty 1|2|3|4 TAG[,TAG]|none
 ```
 
 Configure entries in order from 1 to 4, without gaps. Removing entry 1
@@ -290,7 +292,15 @@ rules, and the retention.
 
 Status adds `advisor-launch=`, `advisor-level=`, `advisor-context=`, `main-model=` and one
 `advisor-N=` token per entry, with its profile, whether that profile reads, its `filter=cyber|off`
-flag and its source. In tool mode policy text asks for this tool, not the generic subagent launcher,
+flag and its source. When a slot has tags, its `advisor-N=` line also carries
+`specialties=tag1,tag2`; slots without tags add nothing, and `/delegate advisor specialty N TAG|none`
+sets or clears one slot directly. `consult_advisor` accepts optional `specialty` to launch only the
+valid Advisors that list it; a specialty no valid Advisor lists launches nobody and returns a
+not-run result asking for a call without `specialty`. In `role` launch the policy lists the tags,
+directs a covered question to the valid Advisors that list it, and leaves general or uncovered
+questions on all valid Advisors. A tool-launched Advisor runs a tool-free profile, so a tool
+specialist cannot inspect frames or files itself. With no tags, policy and status stay identical to
+`0.44.2`, and an older version ignores `delegation-policy.advisor-specialties.json`. In tool mode policy text asks for this tool, not the generic subagent launcher,
 whatever the session uses. See [privacy](/limits-and-privacy/#local-content-free-log) for the local metadata log.
 
 ## 6. Use ContextShunt safely

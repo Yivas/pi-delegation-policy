@@ -89,7 +89,14 @@ Validation is reported per axis: an enabled Advisor that is unusable produces `A
 only consultation, while `A:PART` means only some entries are valid and usable. Invalid delegation
 settings do not suppress a valid enabled Advisor. [Configuration](/configuration/#errors-by-axis)
 lists the per-axis cases, and [limits and privacy](/limits-and-privacy/#advisor-role) states what
-each turn sends and retains.
+each turn sends and retains. To target an Advisor by subject, list tags such as `video` or `vision`
+with `/delegate advisor specialty N TAG[,TAG]` (or `none` to clear them) in
+`delegation-policy.advisor-specialties.json`. The policy names the tags and directs a covered
+question to the valid Advisors that list it; a general or uncovered question still consults all
+valid Advisors. `consult_advisor` accepts optional `specialty` for the same selection, and `/delegate status`
+adds `specialties=` only when a slot has tags. Without tags, policy, status and consultations stay
+unchanged, and returning to `0.44.2` ignores the sidecar while preserving every other setting. The
+tool launch profile has no tools, so a tool-launched specialist cannot inspect frames or files.
 
 ## 5. Turn on ContextShunt only when needed
 
@@ -109,6 +116,9 @@ the reader contract, and what one request sends.
   ContextShunt configuration.
 - Advisor settings go to the `delegation-policy.advisor.json` companion next to it, and the main file
   never carries an Advisor mode.
+- Advisor specialties go to `delegation-policy.advisor-specialties.json` (version 1), one list of up
+  to eight tags per slot; older versions ignore the file and keep their settings when returning to
+  `0.44.2`.
 - Advisors 2 and 3 and launch mode live in `delegation-policy.advisor-extension.json`.
 - Image read routing lives in `delegation-policy.image-read-routing.json` together with its schema
   version and mode.

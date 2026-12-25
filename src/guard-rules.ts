@@ -149,6 +149,7 @@ type GuardRefusalOptions = {
   advisors?: readonly string[];
   wayOutBroken?: boolean;
   foreground?: boolean;
+  specialties?: boolean;
 };
 
 /**
@@ -166,6 +167,7 @@ export function guardMessage(match: GuardMatch, options: GuardRefusalOptions): s
       options.manualContext ?? false,
       options.advisors ?? [],
       options.foreground ?? false,
+      options.specialties ?? false,
     ),
     match.unreadable === true
       ? match.noLine === true

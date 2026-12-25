@@ -474,6 +474,10 @@ test("Advisor commands and request hooks independently update and remove the own
       "advisor 2 model",
       "advisor 3 model",
       "advisor 4 model",
+      "advisor specialty 1",
+      "advisor specialty 2",
+      "advisor specialty 3",
+      "advisor specialty 4",
     ],
   );
   assert.deepEqual(parseCommand("advisor level strict"), {

@@ -2,7 +2,9 @@ import { consultSentence } from "./advisor-consult.ts";
 import { ADVISOR_AGENT_NAME, advisorProfile, isReadingAdvisorProfile } from "./advisor-executor.ts";
 import {
   advisorAgentNameFor,
+  advisorSpecialtiesFor,
   enabledOrdinaryRoles,
+  hasActiveAdvisorSpecialties,
   hasRuntimeError,
   hasAdvisorError,
   isAdvertisedOptionalEntry,
@@ -256,15 +258,36 @@ function advisorFlagsLine(state: RuntimeState): string {
 }
 
 /**
+ * The specialties and how to use them, present only when a valid Advisor lists one. Without tags
+ * the line is empty so the block stays byte-identical to the policy that predates specialties.
+ */
+function advisorSpecialtiesLine(state: RuntimeState): string {
+  const advisors = validAdvisors(state);
+  const labelled = advisors.filter(({ index }) => advisorSpecialtiesFor(state, index).length > 0);
+  if (!labelled.length) return "";
+  const count = state.effective.advisors.length;
+  const listed = labelled
+    .map(
+      ({ index }) =>
+        `${advisorLabel(count, index)} = ${advisorSpecialtiesFor(state, index).join(", ")}`,
+    )
+    .join(". ");
+  return `\nAdvisor specialties: ${listed}. When the question falls entirely within a listed specialty, consult only the valid Advisors that list it; when no valid Advisor lists it or the consultation is general, consult all valid Advisors.`;
+}
+
+/**
  * The tool branch differs by who writes the context. In the default composed mode the host sends it
  * and the call needs no arguments; in manual mode the agent still writes the brief, so the block
  * keeps asking for one exactly as it did before the composed mode existed.
  */
-function toolConsultationPolicy(contextMode: AdvisorContextMode | undefined): string {
+function toolConsultationPolicy(
+  contextMode: AdvisorContextMode | undefined,
+  specialties = false,
+): string {
   if (contextMode === "manual") {
-    return `${consultSentence("tool")} Pass the same question for every enabled valid advisor: it launches the packaged profiles with their exact configured models and supported thinking, never an ambient default, in parallel in the background; do not use the generic subagent tool for Advisor. Supply brief for a first consultation: objective and constraints, relevant facts, options and proposal, uncertainty. On a later call in the same task it continues each Advisor's thread instead of relaunching: pass the new question and evidence for what changed, never a run id, an output path, a model or a profile. Every consultation runs in fresh context: this tool sends the question and brief and never this conversation, and the launch check refuses any call that asks to fork the session for an Advisor. Continuity covers one operative task, from a prompt you start to the point it settles; a new prompt, a branch move or a configuration change starts a new thread.`;
+    return `${consultSentence("tool", [], specialties)} Pass the same question for every enabled valid advisor${specialties ? " (pass specialty to select only the valid Advisors that list it, or omit it for all of them)" : ""}: it launches the packaged profiles with their exact configured models and supported thinking, never an ambient default, in parallel in the background; do not use the generic subagent tool for Advisor. Supply brief for a first consultation: objective and constraints, relevant facts, options and proposal, uncertainty. On a later call in the same task it continues each Advisor's thread instead of relaunching: pass the new question and evidence for what changed, never a run id, an output path, a model or a profile. Every consultation runs in fresh context: this tool sends the question and brief and never this conversation, and the launch check refuses any call that asks to fork the session for an Advisor. Continuity covers one operative task, from a prompt you start to the point it settles; a new prompt, a branch move or a configuration change starts a new thread.`;
   }
-  return `${consultSentence("tool")} Pass no arguments for all enabled valid advisors: it launches the packaged profiles with their exact configured models and supported thinking, never an ambient default, in parallel in the background; do not use the generic subagent tool for Advisor. The host sends them the user's request, your latest messages in this task, the files you touched and the change you are about to make; optionally pass question for something specific and evidence for facts the host cannot see, such as an error message. A later call in the same task continues each Advisor's thread and sends only what changed; it never sends this conversation or command output, and the launch check refuses any call that asks to fork the session for an Advisor. Continuity covers one operative task, from a prompt you start to the point it settles; a new prompt, a branch move or a configuration change starts a new thread.`;
+  return `${consultSentence("tool", [], specialties)} Pass no arguments for all enabled valid advisors${specialties ? ", or pass specialty to select only the valid Advisors that list it" : ""}: it launches the packaged profiles with their exact configured models and supported thinking, never an ambient default, in parallel in the background; do not use the generic subagent tool for Advisor. The host sends them the user's request, your latest messages in this task, the files you touched and the change you are about to make; optionally pass question for something specific and evidence for facts the host cannot see, such as an error message. A later call in the same task continues each Advisor's thread and sends only what changed; it never sends this conversation or command output, and the launch check refuses any call that asks to fork the session for an Advisor. Continuity covers one operative task, from a prompt you start to the point it settles; a new prompt, a branch move or a configuration change starts a new thread.`;
 }
 
 /**
@@ -275,13 +298,14 @@ function roleConsultationPolicy(
   advisors: readonly string[],
   profileStated: boolean,
   foreground: boolean,
+  specialties = false,
 ): string {
   const profile = profileStated
     ? "using the exact packaged agent profile specified in each Advisor role line; never substitute the ordinary Advisor profile for a provider-dependent one —"
     : 'using agent "pi-delegation-policy.advisor" exactly — never a host agent or alias named "advisor" or "oracle" —';
   if (foreground)
-    return `${consultSentence("role", advisors)} Launch them with the host's subagent tool ${profile} with its exact model and a supported thinking level from its role line, never an ambient default, in the foreground, with async: false: this session hears no completion for a background run, so the answer has to arrive inside that call, and that answer is the report this policy waits for. Continuity ends for this session: each consultation is a launch of its own, and a run id from an earlier task is not something you can resume or read here. Keep model, profile and permissions as they are, and never pass an output path.`;
-  return `${consultSentence("role", advisors)} Launch them with the host's subagent tool ${profile} with its exact model and a supported thinking level from its role line, never an ambient default, in the background: a detached launch returns a run id and the host reports the answer when the run ends, which is the report this policy waits for. Keep each returned run id and continue a thread with the same tool's resume action, passing that id, the new question and evidence, and output with outputMode file-only; read that file for the answer and never change model, profile or permissions on a resume.`;
+    return `${consultSentence("role", advisors, specialties)} Launch them with the host's subagent tool ${profile} with its exact model and a supported thinking level from its role line, never an ambient default, in the foreground, with async: false: this session hears no completion for a background run, so the answer has to arrive inside that call, and that answer is the report this policy waits for. Continuity ends for this session: each consultation is a launch of its own, and a run id from an earlier task is not something you can resume or read here. Keep model, profile and permissions as they are, and never pass an output path.`;
+  return `${consultSentence("role", advisors, specialties)} Launch them with the host's subagent tool ${profile} with its exact model and a supported thinking level from its role line, never an ambient default, in the background: a detached launch returns a run id and the host reports the answer when the run ends, which is the report this policy waits for. Keep each returned run id and continue a thread with the same tool's resume action, passing that id, the new question and evidence, and output with outputMode file-only; read that file for the answer and never change model, profile or permissions on a resume.`;
 }
 
 /**
@@ -299,6 +323,7 @@ function advisorPolicy(
   contextMode: AdvisorContextMode | undefined,
   profileStated = false,
   foreground = false,
+  specialties = false,
 ): string {
   return `Consulting is part of this policy, not delegated execution; the Advisor never implements or runs tool-dependent checks, and direct-work guidance does not rule it out.
 - If you are about to make the first change of a task that involves a decision (which approach, what the root cause is, how far the change should reach), consult first.
@@ -308,8 +333,8 @@ function advisorPolicy(
 
 ${
   launch === "tool"
-    ? toolConsultationPolicy(contextMode)
-    : roleConsultationPolicy(advisors, profileStated, foreground)
+    ? toolConsultationPolicy(contextMode, specialties)
+    : roleConsultationPolicy(advisors, profileStated, foreground, specialties)
 }
 
 ${launch === "role" ? ADVISOR_CONTEXT_GUIDANCE : ""}
@@ -499,18 +524,21 @@ export function buildPolicyPreview(
  * Each valid slot needs its own consultation even when several slots use the same profile.
  * Keep the original position if another Advisor is unavailable.
  */
-export function advisorConsultNames(state: RuntimeState): string[] {
+export function advisorConsultNames(state: RuntimeState, selected?: readonly number[]): string[] {
   const count = state.effective.advisors.length;
-  return validAdvisors(state).map(({ setting, index }) => {
-    const profile = advisorAgentNameFor(state, setting, index);
-    return count === 1 ? profile : `${advisorLabel(count, index)} (${profile})`;
-  });
+  return validAdvisors(state)
+    .filter(({ index }) => selected === undefined || selected.includes(index))
+    .map(({ setting, index }) => {
+      const profile = advisorAgentNameFor(state, setting, index);
+      return count === 1 ? profile : `${advisorLabel(count, index)} (${profile})`;
+    });
 }
 
 /** Shared with role-mode tool redirection so launch models and thinking stay identical. */
-export function advisorRoleLines(state: RuntimeState): string {
+export function advisorRoleLines(state: RuntimeState, selected?: readonly number[]): string {
   const { effective } = state;
   return validAdvisors(state)
+    .filter(({ index }) => selected === undefined || selected.includes(index))
     .map(({ index, setting }) => {
       // Advisor thinking is never configured, so the main agent always chooses it per run.
       const thinking: RoleThinking = { kind: "unset" };
@@ -561,6 +589,8 @@ export function buildDelegationPolicy(
   const advisorEnabled = isAdvisorEnabled(effective) && !hasAdvisorError(state);
   const advisors = advisorEnabled ? validAdvisors(state) : [];
   const advisorRoleLine = advisorEnabled ? advisorRoleLines(state) : "";
+  const specialtiesLine = advisorEnabled ? advisorSpecialtiesLine(state) : "";
+  const specialtiesActive = advisorEnabled && hasActiveAdvisorSpecialties(state);
   const advisorSection = advisorEnabled
     ? `\n\nAdvisor consultation:\n${advisorPolicy(
         effective.advisorLaunch,
@@ -570,6 +600,7 @@ export function buildDelegationPolicy(
           ({ setting, index }) => advisorAgentNameFor(state, setting, index) !== ADVISOR_AGENT_NAME,
         ),
         options.foregroundConsult === true,
+        specialtiesActive,
       )}`
     : "";
   const flagsLine = advisorEnabled ? advisorFlagsLine(state) : "";
@@ -582,7 +613,7 @@ export function buildDelegationPolicy(
     return `<delegation_policy>
 <!-- pi-delegation-policy:owned -->
 Purpose
-Delegation intensity: ${effective.intensity}${hasRuntimeError(state) ? " (unavailable)" : ""}. Advisor: on. Only consultation guidance is active: this policy requests no execution delegation, optional role selection, or ContextShunt. Keep execution with the main agent unless other applicable instructions require otherwise. Host permissions and user restrictions still apply.${flagsLine}${advisorSection}
+Delegation intensity: ${effective.intensity}${hasRuntimeError(state) ? " (unavailable)" : ""}. Advisor: on. Only consultation guidance is active: this policy requests no execution delegation, optional role selection, or ContextShunt. Keep execution with the main agent unless other applicable instructions require otherwise. Host permissions and user restrictions still apply.${flagsLine}${specialtiesLine}${advisorSection}
 
 Roles:${advisorRoleLine}
 
@@ -712,7 +743,7 @@ ${advisorOnlyLimits(advisorTool)} ${LIMITS_RETENTION}
   return `<delegation_policy>
 <!-- pi-delegation-policy:owned -->
 Purpose
-${PURPOSE}${flagsLine}
+${PURPOSE}${flagsLine}${specialtiesLine}
 
 Do it yourself?
 Intensity: ${effective.intensity}. ${intensityPolicy}${orchestrator ? "" : ` ${TINY_EDIT}`}${ownership} ${restrictions}${advisorSection}
