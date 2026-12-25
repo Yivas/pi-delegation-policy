@@ -60,6 +60,7 @@ export function isAnthropicAdvisorProfile(agent: string): boolean {
 export const KNOWN_TOOL_SURFACE = [
   {
     provider: "antigravity-acp",
+    providers: ["antigravity-acp", "antigravity-acp-cli"] as readonly string[],
     package: "pi-antigravity-acp-provider",
     tool: "antigravity_acp_permission",
     executionAgent: "pi-delegation-policy.execution-antigravity-acp",
@@ -101,7 +102,7 @@ export const REVIEWED_PACKAGE = KNOWN_TOOL_SURFACE[0];
 
 /** The reviewed package that serves a provider id, or undefined when this release has none. */
 export function reviewedPackageFor(provider: string): ReviewedPackage | undefined {
-  return KNOWN_TOOL_SURFACE.find((entry) => entry.provider === provider);
+  return KNOWN_TOOL_SURFACE.find((entry) => entry.providers.includes(provider));
 }
 
 /**

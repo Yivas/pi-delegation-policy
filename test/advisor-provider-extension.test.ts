@@ -8,6 +8,7 @@ import {
   PACKAGED_PROFILES,
   REVIEWED_PACKAGE,
   isPackagedAdmission,
+  reviewedPackageFor,
 } from "../src/advisor-provider-extension.ts";
 import { advisorAgentName } from "../src/advisor-executor.ts";
 import { getGlobalConfigPath } from "../src/config.ts";
@@ -477,6 +478,8 @@ test("the packaged profiles name the installed sibling, by the path the host res
   // A static profile names one package, so the reviewed exception has to stay a single one.
   assert.equal(KNOWN_TOOL_SURFACE.length, 1);
   assert.equal(KNOWN_TOOL_SURFACE[0].provider, "antigravity-acp");
+  assert.deepEqual(KNOWN_TOOL_SURFACE[0].providers, ["antigravity-acp", "antigravity-acp-cli"]);
+  assert.equal(reviewedPackageFor("antigravity-acp-cli"), REVIEWED_PACKAGE);
   assert.equal(
     KNOWN_TOOL_SURFACE[0].executionAgent,
     "pi-delegation-policy.execution-antigravity-acp",

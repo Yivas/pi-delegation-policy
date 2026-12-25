@@ -840,7 +840,10 @@ function resolveProviderProfiles(ctx: ExtensionContext, state: RuntimeState): vo
     });
     if (located.ok) continue;
     const roles = [...MODEL_ROLES, ...LAUNCH_ENTRY_KEYS]
-      .filter((key) => state.effective[key]?.provider === reviewed.provider)
+      .filter((key) => {
+        const provider = state.effective[key]?.provider;
+        return provider !== undefined && reviewed.providers.includes(provider);
+      })
       .map((key) => ROLE_LABELS[key]);
     if (roles.length)
       (state.roleWarnings ??= []).push(

@@ -719,9 +719,10 @@ any other. The packaged profiles below are still shipped for a setup that restri
 load (`subagents.defaultExtensions`): name one explicitly and it loads its package on its own. The
 table is code: provider, package, the one tool the review details, and the profile.
 
-| provider          | package                       | tool                         | writing profile                                  | read-only profile                             |
-| ----------------- | ----------------------------- | ---------------------------- | ------------------------------------------------ | --------------------------------------------- |
-| `antigravity-acp` | `pi-antigravity-acp-provider` | `antigravity_acp_permission` | `pi-delegation-policy.execution-antigravity-acp` | `pi-delegation-policy.reader-antigravity-acp` |
+| provider              | package                       | tool                         | writing profile                                  | read-only profile                             |
+| --------------------- | ----------------------------- | ---------------------------- | ------------------------------------------------ | --------------------------------------------- |
+| `antigravity-acp`     | `pi-antigravity-acp-provider` | `antigravity_acp_permission` | `pi-delegation-policy.execution-antigravity-acp` | `pi-delegation-policy.reader-antigravity-acp` |
+| `antigravity-acp-cli` | `pi-antigravity-acp-provider` | `antigravity_acp_permission` | `pi-delegation-policy.execution-antigravity-acp` | `pi-delegation-policy.reader-antigravity-acp` |
 
 The writing profile carries the `worker` tool set (`read`, `grep`, `find`, `ls`, `bash`, `edit`,
 `write`, `contact_supervisor`) and `acceptanceRole: writer`. The read-only profile carries the

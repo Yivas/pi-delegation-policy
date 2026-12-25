@@ -948,6 +948,17 @@ function providerState(overrides: Partial<RuntimeState> = {}): RuntimeState {
   return { ...current, ...overrides };
 }
 
+function cliProviderState(): RuntimeState {
+  const cliModel = { provider: "antigravity-acp-cli", model: "reviewed-model" };
+  const current = state({ small: cliModel });
+  current.modelStatuses.set("small", { kind: "available", model: model(cliModel) as never });
+  current.extensionProviders = [cliModel.provider];
+  current.cwd = process.cwd();
+  current.packageRoot = PROVIDER_PLUGIN_ROOT;
+  current.advisorCwd = ADVISOR_NEUTRAL_DIR;
+  return current;
+}
+
 const extensionCall = () => ({
   agent: "worker",
   task: "t",
@@ -1096,6 +1107,14 @@ test("a packaged profile named with another provider is refused, and its own pro
     assert.equal(check.refusal, undefined, agent);
     assert.deepEqual(check.corrections, [], agent);
     assert.equal(accepted.agent, agent, agent);
+  }
+  // The same reviewed package registers the native CLI provider id in 0.1.27; its packaged profiles
+  // load the same sibling and accept that id without rewriting anything.
+  for (const agent of [EXECUTION_AGENT, READER_AGENT]) {
+    const accepted = { agent, task: "t", model: "antigravity-acp-cli/reviewed-model:high" };
+    const check = inspectSubagentLaunch(accepted, cliProviderState());
+    assert.equal(check.refusal, undefined, agent);
+    assert.deepEqual(check.corrections, [], agent);
   }
 });
 

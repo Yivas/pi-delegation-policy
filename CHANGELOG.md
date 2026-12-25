@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Recognize the native CLI provider id `antigravity-acp-cli` as part of the reviewed `pi-antigravity-acp-provider` package, so its packaged profiles and Advisors resolve through the dedicated provider-extension profiles.
+
 ## 0.45.0 - 2026-12-25
 
 ### Added
