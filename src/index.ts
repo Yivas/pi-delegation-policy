@@ -2488,7 +2488,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
             ? "in the foreground with async: false, because this session hears no completion for a background run"
             : "in the background";
           return notRun(
-            `Not an error: Advisor launch is "role", so this tool does not launch Advisors; do not call this tool again while Advisor launch is "role". ${consultSentence("role", advisorConsultNames(state, selected), hasActiveAdvisorSpecialties(state) || specialty !== undefined)} Launch them with the host subagent tool "${subagentTool}", using each exact agent profile and model below, ${form}, as the delegation policy describes. Replace LEVEL with a supported thinking level chosen per run.\n${advisorRoleLines(state, selected)}`,
+            `Not an error: Advisor launch is "role", so this tool does not launch Advisors; do not call this tool again while Advisor launch is "role". ${consultSentence("role", advisorConsultNames(state, selected), hasActiveAdvisorSpecialties(state), specialty)} Launch them with the host subagent tool "${subagentTool}", using each exact agent profile and model below, ${form}, as the delegation policy describes. Replace LEVEL with a supported thinking level chosen per run.\n${advisorRoleLines(state, selected)}`,
           );
         }
         if (advisorExecutor.busy) return notRun(advisorContinuityText("busy"));

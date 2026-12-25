@@ -5147,6 +5147,7 @@ test("advisor specialty commands write the sidecar and status reports tags only 
       "advisor specialty 1 bad_tag",
       "advisor specialty 5 video",
       "advisor specialty 1 video,video",
+      "advisor specialty 1 none,video",
     ]) {
       await run.command(input);
       assert.match(run.notifications.at(-1)?.message ?? "", /Usage: \/delegate/);
@@ -5168,13 +5169,18 @@ test("advisor specialty commands refuse an invalid sidecar without overwriting i
   const run = await harness({ ...base, advisors: [first, second] });
   try {
     const sidecar = run.path.replace(/\.json$/, ".advisor-specialties.json");
-    await writeFile(sidecar, "{ broken", "utf8");
-    await run.command("advisor specialty 1 video");
-    assert.match(
-      run.notifications.at(-1)?.message ?? "",
-      /Fix delegation-policy\.advisor-specialties\.json/,
-    );
-    assert.equal(await readFile(sidecar, "utf8"), "{ broken");
+    for (const bytes of [
+      "{ broken",
+      `${JSON.stringify({ schemaVersion: 1, specialties: [["none"]] })}\n`,
+    ]) {
+      await writeFile(sidecar, bytes, "utf8");
+      await run.command("advisor specialty 1 video");
+      assert.match(
+        run.notifications.at(-1)?.message ?? "",
+        /Fix delegation-policy\.advisor-specialties\.json/,
+      );
+      assert.equal(await readFile(sidecar, "utf8"), bytes);
+    }
   } finally {
     await run.close();
   }
@@ -5263,6 +5269,13 @@ test("role checkpoint accepts a directed subset of configured Advisors as an ans
     const redirectText = (redirect as { content: Array<{ text: string }> }).content[0]!.text;
     assert.match(redirectText, /Advisor 1 \(pi-delegation-policy\.advisor\)/);
     assert.doesNotMatch(redirectText, /Advisor 2 \(/);
+    assert.match(
+      redirectText,
+      /Consult the valid Advisors that list the specialty "video" in one parallel call: Advisor 1 \(pi-delegation-policy\.advisor\)\./,
+    );
+    assert.doesNotMatch(redirectText, /otherwise consult all valid Advisors/);
+    assert.doesNotMatch(redirectText, /When the question falls entirely within a listed specialty/);
+    assert.doesNotMatch(redirectText, /required for each consultation/);
 
     const input = {
       async: false,

@@ -13,10 +13,19 @@ export function consultSentence(
   launcher: ConsultLauncher,
   advisors: readonly string[] = [],
   specialties = false,
+  selectedSpecialty?: string,
 ): string {
   if (launcher === "tool") {
     if (!specialties) return "Call consult_advisor once; it asks all Advisors.";
     return "Call consult_advisor once; pass specialty to consult only the valid Advisors that list it, or omit it to consult all valid Advisors.";
+  }
+  if (selectedSpecialty !== undefined) {
+    const label = `Consult the valid Advisors that list the specialty "${selectedSpecialty}" in one parallel call`;
+    if (advisors.length === 0) return `${label}.`;
+    const roster = `${label}: ${advisors.join(", ")}.`;
+    return advisors.length === 1
+      ? roster
+      : `${roster} Include each slot once, even when slots share a profile. Use each slot's own model.`;
   }
   if (!specialties) {
     if (advisors.length === 0) return "Consult all Advisors in one parallel call.";

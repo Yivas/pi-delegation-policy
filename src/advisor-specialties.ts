@@ -30,9 +30,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** One valid tag, or undefined when the value does not match the closed identifier shape. */
+/**
+ * One valid tag, or undefined when the value does not match the closed identifier shape or is the
+ * reserved `none`.
+ */
 export function parseAdvisorSpecialtyTag(value: unknown): string | undefined {
-  return typeof value === "string" && ADVISOR_SPECIALTY_PATTERN.test(value) ? value : undefined;
+  return typeof value === "string" && value !== "none" && ADVISOR_SPECIALTY_PATTERN.test(value)
+    ? value
+    : undefined;
 }
 
 /** One slot's list: at most eight unique tags, in any order. */

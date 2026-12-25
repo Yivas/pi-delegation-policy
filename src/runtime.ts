@@ -125,7 +125,6 @@ export type SidecarFiles = {
   videoRole: VideoRoleSetting;
   advisorRead: boolean[];
   advisorFilters: boolean[];
-  advisorSpecialties: AdvisorSpecialties;
   guardMode: GuardMode;
   launchCorrection: LaunchCorrectionMode;
   imageReadRouting: ImageReadRoutingMode;
@@ -163,8 +162,6 @@ export type RuntimeState = {
   advisorFilters?: AdvisorFilters;
   /** One tag list per Advisor slot: which specialties each Advisor covers. */
   advisorSpecialties?: AdvisorSpecialties;
-  /** The specialties sidecar was unreadable or invalid and was left in place. */
-  advisorSpecialtiesInvalid?: boolean;
   diagnostics: ConfigDiagnostic[];
   modelStatuses: Map<ModelConfigKey, ModelStatus>;
   runtimeErrors: string[];
@@ -555,7 +552,6 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
       videoRole: videoRoleFile.setting,
       advisorRead: advisorReading.read,
       advisorFilters: advisorFilterFile.filters,
-      advisorSpecialties: advisorSpecialtiesFile.specialties,
       guardMode: guard.mode,
       launchCorrection: correction.mode,
       imageReadRouting: imageReadRouting.mode,
@@ -563,7 +559,6 @@ export async function loadRuntime(ctx: ExtensionContext): Promise<RuntimeState> 
     advisorRead,
     advisorFilters,
     advisorSpecialties: advisorSpecialtiesFile.specialties,
-    advisorSpecialtiesInvalid: advisorSpecialtiesFile.invalid,
     diagnostics: [
       ...loaded.diagnostics,
       ...roleFiles.diagnostics,

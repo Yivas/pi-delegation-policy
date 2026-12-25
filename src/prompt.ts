@@ -537,12 +537,16 @@ export function advisorConsultNames(state: RuntimeState, selected?: readonly num
 /** Shared with role-mode tool redirection so launch models and thinking stay identical. */
 export function advisorRoleLines(state: RuntimeState, selected?: readonly number[]): string {
   const { effective } = state;
+  const specialties = hasActiveAdvisorSpecialties(state);
+  const requirement = specialties
+    ? "required for general consultations and directed consultations in its specialties"
+    : "required for each consultation";
   return validAdvisors(state)
     .filter(({ index }) => selected === undefined || selected.includes(index))
     .map(({ index, setting }) => {
       // Advisor thinking is never configured, so the main agent always chooses it per run.
       const thinking: RoleThinking = { kind: "unset" };
-      const label = `${advisorLabel(effective.advisors.length, index)} (required for each consultation)`;
+      const label = `${advisorLabel(effective.advisors.length, index)} (${requirement})`;
       const profile = advisorProfile(setting, state.admissions);
       const extension =
         profile === "anthropic-auth"

@@ -120,6 +120,11 @@ test("the specialties sidecar is strict and a missing file means no specialties"
   );
   assert.equal(parseAdvisorSpecialties({ schemaVersion: 1, specialties: [["Video"]] }), undefined);
   assert.equal(parseAdvisorSpecialties({ schemaVersion: 1, specialties: [["-video"]] }), undefined);
+  assert.equal(parseAdvisorSpecialties({ schemaVersion: 1, specialties: [["none"]] }), undefined);
+  assert.equal(
+    parseAdvisorSpecialties({ schemaVersion: 1, specialties: [["video", "none"]] }),
+    undefined,
+  );
   assert.equal(
     parseAdvisorSpecialties({ schemaVersion: 1, specialties: [["a".repeat(25)]] }),
     undefined,
@@ -154,6 +159,12 @@ test("the specialties sidecar is strict and a missing file means no specialties"
       specialties: [],
       invalid: false,
     });
+    await writeFile(
+      sidecar,
+      `${JSON.stringify({ schemaVersion: 1, specialties: [["none"]] })}\n`,
+      "utf8",
+    );
+    assert.deepEqual(await readAdvisorSpecialties(path), { specialties: [], invalid: true });
     await writeFile(sidecar, "{ broken", "utf8");
     assert.equal((await readAdvisorSpecialties(path)).invalid, true);
     const before = await readFile(sidecar, "utf8");
@@ -239,6 +250,8 @@ test("policy, status and commands expose specialties only when configured", asyn
     const baselinePolicy = buildDelegationPolicy(baseline);
     const baselineStatus = statusText(baseline);
     assert.doesNotMatch(baselinePolicy ?? "", /Advisor specialties/);
+    assert.match(baselinePolicy ?? "", /Advisor 1 \(required for each consultation\)/);
+    assert.match(baselinePolicy ?? "", /Advisor 2 \(required for each consultation\)/);
     assert.doesNotMatch(baselineStatus, /specialties=/);
 
     await writeFile(
@@ -253,6 +266,15 @@ test("policy, status and commands expose specialties only when configured", asyn
       /Advisor specialties: Advisor 1 = video, vision, 3d\. Advisor 2 = writing\./,
     );
     assert.match(policy, /consult only the valid Advisors that list it/);
+    assert.doesNotMatch(policy, /required for each consultation/);
+    assert.match(
+      policy,
+      /Advisor 1 \(required for general consultations and directed consultations in its specialties\)/,
+    );
+    assert.match(
+      policy,
+      /Advisor 2 \(required for general consultations and directed consultations in its specialties\)/,
+    );
     assert.match(
       statusText(configured),
       /advisor-1=example\/first; profile=[^;]+; reading=off; filter=off; specialties=video,vision,3d/,
@@ -298,6 +320,8 @@ test("policy, status and commands expose specialties only when configured", asyn
       "advisor specialty 1 video,video",
       "advisor specialty 1 video extra",
       "advisor specialty 1 -video",
+      "advisor specialty 1 none,video",
+      "advisor specialty 1 video,none",
       `advisor specialty 1 ${Array.from({ length: 9 }, (_, index) => `tag-${index}`).join(",")}`,
     ])
       assert.equal(parseCommand(input).kind, "invalid", input);

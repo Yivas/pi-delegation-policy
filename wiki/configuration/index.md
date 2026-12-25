@@ -430,25 +430,27 @@ working exactly as before, and the schema default is `tool`:
 
 ### Advisor specialties
 
-Each Advisor slot can list up to eight unique specialties matching `^[a-z0-9][a-z0-9-]{0,23}$` in
-`delegation-policy.advisor-specialties.json` (version 1), for example
-`{ "schemaVersion": 1, "specialties": [["video", "vision", "3d"]] }`. A missing file means no
-specialty. Trailing empty slot lists are dropped and the file is deleted when no tags remain, while
-empty lists between slots are kept. An invalid, unreadable or future-version file is ignored as a
-whole: no specialty is active, the extension reports a diagnostic naming that file, and it never
-replaces the bytes or invalidates a valid Advisor. Older versions ignore the entire file, so
-returning to `0.44.2` preserves every other Advisor setting and simply stops filtering consultations.
+Each Advisor slot can list up to eight unique specialties matching `^[a-z0-9][a-z0-9-]{0,23}$`,
+except the reserved word `none`, in `delegation-policy.advisor-specialties.json` (version 1), for
+example `{ "schemaVersion": 1, "specialties": [["video", "vision", "3d"]] }`. A missing file means
+no specialty. Trailing empty slot lists are dropped and the file is deleted when no tags remain,
+while empty lists between slots are kept. An invalid, unreadable or future-version file is ignored
+as a whole: no specialty is active, the extension reports a diagnostic naming that file, and it
+never replaces the bytes or invalidates a valid Advisor. Older versions ignore the entire file, so
+returning to `0.44.2` preserves every other Advisor setting and simply stops filtering
+consultations.
 
 `/delegate advisor specialty N TAG[,TAG]` sets one slot's list (up to eight unique tags) and `none`
-clears it, writing the global file directly. `/delegate status` adds `specialties=tag1,tag2` only to
-`advisor-N=` lines that have tags. In `role` launch the main agent chooses the matching Advisors the
-policy names; in `tool` launch `consult_advisor` accepts optional `specialty`, normalizes its case
-and spacing, and launches only the valid Advisors that list it, preserving each slot's original
-number, profile, model, thinking and thread. A specialty no valid Advisor lists launches nobody,
-returns a not-run result and asks for a call without `specialty`; omitting `specialty` behaves as
-before. When no tags are configured, the policy block, status and consultations stay byte-identical
-to `0.44.2`. The tool profile declares no Pi tools, so a tool-launched Advisor cannot inspect video
-frames or files itself.
+clears it, writing the global file directly. `none` is not a tag. A sidecar containing it is
+invalid, and combining it with other tags such as `none,video` is rejected. `/delegate status` adds
+`specialties=tag1,tag2` only to `advisor-N=` lines that have tags. In `role` launch the main agent
+chooses the matching Advisors the policy names; in `tool` launch `consult_advisor` accepts optional
+`specialty`, normalizes its case and spacing, and launches only the valid Advisors that list it,
+preserving each slot's original number, profile, model, thinking and thread. A specialty no valid
+Advisor lists launches nobody, returns a not-run result and asks for a call without `specialty`.
+Omitting `specialty` behaves as before. When no tags are configured, the policy block, status and
+consultations stay byte-identical to `0.44.2`. The tool profile declares no Pi tools, so a
+tool-launched Advisor cannot inspect video frames or files itself.
 
 In `tool` launch a consultation keeps each advisor's conversation for the rest of the operative
 task. The first call launches the packaged profiles and is the only turn that carries the verified
