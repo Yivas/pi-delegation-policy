@@ -2345,6 +2345,14 @@ test("the thinking command reaches every optional entry and keeps the rest of it
     assert.deepEqual(loaded.effective.thinking.design3d, { level: "high" });
     assert.deepEqual(loaded.sidecarFiles?.videoRole.entries, entries, "the file is untouched");
 
+    await run("thinking video default");
+    assert.equal(
+      (await loadRuntime(current)).videoRoleOverrides?.video,
+      undefined,
+      "a list equal to the file's goes back to following it",
+    );
+    await run("thinking video high");
+
     await run("thinking video 2 default");
     const cleared = await loadRuntime(current);
     assert.deepEqual(cleared.videoRole?.entries, [
@@ -2358,6 +2366,7 @@ test("the thinking command reaches every optional entry and keeps the rest of it
     assert.equal(branch.length, written, "an unchanged level writes no new snapshot");
 
     await run("writing 2 example/medium");
+    assert.match(notices.at(-1) ?? "", /Writing 2 set to .*A session override takes precedence\./);
     assert.deepEqual(
       (await readRoleEntries(path)).entries.writing,
       [smallEntry, { provider: "example", model: "medium" }],
@@ -6299,7 +6308,7 @@ test("model selectors retain pinned ordering and page navigation", () => {
   const initial = panel.render(80).join("\n");
   assert.ok(initial.indexOf("Use global default") < initial.indexOf("Disable for this session"));
   sendKeys(panel, "\x1b[6~", KEY_ENTER);
-  assert.deepEqual(panel.getDraft().small, { provider: "provider", model: "model-17" });
+  assert.deepEqual(panel.getDraft().small, { provider: "provider", model: "model-16" });
 
   const inherited = createPanelHarness({
     session: { schemaVersion: CURRENT_SCHEMA_VERSION, small: null },

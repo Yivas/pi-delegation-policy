@@ -4413,7 +4413,8 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   private modelPageSize(): number {
-    return Math.max(1, Math.floor((this.tui.terminal.rows - 8) / 2));
+    // Never past the ten rows the list draws, so a page skips no model the user has not seen.
+    return Math.max(1, Math.min(10, Math.floor((this.tui.terminal.rows - 8) / 2)));
   }
 
   private chooseModel(choice: ModelChoice | undefined): void {

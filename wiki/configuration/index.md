@@ -153,8 +153,8 @@ Writing, Vision, 3D Design and Video need a model for `default` too. The first V
 keeps its level on its own, like Small, Medium and Large. For Visual Design 2 and 3, Writing,
 Vision, 3D Design and Video, changing a level through the command or the panel stores that family's
 whole list in the session, so later changes to the shared file for that family stay hidden in that
-session until the override is cleared. That happens only when the level actually changes, and in the
-panel a list that ends up equal to the shared file goes back to inheriting it.
+session until the override is cleared. That happens only when the level actually changes, and a list
+that ends up equal to the shared file goes back to inheriting it.
 
 Level names are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`, in lower case. A range
 whose `min` and `max` are equal is normalized to a fixed level. A configured policy is binding for
@@ -307,8 +307,8 @@ panel, and the rest follow the one before them. In the panel those rows behave l
 and only **Save** writes the sidecar. Edit a configured entry's thinking policy from the **Thinking**
 section, by pressing `T` on the entry row, or with `/delegate thinking`. Changing the level on
 Visual Design 2 or 3, Writing, Vision, 3D Design or Video stores that family's whole list in the
-session (Visual Design 1 keeps its level on its own, and in the panel a list equal to the shared
-file goes back to inheriting it), and **Save** writes it to the sidecar. `visual-design 1 …` is
+session (Visual Design 1 keeps its level on its own, and a list equal to the shared file goes back
+to inheriting it), and **Save** writes it to the sidecar. `visual-design 1 …` is
 rejected because a slot number is only `2` or `3`.
 
 ### Validation

@@ -1269,20 +1269,33 @@ function appendEntryThinking(
   else delete entry.thinking;
   // A snapshot hides later changes to the family's file, so an unchanged level writes none.
   if (JSON.stringify(entries) === before) return true;
+  const file = state.sidecarFiles;
+  const shared =
+    family === "video"
+      ? file?.videoRole.entries
+      : family === "imageAnalysis" || family === "design3d"
+        ? file?.visualSpecialists[family].entries
+        : file?.roleEntries[family];
+  // Back to what the file holds: drop the snapshot, so the branch follows the file again.
+  const inherited = JSON.stringify(entries) === JSON.stringify(shared);
   try {
     if (family === "video") {
       const next = copySessionVideoRole(state.videoRoleOverrides ?? emptySessionVideoRole());
       next.video = { ...next.video, entries };
+      if (inherited) delete next.video.entries;
       pi.appendEntry(VIDEO_SESSION_ENTRY_TYPE, sessionVideoRoleEntry(next));
     } else if (family === "imageAnalysis" || family === "design3d") {
       const next = copySessionVisualSpecialists(
         state.visualSpecialistsOverrides ?? emptySessionVisualSpecialists(),
       );
-      next[family] = { ...next[family], entries };
+      const override = { ...next[family], entries };
+      if (inherited) delete (override as { entries?: RoleEntry[] }).entries;
+      next[family] = override;
       pi.appendEntry(VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE, sessionVisualSpecialistsEntry(next));
     } else {
       const next = copySessionOverrides(state.sessionOverrides ?? emptySessionOverrides());
       next.roleEntries = { ...next.roleEntries, [family]: entries };
+      if (inherited) delete next.roleEntries[family];
       pi.appendEntry(SESSION_OVERRIDES_ENTRY_TYPE, sessionOverridesEntry(next));
     }
     return true;
@@ -3141,10 +3154,13 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
                   )
                   .join(" ")}`
               : "";
+            const shadowed = state.sessionOverrides?.roleEntries?.[family]
+              ? " A session override takes precedence."
+              : "";
             ctx.ui.notify(
               value === "remove"
-                ? `${ROLE_LABELS[action.key]} removed.${ignored}`
-                : `${ROLE_LABELS[action.key]} set to ${value}.${ignored}`,
+                ? `${ROLE_LABELS[action.key]} removed.${shadowed}${ignored}`
+                : `${ROLE_LABELS[action.key]} set to ${value}.${shadowed}${ignored}`,
               "info",
             );
           } else if (result === "unknown-state") {
