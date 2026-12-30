@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.46.0 - 2026-12-30
+
+### Added
+
+- Set a session role's thinking policy with `/delegate thinking <role> <level|min..max|default>` for `small`, `medium`, `large`, `uiDesign` and the `visual-design` alias. The command checks the level against the role's model before writing branch state.
+- Open a settings palette with `/` in `/delegate` that filters every visible setting by section, label and description and jumps to the selected row.
+- Show a section sidebar beside the settings rows at 110 columns or wider when the section has at least as many rows as visible sections, with the active section marked.
+
+### Changed
+
+- Show each role and optional entry model and thinking policy on one row as `model · policy`, and open its thinking picker with `t` from any row that has thinking. The separate Thinking section is gone.
+- List all seven thinking levels in the picker, dimming and blocking the levels the role's model does not support. Choosing a model opens its thinking picker next, and a model change or global default that makes the policy unsupported resets it to Auto for the branch.
+- Group the model picker under provider headings, pin the field's model above the list, show `reasoning` and `images` badges, and use the terminal height instead of a fixed row cap. Typing a search switches to a flat list.
+- Label the empty thinking policy `Auto (the agent chooses at launch)` in the picker. Existing saved formats and downgrades keep working.
+
+### Fixed
+
+- Revalidate every entry of a restored optional role family when the branch inherits global defaults, so an unsupported thinking level cannot remain staged or be written by a later Apply.
+- Keep the thinking level viewport on the selected level and let `/delegate thinking <role> default` clear the branch policy even when the role is disabled or its model is unavailable.
+
 ## 0.45.1 - 2026-12-25
 
 ### Fixed
