@@ -6304,7 +6304,9 @@ test("model selectors retain pinned ordering and page navigation", () => {
     model({ provider: "provider", model: `model-${index}` }),
   );
   const { panel } = createPanelHarness({ rows: 30, candidates });
+  assert.equal(panel.capturesViewportInput, false, "the page keys scroll the transcript here");
   sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  assert.equal(panel.capturesViewportInput, true, "fullscreen Pi hands the page keys to the list");
   const initial = panel.render(80).join("\n");
   assert.ok(initial.indexOf("Use global default") < initial.indexOf("Disable for this session"));
   sendKeys(panel, "\x1b[6~", KEY_ENTER);

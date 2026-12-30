@@ -4412,6 +4412,11 @@ export class DelegatePanel implements Component, Focusable {
     this.mode.selected = Math.max(0, Math.min(count - 1, this.mode.selected + delta));
   }
 
+  /** Read by Pi's fullscreen mode, which otherwise keeps the page keys to scroll the transcript. */
+  get capturesViewportInput(): boolean {
+    return this.mode.kind === "model";
+  }
+
   private modelPageSize(): number {
     // Never past the ten rows the list draws, so a page skips no model the user has not seen.
     return Math.max(1, Math.min(10, Math.floor((this.tui.terminal.rows - 8) / 2)));

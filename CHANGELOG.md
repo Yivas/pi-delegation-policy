@@ -19,6 +19,7 @@
 - Refuse writes from `/delegate writing` and `/delegate visual-design` while the entries file still holds a pending retired `vision` list, instead of dropping those models. Review the entries in `/delegate` and save defaults first.
 - Add "A session override takes precedence." to `/delegate writing` and `/delegate visual-design 2|3` messages when this session has its own list for that family.
 - Cap `Page Up` and `Page Down` in the `/delegate` model picker at ten rows, matching the visible list so tall terminals do not skip models.
+- Let `Page Up` and `Page Down` move the `/delegate` model picker while it is open in Pi's fullscreen mode instead of scrolling the conversation, while still scrolling the conversation in the rest of the panel.
 
 ## 0.46.1 - 2026-12-30
 
