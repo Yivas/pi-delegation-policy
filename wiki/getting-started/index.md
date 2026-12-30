@@ -126,7 +126,7 @@ the reader contract, and what one request sends.
 - Advisor specialties go to `delegation-policy.advisor-specialties.json` (version 1), one list of up
   to eight tags per slot; older versions ignore the file and keep their settings when returning to
   `0.44.2`.
-- Advisors 2 and 3 and launch mode live in `delegation-policy.advisor-extension.json`.
+- Advisors 2 through 4 and launch mode live in `delegation-policy.advisor-extension.json`.
 - Image read routing lives in `delegation-policy.image-read-routing.json` together with its schema
   version and mode.
 - A branch saves a schema 2 off guard, extension entry, schema-8 companion, then schema-7 commit. A

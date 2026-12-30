@@ -34,7 +34,7 @@ correct):
 
 - a role name in place of a model (`small`, `medium`, `large`, `visual-design`, `ui-design`,
   `uidesign`, `writing`, `advisor`, `advisor-1` to `advisor-3`, case-insensitive) becomes that role's exact
-  provider/model with a level. The check also accepts `vision`, `3d-design` and their `-2` and `-3` slot aliases.
+  provider/model with a level. The check also accepts `vision`, `3d-design`, `video` and their `-2` and `-3` slot aliases.
 - a role's exact model with no `:LEVEL` gains one: the role's fixed level, the lowest supported level
   inside its range, or `medium` clamped to what the model supports when it has no policy;
 - a child whose model is exactly one configured Advisor's runs with that Advisor's profile, whatever
@@ -666,8 +666,10 @@ and no absence of cost. A failed reader call leaves no answer artifact.
 ## Panel and status limits
 
 The panel shows a compact preview, one row per setting, and a hint block with the focused row's
-explanation and sources. Model selection presents the model ID first and `[provider]` last, and can
-show transient public metadata that the extension never persists.
+explanation and sources. Model selection groups rows under `── provider ──` headings until you search, when it switches to a
+flat list with `[provider]` on each row. It marks `· reasoning` and `· images`, pins the field's own
+model as `▸ current: provider/model` when the field is set for the session and there is room, and
+can show transient public metadata that the extension never persists.
 
 `/delegate status` shows exact effective references and provenance (`default`, `global`, or
 `session`), one `thinking-<role>` token per role, and sanitized diagnostics. `D:NORM`, `D:AGG`, and
