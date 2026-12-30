@@ -563,8 +563,9 @@ test("the picker never offers the main model", () => {
   focusField(panel, "guardReviewerModel");
   sendKeys(panel, KEY_ENTER);
   const view = panel.render(100).join("\n");
-  assert.match(view, /example\/large|large \[example\]/);
-  assert.match(view, /small \[example\]/);
+  assert.match(view, /── example ──/);
+  assert.match(view, /large · reasoning/);
+  assert.match(view, /small · reasoning/);
   assert.doesNotMatch(view, /medium/, "the main model judges nothing, not even itself");
 });
 

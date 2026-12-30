@@ -3275,28 +3275,31 @@ test("the delegate panel is responsive and exposes values with all sources", () 
   sendKeys(modelViewport.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   for (let index = 0; index < 12; index += 1) sendKeys(modelViewport.panel, KEY_DOWN);
   const modelLines = modelViewport.panel.render(64);
+  const modelView = modelLines.join("\n");
   assert.ok(modelLines.length <= 40);
   assert.ok(modelLines.every((line) => visibleWidth(line) <= 64));
-  assert.match(modelLines.join("\n"), /Use global default/);
-  assert.match(modelLines.join("\n"), /of 24/);
-  assert.ok((modelLines.join("\n").match(/\[provider-/g) ?? []).length <= 10);
+  assert.match(modelView, /Use global default/);
+  // Rows group under provider headings and use the whole height instead of a ten-row window.
+  assert.equal((modelView.match(/── provider-/g) ?? []).length, 3);
+  assert.doesNotMatch(modelView, /\[provider-/, "the heading already names the provider");
+  assert.equal((modelView.match(/model-\d+ · reasoning/g) ?? []).length, 24);
 
   const elevenModelViewport = createPanelHarness({ rows: 40, candidates: manyModels.slice(0, 11) });
   sendKeys(elevenModelViewport.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
-  const elevenModelLines = elevenModelViewport.panel.render(64);
-  assert.match(elevenModelLines.join("\n"), /of 11/);
-  assert.equal((elevenModelLines.join("\n").match(/\[provider-/g) ?? []).length, 10);
+  const elevenView = elevenModelViewport.panel.render(64).join("\n");
+  assert.equal((elevenView.match(/model-\d+ · reasoning/g) ?? []).length, 11);
+  assert.doesNotMatch(elevenView, /of 11/, "every model fits with the height available");
 
   const minimumViewport = createPanelHarness({ rows: 9, candidates: manyModels });
   sendKeys(minimumViewport.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   const minimumLines = minimumViewport.panel.render(26).join("\n");
   assert.match(minimumLines, /Disable for this session/);
-  assert.match(minimumLines, /model-0 \[provider-0\]/);
+  assert.match(minimumLines, /model-0 · reasoning/);
   sendKeys(minimumViewport.panel, KEY_DOWN, KEY_DOWN);
-  assert.match(minimumViewport.panel.render(26).join("\n"), /model-0 \[provider-0\]/);
+  assert.match(minimumViewport.panel.render(26).join("\n"), /model-0 · reasoning/);
   minimumViewport.terminal.rows = 11;
   const minimumWithMetadata = minimumViewport.panel.render(26).join("\n");
-  assert.match(minimumWithMetadata, /model-0 \[provider-0\]/);
+  assert.match(minimumWithMetadata, /model-0 · reasoning/);
   assert.match(minimumWithMetadata, /Model Name: Model 0/);
 
   const uiModelViewport = createPanelHarness({ rows: 9, candidates: manyModels });
@@ -4368,7 +4371,8 @@ test("the editor excludes the main model from the reviewer picker and stores obs
     });
     await openDelegateEditor(editorContext, { appendEntry: () => undefined } as never);
     assert.match(picker, /rules only, no reviewer calls/);
-    assert.match(picker, /large \[example\]/);
+    assert.match(picker, /── example ──/);
+    assert.match(picker, /large · reasoning/);
     assert.doesNotMatch(picker, /medium/, "the main model is never offered");
     assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
       schemaVersion: 2,
@@ -5995,6 +5999,158 @@ test("model selectors retain pinned ordering and page navigation", () => {
   });
   sendKeys(inherited.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_HOME, KEY_ENTER);
   assert.equal("small" in inherited.panel.getDraft(), false);
+});
+
+test("the model picker groups by provider, pins the current model and shows capability badges", () => {
+  const candidates = [
+    {
+      ...model({ provider: "provider-a", model: "alpha" }, "Alpha"),
+      reasoning: true,
+      input: ["text", "image"],
+    } as TestModel,
+    { ...model({ provider: "provider-a", model: "beta" }, "Beta"), reasoning: false } as TestModel,
+    {
+      ...model({ provider: "provider-b", model: "yankee" }, "Yankee"),
+      reasoning: true,
+    } as TestModel,
+    {
+      ...model({ provider: "provider-b", model: "zulu" }, "Zulu"),
+      reasoning: false,
+      input: ["image"],
+    } as TestModel,
+  ];
+  const { panel, terminal } = createPanelHarness({
+    rows: 18,
+    candidates,
+    session: {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      small: { provider: "provider-b", model: "zulu" },
+    },
+  });
+  sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  const grouped = panel.render(70).join("\n");
+  assert.match(grouped, /▸ current: provider-b\/zulu/);
+  assert.match(grouped, /── provider-a ──/);
+  assert.match(grouped, /── provider-b ──/);
+  assert.match(grouped, /alpha · reasoning · images/);
+  assert.doesNotMatch(grouped, /beta ·/);
+  assert.match(grouped, /yankee · reasoning/);
+  assert.match(grouped, /zulu · images/);
+  assert.doesNotMatch(grouped, /zulu · reasoning/);
+  assert.match(grouped, /^> zulu · images/m, "the picker opens on the current model");
+
+  // The current line stays fixed while the list scrolls, and it is not one of the choices.
+  terminal.rows = 14;
+  sendKeys(panel, KEY_UP, KEY_UP, KEY_UP);
+  const scrolled = panel.render(70).join("\n");
+  assert.match(scrolled, /▸ current: provider-b\/zulu/);
+  assert.match(scrolled, /^> alpha · reasoning · images/m);
+  sendKeys(panel, KEY_ENTER);
+  assert.deepEqual(panel.getDraft().small, { provider: "provider-a", model: "alpha" });
+
+  const searching = createPanelHarness({
+    rows: 18,
+    candidates,
+    session: {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      small: { provider: "provider-b", model: "zulu" },
+    },
+  });
+  sendKeys(searching.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  for (const character of "provider-a") sendKeys(searching.panel, character);
+  const flat = searching.panel.render(70).join("\n");
+  assert.doesNotMatch(flat, /── /, "a filtered list drops the provider headings");
+  assert.match(flat, /alpha \[provider-a\] · reasoning · images/);
+  assert.match(flat, /beta \[provider-a\]/);
+  assert.doesNotMatch(flat, /zulu \[provider-b\]/);
+});
+
+test("the model list uses the terminal height instead of a fixed cap", () => {
+  const candidates = Array.from({ length: 24 }, (_, index) =>
+    model({ provider: `provider-${index % 3}`, model: `model-${index}` }, `Model ${index}`),
+  );
+  const { panel, terminal } = createPanelHarness({ rows: 40, candidates });
+  sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  const tall = panel.render(64);
+  assert.ok(tall.length <= 40);
+  assert.equal((tall.join("\n").match(/model-\d+ · reasoning/g) ?? []).length, 24);
+  assert.doesNotMatch(tall.join("\n"), /of 24/, "every row fits when the terminal is tall enough");
+  terminal.rows = 12;
+  const short = panel.render(64);
+  assert.ok(short.length <= 12);
+  assert.match(short.join("\n"), /\d+–\d+ of 24/, "a short viewport keeps the window indicator");
+  const visible = short.join("\n").match(/model-\d+ · reasoning/g) ?? [];
+  assert.ok(visible.length > 0 && visible.length < 24);
+});
+
+test("the palette jumps to a setting across sections", () => {
+  const { panel } = createPanelHarness({ rows: 60 });
+  const hint = panel.render(100).at(-1) ?? "";
+  assert.match(hint, /\/ palette/);
+  assert.ok(visibleWidth(hint) <= 100, "the settings hint still fits in 100 columns");
+  assert.match(hint, /Esc$/, "the full hint survives without truncation");
+  sendKeys(panel, "/");
+  const opened = panel.render(100).join("\n");
+  assert.match(opened, /Delegation policy \/ Settings palette/);
+  const intensity = opened.indexOf("Delegation › Intensity");
+  const preference = opened.indexOf("Delegation › Preference");
+  const guard = opened.indexOf("Guard › Guard reviewer model");
+  assert.ok(intensity >= 0 && preference > intensity && guard > preference);
+  assert.match(opened, /Context › Context protection/);
+  assert.match(opened, /Delegation › Small model\s+example\/small · auto/);
+  sendKeys(panel, KEY_DOWN);
+  assert.match(panel.render(100).join("\n"), /^> Delegation › Preference/m);
+  for (const character of "launch correction") sendKeys(panel, character);
+  const filtered = panel.render(100).join("\n");
+  assert.match(filtered, /Guard › Launch correction/);
+  assert.doesNotMatch(filtered, /Delegation › Small model/);
+  sendKeys(panel, KEY_ENTER);
+  const jumped = panel.render(100).join("\n");
+  assert.doesNotMatch(jumped, /Settings palette/);
+  assert.match(jumped, /^> Launch correction/m);
+  sendKeys(panel, "/");
+  for (const character of "zzzzzz") sendKeys(panel, character);
+  assert.match(panel.render(100).join("\n"), /No matching settings/);
+  sendKeys(panel, KEY_ESCAPE);
+  assert.match(panel.render(100).join("\n"), /^> Launch correction/m);
+
+  const compact = createPanelHarness({ rows: 7 });
+  sendKeys(compact.panel, "/");
+  const compactView = compact.panel.render(24).join("\n");
+  assert.match(compactView, /Terminal too small/);
+  assert.doesNotMatch(compactView, /Settings palette/);
+});
+
+test("typing in the palette never triggers the action shortcuts", () => {
+  let applies = 0;
+  let saves = 0;
+  let continuity = 0;
+  const { panel } = createPanelHarness({
+    onApply: async () => {
+      applies += 1;
+      return { kind: "applied" };
+    },
+    onSaveDefaults: async () => {
+      saves += 1;
+      return { kind: "saved", defaults };
+    },
+    continuityStatus: async () => {
+      continuity += 1;
+      return "idle";
+    },
+  });
+  const before = panel.getDraft();
+  sendKeys(panel, "/");
+  for (const character of "a s c a") sendKeys(panel, character);
+  const view = panel.render(100).join("\n");
+  assert.match(view, /Settings palette/);
+  assert.match(view, /Search: a s c a/);
+  assert.equal(applies, 0);
+  assert.equal(saves, 0);
+  assert.equal(continuity, 0);
+  assert.deepEqual(panel.getDraft(), before);
+  sendKeys(panel, KEY_ESCAPE);
+  assert.doesNotMatch(panel.render(100).join("\n"), /Settings palette/);
 });
 
 test("orchestrator is a schema 5 intensity and schema 2 rejects it", async () => {

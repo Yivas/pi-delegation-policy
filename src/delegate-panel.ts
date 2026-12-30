@@ -307,6 +307,7 @@ function isLimitField(field: AdvancedField | EditableAdvancedField): field is Li
 
 type PanelMode =
   | { kind: "settings" }
+  | { kind: "palette"; selected: number; query: string }
   | { kind: "enum"; field: EnumField; selected: number }
   | { kind: "correction"; selected: number }
   | { kind: "image-read-routing"; selected: number }
@@ -1560,6 +1561,7 @@ export class DelegatePanel implements Component, Focusable {
     }
 
     if (this.mode.kind === "settings") this.handleSettingsInput(data);
+    else if (this.mode.kind === "palette") this.handlePaletteInput(data);
     else if (this.mode.kind === "enum") this.handleEnumInput(data);
     else if (this.mode.kind === "image-read-routing") this.handleImageReadRoutingInput(data);
     else if (this.mode.kind === "correction") this.handleCorrectionInput(data);
@@ -1605,6 +1607,7 @@ export class DelegatePanel implements Component, Focusable {
   private renderBody(width: number, budget: number): string[] {
     const mode = this.mode;
     if (mode.kind === "settings") return this.renderSettings(width, budget);
+    if (mode.kind === "palette") return this.renderPalette(width, budget, mode);
     if (mode.kind === "enum") return this.renderEnum(width, budget, mode);
     if (mode.kind === "image-read-routing") return this.renderImageReadRouting(width, budget, mode);
     if (mode.kind === "correction") return this.renderCorrection(width, budget, mode);
@@ -1770,37 +1773,39 @@ export class DelegatePanel implements Component, Focusable {
     const modeLabel =
       this.mode.kind === "settings" || this.mode.kind === "discard-confirm"
         ? "Delegation policy"
-        : this.mode.kind === "global-write-confirm"
-          ? "Delegation policy / Save these values as defaults"
-          : this.mode.kind === "admission-confirm"
-            ? `Delegation policy / Admit ${this.mode.provider} extension (global)`
-            : this.mode.kind === "continuity"
-              ? "Delegation policy / Advisor continuity"
-              : this.mode.kind === "correction"
-                ? "Delegation policy / Launch correction"
-                : this.mode.kind === "nudge"
-                  ? "Delegation policy / Advisor nudge"
-                  : this.mode.kind === "guard-consult"
-                    ? "Delegation policy / Guard consult first"
-                    : this.mode.kind === "guard-reviewer-mode"
-                      ? "Delegation policy / Guard reviewer mode"
-                      : this.mode.kind === "guard-reviewer-notice" ||
-                          this.mode.kind === "guard-reviewer-confirm"
-                        ? "Delegation policy / Guard reviewer"
-                        : this.mode.kind === "advanced" ||
-                            this.mode.kind === "advanced-reader-enabled" ||
-                            this.mode.kind === "advanced-reader-role" ||
-                            this.mode.kind === "advanced-input"
-                          ? "Delegation policy / Context advanced"
-                          : this.mode.kind === "advisor-read"
-                            ? `Delegation policy / Advisor ${this.mode.index + 1} reading`
-                            : this.mode.kind === "provider"
-                              ? `Delegation policy / Advisor ${this.mode.index + 1} profile`
-                              : this.mode.kind === "extension"
-                                ? `Delegation policy / Advisor ${this.mode.index + 1} provider extension`
-                                : this.mode.kind === "image-read-routing"
-                                  ? "Delegation policy / Image read routing"
-                                  : `Delegation policy / ${FIELD_LABELS[this.mode.field]}`;
+        : this.mode.kind === "palette"
+          ? "Delegation policy / Settings palette"
+          : this.mode.kind === "global-write-confirm"
+            ? "Delegation policy / Save these values as defaults"
+            : this.mode.kind === "admission-confirm"
+              ? `Delegation policy / Admit ${this.mode.provider} extension (global)`
+              : this.mode.kind === "continuity"
+                ? "Delegation policy / Advisor continuity"
+                : this.mode.kind === "correction"
+                  ? "Delegation policy / Launch correction"
+                  : this.mode.kind === "nudge"
+                    ? "Delegation policy / Advisor nudge"
+                    : this.mode.kind === "guard-consult"
+                      ? "Delegation policy / Guard consult first"
+                      : this.mode.kind === "guard-reviewer-mode"
+                        ? "Delegation policy / Guard reviewer mode"
+                        : this.mode.kind === "guard-reviewer-notice" ||
+                            this.mode.kind === "guard-reviewer-confirm"
+                          ? "Delegation policy / Guard reviewer"
+                          : this.mode.kind === "advanced" ||
+                              this.mode.kind === "advanced-reader-enabled" ||
+                              this.mode.kind === "advanced-reader-role" ||
+                              this.mode.kind === "advanced-input"
+                            ? "Delegation policy / Context advanced"
+                            : this.mode.kind === "advisor-read"
+                              ? `Delegation policy / Advisor ${this.mode.index + 1} reading`
+                              : this.mode.kind === "provider"
+                                ? `Delegation policy / Advisor ${this.mode.index + 1} profile`
+                                : this.mode.kind === "extension"
+                                  ? `Delegation policy / Advisor ${this.mode.index + 1} provider extension`
+                                  : this.mode.kind === "image-read-routing"
+                                    ? "Delegation policy / Image read routing"
+                                    : `Delegation policy / ${FIELD_LABELS[this.mode.field]}`;
     const status = this.working ?? (this.hasStagedChange() ? "Modified" : "");
     const gap = Math.max(1, width - visibleWidth(modeLabel) - visibleWidth(status));
     const statusText = this.theme.fg("warning", status);
@@ -1830,20 +1835,22 @@ export class DelegatePanel implements Component, Focusable {
   private renderFooter(width: number): string[] {
     const hint =
       this.mode.kind === "settings"
-        ? "↑↓ move · ←→ section · Enter edit · t thinking · A apply · S save · C continuity · Esc close"
-        : this.mode.kind === "global-write-confirm"
-          ? "Y saves · Esc keeps editing"
-          : this.mode.kind === "admission-confirm"
-            ? "Enter or Space admits · Esc keeps"
-            : this.mode.kind === "model"
-              ? "Type search · ↑↓ move · PgUp/PgDn · Enter choose · Esc back"
-              : this.mode.kind === "advanced"
-                ? "↑↓ move · Enter edit · Esc back"
-                : this.mode.kind === "advanced-input"
-                  ? "Type value · Enter save · Esc back"
-                  : this.mode.kind === "discard-confirm"
-                    ? "↑↓ move · Enter choose · Esc keep editing"
-                    : "↑↓ move · Enter choose · Esc back";
+        ? "↑↓ move · ←→ section · Enter edit · t thinking · / palette · A apply · S save · C continuity · Esc"
+        : this.mode.kind === "palette"
+          ? "Type to filter · ↑↓ move · Enter jump · Esc back"
+          : this.mode.kind === "global-write-confirm"
+            ? "Y saves · Esc keeps editing"
+            : this.mode.kind === "admission-confirm"
+              ? "Enter or Space admits · Esc keeps"
+              : this.mode.kind === "model"
+                ? "Type search · ↑↓ move · PgUp/PgDn · Enter choose · Esc back"
+                : this.mode.kind === "advanced"
+                  ? "↑↓ move · Enter edit · Esc back"
+                  : this.mode.kind === "advanced-input"
+                    ? "Type value · Enter save · Esc back"
+                    : this.mode.kind === "discard-confirm"
+                      ? "↑↓ move · Enter choose · Esc keep editing"
+                      : "↑↓ move · Enter choose · Esc back";
     return [
       this.theme.fg("borderMuted", "─".repeat(width)),
       truncateToWidth(this.theme.fg("dim", hint), width, ""),
@@ -3251,7 +3258,19 @@ export class DelegatePanel implements Component, Focusable {
         mode.selected === index,
       ),
     );
-    const dividerRows = budget > pinnedLines.length + 3 ? 1 : 0;
+    // The field's own model stays fixed above the list while the list scrolls. Inheriting the
+    // global default or leaving the field disabled already read on the pinned rows.
+    const current =
+      mode.field === "guardReviewerModel"
+        ? this.reviewerReference()
+        : isEntryField(mode.field)
+          ? (this.entryList(mode.field) ?? null)
+          : this.modelSetting(this.draft, mode.field);
+    const currentLine = current
+      ? truncateToWidth(this.theme.fg("muted", `▸ current: ${modelText(current)}`), width, "")
+      : undefined;
+    const fixedRows = 1 + pinnedLines.length + (currentLine ? 1 : 0);
+    const dividerRows = budget > fixedRows + 2 ? 1 : 0;
     const selectedChoice = choices[mode.selected];
     const metadata =
       selectedChoice?.kind === "model"
@@ -3262,27 +3281,16 @@ export class DelegatePanel implements Component, Focusable {
             ),
           )
         : [];
-    const fixedRows = 1 + pinnedLines.length + dividerRows;
-    const reservedModelRows = models.length > 0 && budget > fixedRows ? 1 : 0;
-    const availableDetailRows = Math.max(0, budget - fixedRows - reservedModelRows - 1);
+    const reservedModelRows = models.length > 0 && budget > fixedRows + dividerRows ? 1 : 0;
+    const availableDetailRows = Math.max(
+      0,
+      budget - fixedRows - dividerRows - reservedModelRows - 1,
+    );
     const details = metadata.slice(0, availableDetailRows);
     const detailRows = details.length > 0 ? details.length + 1 : 0;
-    const availableListRows = Math.max(0, budget - fixedRows - detailRows);
-    const listBudget = Math.min(11, availableListRows);
-    const modelBlocks = models.map((choice, index) => {
-      const combinedIndex = index + pinnedCount;
-      const provider = choice.kind === "model" ? choice.reference.provider : "";
-      const label = provider
-        ? `${choice.label} ${this.theme.fg("muted", `[${provider}]`)}`
-        : choice.label;
-      return [selectedLine(this.theme, label, width, mode.selected === combinedIndex)];
-    });
-    const modelSelected = Math.max(0, mode.selected - pinnedCount);
-    const modelLines =
-      listBudget > 0 && modelBlocks.length > 0
-        ? this.renderBlockViewport(modelBlocks, modelSelected, width, listBudget, 10)
-        : [];
-    if (models.length === 0 && modelLines.length < listBudget) {
+    const availableListRows = Math.max(0, budget - fixedRows - dividerRows - detailRows);
+    const modelLines = this.renderModelList(mode, models, pinnedCount, width, availableListRows);
+    if (models.length === 0 && modelLines.length < availableListRows) {
       modelLines.push(
         truncateToWidth(
           this.theme.fg(
@@ -3297,10 +3305,114 @@ export class DelegatePanel implements Component, Focusable {
     return [
       truncateToWidth(`Search: ${inputText}`, width, ""),
       ...pinnedLines,
+      ...(currentLine ? [currentLine] : []),
       ...(dividerRows ? [this.theme.fg("borderMuted", "─".repeat(width))] : []),
       ...modelLines,
       ...(detailRows ? ["", ...details.map((line) => this.theme.fg("muted", `  ${line}`))] : []),
     ].slice(0, budget);
+  }
+
+  /**
+   * Renders the model rows, grouped under provider headings until the user searches. The list takes
+   * whatever height the viewport leaves instead of a fixed cap, keeping the selected row visible.
+   */
+  private renderModelList(
+    mode: Extract<PanelMode, { kind: "model" }>,
+    models: ModelChoice[],
+    pinnedCount: number,
+    width: number,
+    budget: number,
+  ): string[] {
+    if (budget <= 0 || models.length === 0) return [];
+    const capabilities = new Map(
+      this.candidates.map((candidate) => {
+        const badges = [
+          ...(candidate.reasoning === true ? ["reasoning"] : []),
+          ...(candidate.input?.includes("image") ? ["images"] : []),
+        ];
+        return [
+          modelKey({ provider: candidate.provider, model: candidate.id }),
+          badges.length > 0 ? ` · ${badges.join(" · ")}` : "",
+        ] as const;
+      }),
+    );
+    const grouped = mode.query === "";
+    const selectedModel = Math.max(0, Math.min(mode.selected - pinnedCount, models.length - 1));
+    const lines: string[] = [];
+    const owners: number[] = [];
+    let provider: string | undefined;
+    for (const [index, choice] of models.entries()) {
+      if (choice.kind !== "model") continue;
+      const badges = capabilities.get(choice.key) ?? "";
+      if (grouped && choice.reference.provider !== provider) {
+        provider = choice.reference.provider;
+        lines.push(truncateToWidth(this.theme.fg("muted", `── ${provider} ──`), width, ""));
+        owners.push(-1);
+      }
+      const label = grouped
+        ? `${choice.label}${badges}`
+        : `${choice.label} ${this.theme.fg("muted", `[${choice.reference.provider}]`)}${badges}`;
+      lines.push(
+        truncateToWidth(
+          selectedLine(this.theme, label, width, mode.selected === index + pinnedCount),
+          width,
+          "",
+        ),
+      );
+      owners.push(index);
+    }
+    if (lines.length <= budget) return lines;
+    const contentBudget = Math.max(1, budget - 1);
+    const selectedIndex = Math.max(0, owners.indexOf(selectedModel));
+    const start = Math.max(
+      0,
+      Math.min(selectedIndex - Math.floor(contentBudget / 2), lines.length - contentBudget),
+    );
+    const end = Math.min(lines.length, start + contentBudget);
+    const visible = owners.slice(start, end).filter((owner) => owner >= 0);
+    const first = (visible[0] ?? selectedModel) + 1;
+    const last = (visible[visible.length - 1] ?? selectedModel) + 1;
+    return [
+      ...lines.slice(start, end),
+      truncateToWidth(this.theme.fg("dim", `  ${first}–${last} of ${models.length}`), width, ""),
+    ].slice(0, budget);
+  }
+
+  private paletteFields(query: string): DelegateField[] {
+    const fields = this.visibleFields();
+    if (!query) return fields;
+    return fuzzyFilter(
+      fields,
+      query,
+      (field) =>
+        `${SETTINGS_SECTIONS[sectionOf(field)].label} ${FIELD_LABELS[field]} ${FIELD_DESCRIPTIONS[field]}`,
+    );
+  }
+
+  private renderPalette(
+    width: number,
+    budget: number,
+    mode: Extract<PanelMode, { kind: "palette" }>,
+  ): string[] {
+    const inputWidth = Math.max(1, width - 8);
+    const [input = ""] = this.searchInput.render(inputWidth);
+    const inputText = input.startsWith("> ") ? input.slice(2) : input;
+    const effective = resolveDelegateState(this.global, this.draft);
+    const matches = this.paletteFields(mode.query);
+    const selected = Math.max(0, Math.min(mode.selected, matches.length - 1));
+    const blocks = matches.map((field, index) => [
+      selectedLine(
+        this.theme,
+        `${SETTINGS_SECTIONS[sectionOf(field)].label} › ${FIELD_LABELS[field]}  ${this.settingsValue(field, effective)}`,
+        width,
+        index === selected,
+      ),
+    ]);
+    const list =
+      blocks.length > 0
+        ? this.renderBlockViewport(blocks, selected, width, Math.max(0, budget - 1))
+        : [truncateToWidth(this.theme.fg("warning", "No matching settings"), width, "")];
+    return [truncateToWidth(`Search: ${inputText}`, width, ""), ...list].slice(0, budget);
   }
 
   private renderAdvanced(
@@ -3606,7 +3718,10 @@ export class DelegatePanel implements Component, Focusable {
     else if (matchesKey(data, "enter") || matchesKey(data, "space")) this.activateSettingsItem();
     else if (matchesKey(data, "left")) this.moveSection(-1);
     else if (matchesKey(data, "right")) this.moveSection(1);
-    else if (data.toLowerCase() === "t") {
+    else if (data === "/") {
+      this.searchInput.setValue("");
+      this.mode = { kind: "palette", selected: 0, query: "" };
+    } else if (data.toLowerCase() === "t") {
       const field = this.settingsItems()[this.settingsIndex];
       if (field && isThinkingOwner(field))
         this.mode = { kind: "thinking", field, selected: this.thinkingSelection(field) };
@@ -4162,6 +4277,37 @@ export class DelegatePanel implements Component, Focusable {
       selected: Math.max(0, selected),
       query: "",
     };
+  }
+
+  private handlePaletteInput(data: string): void {
+    if (this.mode.kind !== "palette") return;
+    const matches = this.paletteFields(this.mode.query);
+    if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
+      this.mode = { kind: "settings" };
+      return;
+    }
+    if (matchesKey(data, "up")) {
+      if (matches.length > 0)
+        this.mode.selected = (this.mode.selected - 1 + matches.length) % matches.length;
+    } else if (matchesKey(data, "down")) {
+      if (matches.length > 0) this.mode.selected = (this.mode.selected + 1) % matches.length;
+    } else if (matchesKey(data, "home")) this.mode.selected = 0;
+    else if (matchesKey(data, "end")) this.mode.selected = Math.max(0, matches.length - 1);
+    else if (matchesKey(data, "enter")) {
+      const field = matches[this.mode.selected];
+      if (!field) return;
+      const index = this.settingsItems().indexOf(field);
+      if (index >= 0) this.settingsIndex = index;
+      this.mode = { kind: "settings" };
+      this.syncSection();
+    } else {
+      const previous = matches[this.mode.selected];
+      this.searchInput.handleInput(data);
+      this.mode.query = this.searchInput.getValue();
+      const nextMatches = this.paletteFields(this.mode.query);
+      const preserved = previous ? nextMatches.indexOf(previous) : -1;
+      this.mode.selected = preserved >= 0 ? preserved : 0;
+    }
   }
 
   private handleModelInput(data: string): void {
@@ -4984,7 +5130,8 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   private syncInputFocus(): void {
-    this.searchInput.focused = this._focused && this.mode.kind === "model";
+    this.searchInput.focused =
+      this._focused && (this.mode.kind === "model" || this.mode.kind === "palette");
     this.advancedInput.focused = this._focused && this.mode.kind === "advanced-input";
   }
 }
