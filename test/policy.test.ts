@@ -6371,12 +6371,13 @@ test("the section sidebar keeps the active section marked", () => {
   );
 });
 
-test("the tab strip stays below the sidebar rule", () => {
+test("the section sidebar lists every section in a short active section", () => {
   const { panel } = createPanelHarness({ rows: 30 });
-  // Delegation has fewer rows than sections with rows, so a wide terminal keeps the strip.
   const short = panel.render(120).join("\n");
-  assert.match(short, /\[Delegation\] {2}Extras/, "a short active section keeps the tab strip");
-  assert.doesNotMatch(short, /^\[Delegation\]\s+> Intensity/m);
+  assert.match(short, /^\[Delegation\]\s+> Intensity/m, "a short active section uses the column");
+  assert.match(short, /^Extras\s+/m, "the other sections stay in the column");
+  assert.match(short, /^Guard\s+/m, "the column lists every section");
+  assert.doesNotMatch(short, /\[Delegation\] {2}Extras/, "no tab strip when the column is drawn");
   sendKeys(panel, "/");
   for (const character of "enable vision") sendKeys(panel, character);
   sendKeys(panel, KEY_ENTER);
@@ -7149,11 +7150,11 @@ test("role and entry rows show their thinking inline and the Thinking section is
   const view = harness.panel.render(120).join("\n");
   assert.doesNotMatch(view, /\[Thinking\]/);
   assert.doesNotMatch(view, /Small thinking|Large thinking|Visual Design thinking/);
-  assert.match(view, /^ {2}Small model\s+example\/small · auto\s*$/m);
-  assert.match(view, /^ {2}Large model\s+example\/large · low\.\.medium\s*$/m);
+  assert.match(view, /Small model\s+example\/small · auto\s*$/m);
+  assert.match(view, /Large model\s+example\/large · low\.\.medium\s*$/m);
   sendKeys(harness.panel, KEY_RIGHT);
   const extrasView = harness.panel.render(120).join("\n");
-  assert.match(extrasView, /^[> ] Visual Design\s+example\/ui-design · auto\s*$/m);
+  assert.match(extrasView, /^(?:\S+\s+)?[> ] Visual Design\s+example\/ui-design · auto\s*$/m);
   // `t` edits the thinking of a role row without opening the model picker.
   focusField(harness.panel, "large");
   sendKeys(harness.panel, "t");
@@ -7161,7 +7162,10 @@ test("role and entry rows show their thinking inline and the Thinking section is
   sendKeys(harness.panel, KEY_ESCAPE);
   // An entry row carries its own thinking too.
   focusField(harness.panel, "writing");
-  assert.match(harness.panel.render(120).join("\n"), /^> Writing\s+example\/writing-one · auto/m);
+  assert.match(
+    harness.panel.render(120).join("\n"),
+    /^(?:\S+\s+)?> Writing\s+example\/writing-one · auto/m,
+  );
 });
 
 test("choosing a model opens its thinking picker", () => {
@@ -7825,7 +7829,7 @@ test("an admitted provider offers the reading step without a package step and re
   // A wide render keeps the whole row: the package name pushes the reading note past 100 columns.
   assert.match(
     harness.panel.render(160).join("\n"),
-    /^> Advisor 1\s+example-provider\/example-model · pi-antigravity-acp-provider 1\.0\.0 · reads files/m,
+    /^(?:\S+\s+)?> Advisor 1\s+example-provider\/example-model · pi-antigravity-acp-provider 1\.0\.0 · reads files/m,
   );
   saveAsDefaults(harness.panel);
   await new Promise((resolve) => setImmediate(resolve));
@@ -7863,7 +7867,7 @@ test("an admitted provider settles its package in tool mode without asking to re
   assert.match(
     settled,
     new RegExp(
-      `^> Advisor 1\\s+example-provider/example-model · ${REVIEWED_PACKAGE.package} 1\\.0\\.0`,
+      `^(?:\\S+\\s+)?> Advisor 1\\s+example-provider/example-model · ${REVIEWED_PACKAGE.package} 1\\.0\\.0`,
       "m",
     ),
   );
@@ -7908,7 +7912,7 @@ test("a role launch opens the reading step on the flag the slot already has and 
   focusField(harness.panel, "advisor");
   assert.match(
     harness.panel.render(160).join("\n"),
-    /^> Advisor 1\s+example-provider\/example-model · pi-antigravity-acp-provider 1\.0\.0 · reads files/m,
+    /^(?:\S+\s+)?> Advisor 1\s+example-provider\/example-model · pi-antigravity-acp-provider 1\.0\.0 · reads files/m,
   );
   saveAsDefaults(harness.panel);
   await new Promise((resolve) => setImmediate(resolve));
@@ -7947,7 +7951,7 @@ test("the global-default row asks the reading question and keeps the answer of a
   focusField(reading.panel, "advisor");
   assert.match(
     reading.panel.render(160).join("\n"),
-    /^> Advisor 1\s+example\/advisor · reads files/m,
+    /^(?:\S+\s+)?> Advisor 1\s+example\/advisor · reads files/m,
   );
   await apply(reading.panel);
   assert.deepEqual(saved, [], "nothing changed, so nothing is written");
@@ -8394,7 +8398,7 @@ test("an entry edit is staged while the branch owns the family's first slot", ()
   // Slot 1 is the branch's own value and the entry rows own the slots after it, so this edit is a
   // session override too: nothing here has to be cleared first, and no file is written here.
   assert.equal(harness.panel.isDirty(), true, "the edit is staged for the branch");
-  assert.match(harness.panel.render(120).join("\n"), /^> Visual Design 2\s+example\//m);
+  assert.match(harness.panel.render(120).join("\n"), /^(?:\S+\s+)?> Visual Design 2\s+example\//m);
 });
 
 test("tool launch offers no reading step, because it always runs the tool-free profile", () => {
@@ -8531,7 +8535,7 @@ test("an entry slot overridden on the branch without a level opens on Auto and k
   assert.doesNotMatch(choices, /^> Use global default/m);
   sendKeys(harness.panel, KEY_ENTER);
   const row = harness.panel.render(120).join("\n");
-  assert.match(row, /^> Writing\s+example\/writing-one\b/m);
+  assert.match(row, /^(?:\S+\s+)?> Writing\s+example\/writing-one\b/m);
   assert.doesNotMatch(row, /Writing\s+example\/writing-one · low/);
 
   sendKeys(harness.panel, "t");

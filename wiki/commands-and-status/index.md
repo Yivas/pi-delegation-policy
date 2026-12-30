@@ -99,11 +99,14 @@ write the session branch directly. **Reset to off** only changes the draft until
 
 The panel shows six sections one at a time: **Delegation**
 (intensity, preference and the three ordinary roles), **Extras** (Visual Design and Writing),
-**Context**, **Advisors**, **Visual** and **Guard**. At 110 columns or wider, when the active section
-has at least as many rows as sections with rows, a left column lists the sections with the active one
-bracketed (`[Delegation]`) and the rest dimmed. The column shares the rows viewport height and adds no
-lines. Otherwise the tab strip sits under the title with the active section bracketed, and narrow
-terminals show just that section name. Under it, one line summarizes the effective intensity, the preference
+**Context**, **Advisors**, **Visual** and **Guard**. At 110 columns or wider, a left sidebar appears
+in every section with the active one bracketed (`[Delegation]`) and the rest dimmed. When the
+terminal has enough height, shorter sections pad to the sidebar height so every section stays
+visible with the rows to its right. When height is tight, the sidebar fits the row viewport and
+shows a window around the active section instead. Below 110 columns, the tab strip sits under the
+title with the active section bracketed, and narrow terminals show just that section name. Below 26
+columns or 9 rows, the compact view takes over and draws neither the settings list nor the sidebar.
+In the full view, one line under the title summarizes the effective intensity, the preference
 behavior and which ordinary roles are enabled. Each setting occupies one row with its effective value,
 the four actions sit on one bar under the list, and a single hint block explains the focused row or
 action and reports its built-in, global, and session sources. At 80 columns the hint still shows every
@@ -195,8 +198,9 @@ Terminal too small.
 Resize to continue editing.
 ```
 
-At or above that size, the action bar and at least one row remain visible. The panel never
-falls back silently to an unbounded or alternate editor.
+In this compact view, neither the settings list nor the section sidebar is drawn. At or above that
+size, the action bar and at least one row remain visible. The panel never falls back silently to an
+unbounded or alternate editor.
 
 ## 4. Apply changes
 

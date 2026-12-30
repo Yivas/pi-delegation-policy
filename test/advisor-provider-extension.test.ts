@@ -415,7 +415,7 @@ test("a role launch takes a served model straight to reading, with no package st
   // The model is admitted by the operator's own extensions; this panel never writes admissions.
   panel.handleInput("\u001b");
   const list = panel.render(120).join("\n");
-  assert.match(list, /^> Advisor 1\s+example-provider\/example-model\s*$/m);
+  assert.match(list, /^(?:\S+\s+)?> Advisor 1\s+example-provider\/example-model\s*$/m);
   assert.doesNotMatch(list, new RegExp(PACKAGE));
   assert.deepEqual(panel.getDraftAdmissions(), {});
 });

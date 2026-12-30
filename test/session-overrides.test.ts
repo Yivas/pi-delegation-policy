@@ -249,7 +249,7 @@ test("a session override wins over the file and survives a restore from the bran
   focusField(panel, "launchCorrection");
   assert.match(
     panel.render(120).join("\n"),
-    /^> Launch correction\s+block · measurement · session/m,
+    /^(?:\S+\s+)?> Launch correction\s+block · measurement · session/m,
   );
 });
 
@@ -261,7 +261,7 @@ test("Use global default drops the session's value, and the next Apply clears it
   focusField(panel, "launchCorrection");
   // The picker opens on the session's value; the first choice inherits the file again.
   sendKeys(panel, KEY_ENTER, KEY_UP, KEY_UP, KEY_ENTER);
-  assert.match(panel.render(120).join("\n"), /^> Launch correction\s+correct\s*$/m);
+  assert.match(panel.render(120).join("\n"), /^(?:\S+\s+)?> Launch correction\s+correct\s*$/m);
   sendKeys(panel, "a");
   await settle();
   assert.deepEqual(applied.at(-1)?.overrides, emptySessionOverrides());

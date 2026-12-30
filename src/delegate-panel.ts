@@ -1873,10 +1873,9 @@ export class DelegatePanel implements Component, Focusable {
     const sectionEntries = SETTINGS_SECTIONS.flatMap((entry, index) =>
       this.sectionHasRows(index) ? [{ index, label: entry.label }] : [],
     );
-    // The column only replaces the tab strip when it has room and the active section has at least
-    // one row per section, so short sections keep the compact strip.
-    const sidebar =
-      width >= 110 && sectionEntries.length > 0 && rows.length >= sectionEntries.length;
+    // The column replaces the tab strip from 110 columns for every section. Short sections pad to
+    // the column height so all sections stay visible.
+    const sidebar = width >= 110 && sectionEntries.length > 0;
     const sidebarWidth = sidebar
       ? Math.max(...sectionEntries.map((entry) => visibleWidth(entry.label))) + 4
       : 0;
@@ -1911,15 +1910,21 @@ export class DelegatePanel implements Component, Focusable {
           : wrapTextWithAnsi(ACTION_DESCRIPTIONS[focused], Math.max(1, width - 2)).map((line) =>
               this.theme.fg("dim", `  ${line}`),
             );
+    const viewport = this.renderBlockViewport(blocks, selected, contentWidth, settingsBudget);
     const body = sidebar
       ? this.withSectionSidebar(
-          this.renderBlockViewport(blocks, selected, contentWidth, settingsBudget),
+          viewport.length < sectionEntries.length && settingsBudget >= sectionEntries.length
+            ? [
+                ...viewport,
+                ...Array.from({ length: sectionEntries.length - viewport.length }, () => ""),
+              ]
+            : viewport,
           sectionEntries,
           section,
           sidebarWidth,
           width,
         )
-      : this.renderBlockViewport(blocks, selected, width, settingsBudget);
+      : viewport;
 
     return [...tabs, ...preview, ...body, ...actions, ...hint.slice(0, hintRows)];
   }

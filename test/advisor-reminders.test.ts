@@ -1903,7 +1903,10 @@ test("a failed nudge write stops Save and names what was saved", async () => {
   // presenting the fallback as a level the user chose.
   const invalid = createPanelHarness({ advisorLevel: "off", advisorLevelInvalid: true });
   focusNudgeRow(invalid.panel);
-  assert.match(invalid.panel.render(120).join("\n"), /^> Advisor nudge\s+Invalid · standard\s*$/m);
+  assert.match(
+    invalid.panel.render(120).join("\n"),
+    /^(?:\S+\s+)?> Advisor nudge\s+Invalid · standard\s*$/m,
+  );
 
   // An unreadable file is reported by name instead of being overwritten.
   const blocked = createPanelHarness({ onSaveAdvisorLevel: async () => "unknown-state" });

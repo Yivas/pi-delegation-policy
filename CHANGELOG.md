@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Show the `/delegate` section sidebar in every section at 110 columns or wider, padding shorter sections when the terminal is tall enough so every section stays visible beside the rows. When height is tight, the sidebar fits the row viewport and shows a window around the active section. Terminals below 110 columns return to the tab strip, and terminals below 26 columns or 9 rows use the compact view with neither the settings list nor the sidebar.
+
 ## 0.46.0 - 2026-12-30
 
 ### Added
