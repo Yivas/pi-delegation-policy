@@ -6197,6 +6197,47 @@ test("typing in the palette never triggers the action shortcuts", () => {
   assert.doesNotMatch(panel.render(100).join("\n"), /Settings palette/);
 });
 
+test("the section sidebar keeps the active section marked", () => {
+  const { panel } = createPanelHarness({ rows: 30 });
+  sendKeys(panel, "/");
+  for (const character of "enable vision") sendKeys(panel, character);
+  sendKeys(panel, KEY_ENTER);
+  const wideLines = panel.render(120);
+  const wide = wideLines.join("\n");
+  assert.ok(wideLines.length <= 30);
+  assert.ok(wideLines.every((line) => visibleWidth(line) <= 120));
+  assert.ok(
+    wideLines.length <= panel.render(109).length,
+    "the column adds no height over the tab strip",
+  );
+  assert.doesNotMatch(wide, /Delegation {2}Extras {2}Context {2}Advisors/);
+  assert.match(wide, /^Delegation\s+> Enable Vision\s+off/m, "the row sits right of the column");
+  assert.match(wide, /^\[Visual\]\s+/m, "the active section is bracketed in the column");
+  assert.match(wide, /^Guard\s+/m, "the other sections stay in the column");
+  sendKeys(panel, KEY_DOWN);
+  assert.match(
+    panel.render(120).join("\n"),
+    /^Extras\s+> /m,
+    "the vertical arrows still walk the rows beside the column",
+  );
+});
+
+test("the tab strip stays below the sidebar rule", () => {
+  const { panel } = createPanelHarness({ rows: 30 });
+  // Delegation has fewer rows than sections with rows, so a wide terminal keeps the strip.
+  const short = panel.render(120).join("\n");
+  assert.match(short, /\[Delegation\] {2}Extras/, "a short active section keeps the tab strip");
+  assert.doesNotMatch(short, /^\[Delegation\]\s+> Intensity/m);
+  sendKeys(panel, "/");
+  for (const character of "enable vision") sendKeys(panel, character);
+  sendKeys(panel, KEY_ENTER);
+  const at110 = panel.render(110).join("\n");
+  assert.match(at110, /^\[Visual\]\s+\S/m, "110 columns switch the strip for the column");
+  const at109 = panel.render(109).join("\n");
+  assert.match(at109, /\[Visual\]/, "the active tab lives in the strip at 109 columns");
+  assert.doesNotMatch(at109, /^\[Visual\]\s+\S/m);
+});
+
 test("orchestrator is a schema 5 intensity and schema 2 rejects it", async () => {
   const schema = JSON.parse(
     await readFile(join(process.cwd(), "schema/delegation-policy.schema.json"), "utf8"),
@@ -7221,7 +7262,7 @@ test("the editor applies all nine visual slots, promotes them and keeps models w
     await open(async (panel) => {
       for (const field of ["visionEnabled", "design3dEnabled"]) {
         focusField(panel, field);
-        assert.match(panel.render(120).join("\n"), /^> Enable .*\s+off/m);
+        assert.match(panel.render(120).join("\n"), /^.*> Enable .*\s+off/m);
         sendKeys(panel, KEY_ENTER);
       }
       for (const family of ["imageAnalysis", "design3d", "uiDesign"]) {
@@ -7236,7 +7277,7 @@ test("the editor applies all nine visual slots, promotes them and keeps models w
             KEY_ENTER,
             KEY_ESCAPE,
           );
-          assert.match(panel.render(130).join("\n"), /^> .*example\//m);
+          assert.match(panel.render(130).join("\n"), /^.*> .*example\//m);
         }
         sendKeys(panel, "t", KEY_HOME, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_HOME, KEY_ENTER);
       }
@@ -7295,14 +7336,14 @@ test("the editor configures Video, applies it to the branch and promotes it", as
       openDelegateEditor(context({ branch, availableModels, runCustom }), pi);
     await open(async (panel) => {
       focusField(panel, "videoEnabled");
-      assert.match(panel.render(120).join("\n"), /^> Enable Video\s+off/m);
+      assert.match(panel.render(120).join("\n"), /^.*> Enable Video\s+off/m);
       sendKeys(panel, KEY_ENTER);
       for (const [index, field] of ["video", "video2", "video3"].entries()) {
         focusField(panel, field);
         sendKeys(panel, KEY_ENTER);
         for (const character of `video-${index + 1}`) sendKeys(panel, character);
         sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_ESCAPE);
-        assert.match(panel.render(130).join("\n"), /^> Video/m);
+        assert.match(panel.render(130).join("\n"), /^.*> Video/m);
       }
       sendKeys(panel, "t", KEY_HOME, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_HOME, KEY_ENTER);
       sendKeys(panel, "a");
@@ -7349,10 +7390,10 @@ test("reset clears staged Video values", () => {
   });
   focusField(harness.panel, "videoEnabled");
   sendKeys(harness.panel, KEY_ENTER);
-  assert.match(harness.panel.render(120).join("\n"), /^> Enable Video\s+on/m);
+  assert.match(harness.panel.render(120).join("\n"), /^.*> Enable Video\s+on/m);
   sendKeys(harness.panel, KEY_END, KEY_UP, KEY_ENTER);
   focusField(harness.panel, "videoEnabled");
-  assert.match(harness.panel.render(120).join("\n"), /^> Enable Video\s+off/m);
+  assert.match(harness.panel.render(120).join("\n"), /^.*> Enable Video\s+off/m);
 });
 
 test("an entry row stages an override for the branch and Save writes the sidecar", async () => {
@@ -7708,7 +7749,7 @@ test("the global-default row on a served Advisor goes straight to reading in rol
   assert.match(
     harness.panel.render(160).join("\n"),
     new RegExp(
-      `^> Advisor 2\\s+example-provider/example-model · ${REVIEWED_PACKAGE.package} 1\\.0\\.0 · reads files`,
+      `^.*> Advisor 2\\s+example-provider/example-model · ${REVIEWED_PACKAGE.package} 1\\.0\\.0 · reads files`,
       "m",
     ),
   );
@@ -7748,7 +7789,7 @@ test("the global-default row settles a served provider's package in tool mode", 
   assert.match(
     settled,
     new RegExp(
-      `^> Advisor 2\\s+example-provider/example-model · ${REVIEWED_PACKAGE.package} 1\\.0\\.0`,
+      `^.*> Advisor 2\\s+example-provider/example-model · ${REVIEWED_PACKAGE.package} 1\\.0\\.0`,
       "m",
     ),
   );
@@ -7813,7 +7854,7 @@ test("the global-default row still settles the package of a served Advisor in to
   sendKeys(harness.panel, KEY_ESCAPE);
   const view = harness.panel.render(120).join("\n");
   assert.doesNotMatch(view, /Advisor 2 (reading|profile)/);
-  assert.match(view, /^> Advisor 2\s+example-provider\/example-model\s*$/m);
+  assert.match(view, /^.*> Advisor 2\s+example-provider\/example-model\s*$/m);
   sendKeys(harness.panel, "a");
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(admissions, [], "the admission did not change, so it is not rewritten");
@@ -7845,7 +7886,7 @@ test("the global-default row on an Anthropic Advisor keeps its flag and asks for
   focusField(harness.panel, "advisor2");
   assert.match(
     harness.panel.render(160).join("\n"),
-    /^> Advisor 2\s+anthropic\/claude · reads files\s*$/m,
+    /^.*> Advisor 2\s+anthropic\/claude · reads files\s*$/m,
   );
   saveAsDefaults(harness.panel);
   await new Promise((resolve) => setImmediate(resolve));

@@ -1867,24 +1867,35 @@ export class DelegatePanel implements Component, Focusable {
     const focused = items[this.settingsIndex];
     this.syncSection();
     const section = this.currentSection;
-    const tabs = [this.renderSectionTabs(width, section)];
+    const rows = items.flatMap((item, index) =>
+      isDelegateField(item) && sectionOf(item) === section ? [{ item, index }] : [],
+    );
+    const sectionEntries = SETTINGS_SECTIONS.flatMap((entry, index) =>
+      this.sectionHasRows(index) ? [{ index, label: entry.label }] : [],
+    );
+    // The column only replaces the tab strip when it has room and the active section has at least
+    // one row per section, so short sections keep the compact strip.
+    const sidebar =
+      width >= 110 && sectionEntries.length > 0 && rows.length >= sectionEntries.length;
+    const sidebarWidth = sidebar
+      ? Math.max(...sectionEntries.map((entry) => visibleWidth(entry.label))) + 4
+      : 0;
+    const contentWidth = Math.max(1, width - sidebarWidth);
+    const tabs = sidebar ? [] : [this.renderSectionTabs(width, section)];
     const preview = this.renderPolicyPreview(width, budget, effective);
     const actions = ["", this.renderActionBar(width, items, focused)];
     const fixed = tabs.length + preview.length + actions.length;
     const hintRows = this.settingsHintRows(width, budget - fixed);
     const settingsBudget = Math.max(1, budget - fixed - hintRows);
-    const rows = items.flatMap((item, index) =>
-      isDelegateField(item) && sectionOf(item) === section ? [{ item, index }] : [],
-    );
     const labelWidth = Math.max(
       10,
-      Math.min(SECTION_LABEL_WIDTHS[section] ?? 16, Math.floor(width * 0.5)),
+      Math.min(SECTION_LABEL_WIDTHS[section] ?? 16, Math.floor(contentWidth * 0.5)),
     );
     const blocks = rows.map(({ item, index }) => [
       selectedLine(
         this.theme,
         `${pad(FIELD_LABELS[item], labelWidth)}${this.settingsValue(item, effective)}`,
-        width,
+        contentWidth,
         index === this.settingsIndex,
       ),
     ]);
@@ -1900,31 +1911,67 @@ export class DelegatePanel implements Component, Focusable {
           : wrapTextWithAnsi(ACTION_DESCRIPTIONS[focused], Math.max(1, width - 2)).map((line) =>
               this.theme.fg("dim", `  ${line}`),
             );
+    const body = sidebar
+      ? this.withSectionSidebar(
+          this.renderBlockViewport(blocks, selected, contentWidth, settingsBudget),
+          sectionEntries,
+          section,
+          sidebarWidth,
+          width,
+        )
+      : this.renderBlockViewport(blocks, selected, width, settingsBudget);
 
-    return [
-      ...tabs,
-      ...preview,
-      ...this.renderBlockViewport(blocks, selected, width, settingsBudget),
-      ...actions,
-      ...hint.slice(0, hintRows),
-    ];
+    return [...tabs, ...preview, ...body, ...actions, ...hint.slice(0, hintRows)];
+  }
+
+  private withSectionSidebar(
+    viewport: string[],
+    entries: { index: number; label: string }[],
+    current: number,
+    columnWidth: number,
+    width: number,
+  ): string[] {
+    if (viewport.length === 0) return viewport;
+    const active = Math.max(
+      0,
+      entries.findIndex((entry) => entry.index === current),
+    );
+    const start =
+      entries.length <= viewport.length
+        ? 0
+        : Math.max(
+            0,
+            Math.min(active - Math.floor(viewport.length / 2), entries.length - viewport.length),
+          );
+    const columns = entries.slice(start, start + viewport.length);
+    return viewport.map((line, rowIndex) => {
+      const entry = columns[rowIndex];
+      const column =
+        entry === undefined
+          ? ""
+          : entry.index === current
+            ? this.theme.fg("accent", this.theme.bold(`[${entry.label}]`))
+            : this.theme.fg("dim", entry.label);
+      return truncateToWidth(`${pad(column, columnWidth)}${line}`, width, "");
+    });
   }
 
   /** Every section name on one line; the current one is bracketed, so it reads without colour. */
   private renderSectionTabs(width: number, current: number): string {
-    const tabs = SETTINGS_SECTIONS.filter((_, index) => this.sectionHasRows(index)).map(
-      (section) => {
-        const index = SETTINGS_SECTIONS.indexOf(section);
-        return index === current
-          ? this.theme.fg("accent", this.theme.bold(`[${section.label}]`))
-          : this.theme.fg("dim", section.label);
-      },
+    const entries = SETTINGS_SECTIONS.flatMap((section, index) =>
+      this.sectionHasRows(index) ? [{ index, label: section.label }] : [],
+    );
+    const tabs = entries.map((entry) =>
+      entry.index === current
+        ? this.theme.fg("accent", this.theme.bold(`[${entry.label}]`))
+        : this.theme.fg("dim", entry.label),
     );
     const full = tabs.join("  ");
     if (visibleWidth(full) <= width) return full;
     const compact = tabs.join(" ");
     if (visibleWidth(compact) <= width) return compact;
-    return truncateToWidth(tabs[current] ?? compact, width, "…");
+    const active = entries.findIndex((entry) => entry.index === current);
+    return truncateToWidth(tabs[active] ?? compact, width, "…");
   }
 
   /** The four actions on one line; the focused one is marked with `>` as well as by colour. */
