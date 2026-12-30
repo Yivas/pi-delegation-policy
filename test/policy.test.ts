@@ -6044,7 +6044,11 @@ test("the model picker groups by provider, pins the current model and shows capa
   sendKeys(panel, KEY_UP, KEY_UP, KEY_UP);
   const scrolled = panel.render(70).join("\n");
   assert.match(scrolled, /▸ current: provider-b\/zulu/);
-  assert.match(scrolled, /^> alpha · reasoning · images/m);
+  assert.match(
+    scrolled,
+    /^> alpha \[provider-a\] · reasoning · images/m,
+    "a scrolled row names its provider when the heading left the window",
+  );
   sendKeys(panel, KEY_ENTER);
   assert.deepEqual(panel.getDraft().small, { provider: "provider-a", model: "alpha" });
 
@@ -6063,6 +6067,21 @@ test("the model picker groups by provider, pins the current model and shows capa
   assert.match(flat, /alpha \[provider-a\] · reasoning · images/);
   assert.match(flat, /beta \[provider-a\]/);
   assert.doesNotMatch(flat, /zulu \[provider-b\]/);
+
+  // A nine-row terminal with a notice still shows the selected model: current gives way first.
+  const tight = createPanelHarness({
+    rows: 9,
+    candidates,
+    diagnostics: ["Diagnostic line that takes one body row."],
+    session: {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      small: { provider: "provider-b", model: "zulu" },
+    },
+  });
+  sendKeys(tight.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  const tightView = tight.panel.render(64).join("\n");
+  assert.match(tightView, /zulu \[provider-b\] · images/);
+  assert.doesNotMatch(tightView, /▸ current:/);
 });
 
 test("the model list uses the terminal height instead of a fixed cap", () => {
@@ -6087,11 +6106,13 @@ test("the palette jumps to a setting across sections", () => {
   const { panel } = createPanelHarness({ rows: 60 });
   const hint = panel.render(100).at(-1) ?? "";
   assert.match(hint, /\/ palette/);
-  assert.ok(visibleWidth(hint) <= 100, "the settings hint still fits in 100 columns");
+  assert.ok(visibleWidth(hint) <= 80, "the settings hint fits an 80-column terminal too");
   assert.match(hint, /Esc$/, "the full hint survives without truncation");
   sendKeys(panel, "/");
   const opened = panel.render(100).join("\n");
   assert.match(opened, /Delegation policy \/ Settings palette/);
+  assert.equal(opened.includes("\x1b_pi:c"), true, "the palette focuses the search field");
+  assert.doesNotMatch(opened, /Advisors › Advisor 2/);
   const intensity = opened.indexOf("Delegation › Intensity");
   const preference = opened.indexOf("Delegation › Preference");
   const guard = opened.indexOf("Guard › Guard reviewer model");
@@ -6111,8 +6132,31 @@ test("the palette jumps to a setting across sections", () => {
   sendKeys(panel, "/");
   for (const character of "zzzzzz") sendKeys(panel, character);
   assert.match(panel.render(100).join("\n"), /No matching settings/);
+  sendKeys(panel, KEY_ENTER);
+  assert.match(panel.render(100).join("\n"), /Settings palette/);
   sendKeys(panel, KEY_ESCAPE);
   assert.match(panel.render(100).join("\n"), /^> Launch correction/m);
+
+  // A new query always opens on its best match, not on whichever row was selected before.
+  const fresh = createPanelHarness({ rows: 60 });
+  sendKeys(fresh.panel, "/");
+  for (const character of "model") sendKeys(fresh.panel, character);
+  const expected = fresh.panel
+    .render(100)
+    .join("\n")
+    .match(/^> .*$/m)?.[0];
+  const moved = createPanelHarness({ rows: 60 });
+  sendKeys(moved.panel, "/", KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN);
+  for (const character of "model") sendKeys(moved.panel, character);
+  const movedView = moved.panel.render(100).join("\n");
+  assert.match(movedView, /Search: model/);
+  assert.equal(movedView.match(/^> .*$/m)?.[0], expected);
+  assert.doesNotMatch(expected ?? "", /Large model/, "the old row did not survive the new query");
+
+  const narrow = createPanelHarness({ rows: 24 });
+  sendKeys(narrow.panel, "/");
+  const narrowLines = narrow.panel.render(26);
+  assert.ok(narrowLines.every((line) => visibleWidth(line) <= 26));
 
   const compact = createPanelHarness({ rows: 7 });
   sendKeys(compact.panel, "/");

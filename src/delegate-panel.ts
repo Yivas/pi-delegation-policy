@@ -1835,7 +1835,7 @@ export class DelegatePanel implements Component, Focusable {
   private renderFooter(width: number): string[] {
     const hint =
       this.mode.kind === "settings"
-        ? "↑↓ move · ←→ section · Enter edit · t thinking · / palette · A apply · S save · C continuity · Esc"
+        ? "↑↓ · ←→ · Enter · t thinking · / palette · A apply · S save · C continuity · Esc"
         : this.mode.kind === "palette"
           ? "Type to filter · ↑↓ move · Enter jump · Esc back"
           : this.mode.kind === "global-write-confirm"
@@ -3258,18 +3258,15 @@ export class DelegatePanel implements Component, Focusable {
         mode.selected === index,
       ),
     );
-    // The field's own model stays fixed above the list while the list scrolls. Inheriting the
-    // global default or leaving the field disabled already read on the pinned rows.
-    const current =
-      mode.field === "guardReviewerModel"
-        ? this.reviewerReference()
-        : isEntryField(mode.field)
-          ? (this.entryList(mode.field) ?? null)
-          : this.modelSetting(this.draft, mode.field);
+    // The current line stays fixed above the list while it scrolls, but it yields before hiding the
+    // last row: a field inheriting the global default or disabled already reads on the pinned rows.
+    const current = this.currentModelFor(mode.field);
+    const baseFixedRows = 1 + pinnedLines.length;
+    const currentRows = current && budget - (baseFixedRows + 1) >= 1 ? 1 : 0;
     const currentLine = current
       ? truncateToWidth(this.theme.fg("muted", `▸ current: ${modelText(current)}`), width, "")
       : undefined;
-    const fixedRows = 1 + pinnedLines.length + (currentLine ? 1 : 0);
+    const fixedRows = baseFixedRows + currentRows;
     const dividerRows = budget > fixedRows + 2 ? 1 : 0;
     const selectedChoice = choices[mode.selected];
     const metadata =
@@ -3305,7 +3302,7 @@ export class DelegatePanel implements Component, Focusable {
     return [
       truncateToWidth(`Search: ${inputText}`, width, ""),
       ...pinnedLines,
-      ...(currentLine ? [currentLine] : []),
+      ...(currentLine && currentRows ? [currentLine] : []),
       ...(dividerRows ? [this.theme.fg("borderMuted", "─".repeat(width))] : []),
       ...modelLines,
       ...(detailRows ? ["", ...details.map((line) => this.theme.fg("muted", `  ${line}`))] : []),
@@ -3368,7 +3365,26 @@ export class DelegatePanel implements Component, Focusable {
       0,
       Math.min(selectedIndex - Math.floor(contentBudget / 2), lines.length - contentBudget),
     );
-    const end = Math.min(lines.length, start + contentBudget);
+    let end = Math.min(lines.length, start + contentBudget);
+    // Never leave a provider heading alone at the foot of the window.
+    if (end - 1 > start && owners[end - 1] === -1) end -= 1;
+    if (grouped && mode.selected === selectedModel + pinnedCount) {
+      let header = selectedIndex;
+      while (header > 0 && owners[header] >= 0) header -= 1;
+      if (header < start || header >= end) {
+        // The heading scrolled away, so the selected row names its provider instead.
+        const choice = models[selectedModel];
+        if (choice.kind === "model") {
+          const label = `${choice.label} ${this.theme.fg("muted", `[${choice.reference.provider}]`)}${capabilities.get(choice.key) ?? ""}`;
+          if (visibleWidth(label) <= width - 2)
+            lines[selectedIndex] = truncateToWidth(
+              selectedLine(this.theme, label, width, true),
+              width,
+              "",
+            );
+        }
+      }
+    }
     const visible = owners.slice(start, end).filter((owner) => owner >= 0);
     const first = (visible[0] ?? selectedModel) + 1;
     const last = (visible[visible.length - 1] ?? selectedModel) + 1;
@@ -3376,6 +3392,24 @@ export class DelegatePanel implements Component, Focusable {
       ...lines.slice(start, end),
       truncateToWidth(this.theme.fg("dim", `  ${first}–${last} of ${models.length}`), width, ""),
     ].slice(0, budget);
+  }
+
+  /**
+   * The model a field sets for this session or branch. A field on the inherited default has no
+   * current line of its own because the pinned rows already name that model.
+   */
+  private currentModelFor(field: PanelModelField): ModelRef | null | undefined {
+    if (field === "guardReviewerModel")
+      return this.draftGuardMode.reviewer.model === this.guardMode.reviewer.model
+        ? undefined
+        : this.reviewerReference();
+    if (isEntryField(field)) {
+      const current = this.entryList(field);
+      return JSON.stringify(current) === JSON.stringify(this.entryList(field, true))
+        ? undefined
+        : current;
+    }
+    return this.modelSetting(this.draft, field);
   }
 
   private paletteFields(query: string): DelegateField[] {
@@ -4301,12 +4335,10 @@ export class DelegatePanel implements Component, Focusable {
       this.mode = { kind: "settings" };
       this.syncSection();
     } else {
-      const previous = matches[this.mode.selected];
       this.searchInput.handleInput(data);
       this.mode.query = this.searchInput.getValue();
-      const nextMatches = this.paletteFields(this.mode.query);
-      const preserved = previous ? nextMatches.indexOf(previous) : -1;
-      this.mode.selected = preserved >= 0 ? preserved : 0;
+      // A new query opens on its first match: keeping an old row can jump to a worse match.
+      this.mode.selected = 0;
     }
   }
 
