@@ -2312,6 +2312,34 @@ test("thinking command rejects a level the model does not support", async () => 
     const cleared = branch.at(-1)?.data as { thinking?: Record<string, unknown> };
     assert.equal(cleared.thinking?.small, null);
     assert.equal(await readFile(path, "utf8"), globalBefore, "no global file is written");
+
+    await writeConfig(path, { ...defaults, intensity: "normal", small: null });
+    branch.length = 0;
+    await run("thinking small high");
+    assert.match(notices.at(-1) ?? "", /Small has no model configured/);
+    assert.equal(branch.length, 0, "an explicit level still needs a model");
+    await run("thinking small default");
+    assert.equal(
+      (branch.at(-1)?.data as { thinking?: Record<string, unknown> }).thinking?.small,
+      null,
+      "default clears even while the role is disabled",
+    );
+
+    await writeConfig(path, {
+      ...defaults,
+      intensity: "normal",
+      small: { provider: "example", model: "ghost" },
+    });
+    branch.length = 0;
+    await run("thinking small high");
+    assert.match(notices.at(-1) ?? "", /is not available in this session/);
+    assert.equal(branch.length, 0, "an explicit level still needs an available model");
+    await run("thinking small default");
+    assert.equal(
+      (branch.at(-1)?.data as { thinking?: Record<string, unknown> }).thinking?.small,
+      null,
+      "default clears even while the role model is unavailable",
+    );
   });
 });
 
@@ -7083,12 +7111,12 @@ test("a role without a usable model lists seven locked levels with its reason", 
   focusField(disabledRole.panel, "small");
   sendKeys(disabledRole.panel, "t");
   const choicesView = disabledRole.panel.render(100).join("\n");
-  assert.match(choicesView, /Small is disabled; levels cannot be listed\./);
+  assert.match(choicesView, /Small is disabled; levels cannot be selected\./);
   assert.match(choicesView, /Fixed level…/);
   assert.match(choicesView, /Range \(min–max\)…/);
   sendKeys(disabledRole.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   const lockedView = disabledRole.panel.render(100).join("\n");
-  assert.match(lockedView, /Small is disabled; levels cannot be listed\./);
+  assert.match(lockedView, /Small is disabled; levels cannot be selected\./);
   for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"])
     assert.match(lockedView, new RegExp(`^  ${level}  blocked\\s*$`, "m"));
   sendKeys(disabledRole.panel, KEY_ENTER);
@@ -7102,7 +7130,7 @@ test("a role without a usable model lists seven locked levels with its reason", 
   const missingView = missingModel.panel.render(100).join("\n");
   assert.match(
     missingView,
-    /Small model example\/small is not available; levels cannot be listed\./,
+    /Small model example\/small is not available; levels cannot be selected\./,
   );
   assert.match(missingView, /^ {2}high {2}blocked\s*$/m);
   sendKeys(missingModel.panel, KEY_ENTER);
@@ -7154,6 +7182,75 @@ test("choosing a model opens its thinking picker", () => {
   sendKeys(harness.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   sendKeys(harness.panel, KEY_END, KEY_ENTER);
   assert.deepEqual(harness.panel.getDraft().thinking, { small: { level: "high" } });
+});
+
+test("the thinking level viewport keeps the selected row visible", () => {
+  const { panel } = createPanelHarness({ rows: 10 });
+  focusField(panel, "small");
+  sendKeys(panel, "t", KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  for (let index = 0; index < 4; index += 1) sendKeys(panel, KEY_DOWN);
+  sendKeys(panel, KEY_ENTER);
+  const maximum = panel.render(80).join("\n");
+  assert.match(maximum, /Inclusive maximum, never below the chosen minimum\./);
+  assert.match(maximum, /^> high\s*$/m, "the chosen maximum stays visible in a short terminal");
+  sendKeys(panel, KEY_ENTER);
+  assert.deepEqual(panel.getDraft().thinking, { small: { level: "high" } });
+});
+
+test("inheriting a global model or policy revalidates thinking", () => {
+  const limitedLarge = { ...model(large), thinkingLevelMap: { high: null } } as TestModel;
+  const weakSmall = { ...model(small), thinkingLevelMap: { high: null } } as TestModel;
+  const inheritedModel = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, small, thinking: { small: { level: "high" } } },
+    candidates: [weakSmall, model(medium), limitedLarge, model(uiDesign)],
+  });
+  focusField(inheritedModel.panel, "small");
+  sendKeys(inheritedModel.panel, KEY_ENTER, KEY_ENTER);
+  assert.match(
+    inheritedModel.panel.render(120).join("\n"),
+    /Small thinking reset to Auto: example\/small does not support high\./,
+  );
+  assert.deepEqual(inheritedModel.panel.getDraft().thinking, { small: null });
+
+  const inheritedPolicy = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, thinking: { small: { level: "high" } } },
+    candidates: [model(small), model(medium), limitedLarge, model(uiDesign)],
+  });
+  focusField(inheritedPolicy.panel, "small");
+  sendKeys(inheritedPolicy.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  assert.deepEqual(inheritedPolicy.panel.getDraft().thinking, { small: null });
+  assert.match(inheritedPolicy.panel.render(120).join("\n"), /^> Auto /m);
+  sendKeys(inheritedPolicy.panel, KEY_UP, KEY_ENTER);
+  assert.deepEqual(inheritedPolicy.panel.getDraft().thinking, { small: null });
+  assert.match(
+    inheritedPolicy.panel.render(120).join("\n"),
+    /Small thinking reset to Auto: example\/large does not support high\./,
+  );
+
+  const limitedWriter = {
+    ...model({ provider: "example", model: "limited-writer" }, "Limited writer"),
+    thinkingLevelMap: { high: null },
+  } as TestModel;
+  const entry = createPanelHarness({
+    rows: 30,
+    candidates: [model(small), model(medium), model(large), model(uiDesign), limitedWriter],
+    roleEntries: {
+      uiDesign: [],
+      writing: [{ provider: "example", model: "limited-writer", thinking: { level: "high" } }],
+    },
+  });
+  focusField(entry.panel, "writing");
+  sendKeys(entry.panel, KEY_ENTER);
+  for (let index = 0; index < 8; index += 1) sendKeys(entry.panel, KEY_UP);
+  sendKeys(entry.panel, KEY_ENTER);
+  const entryView = entry.panel.render(120).join("\n");
+  assert.match(
+    entryView,
+    /Writing thinking reset to Auto: example\/limited-writer does not support high\./,
+  );
+  assert.match(entryView, /Writing\s+example\/limited-writer · auto/);
 });
 
 test("a model change that cannot honour the policy resets it to auto", () => {

@@ -3266,25 +3266,25 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
         }
         if (action.kind === "thinking") {
           const state = await loadRuntime(ctx);
-          const reference =
-            action.role === "uiDesign" ? state.effective.uiDesign : state.effective[action.role];
           const label = ROLE_LABELS[action.role];
-          if (!reference) {
-            ctx.ui.notify(
-              `${label} has no model configured, so its thinking policy was not changed.`,
-              "error",
-            );
-            return;
-          }
-          const status = validateModelReference(ctx, reference);
-          if (status.kind !== "available") {
-            ctx.ui.notify(
-              `${label} model ${formatModelRef(reference)} is not available in this session, so its thinking policy was not changed.`,
-              "error",
-            );
-            return;
-          }
           if (action.policy) {
+            const reference =
+              action.role === "uiDesign" ? state.effective.uiDesign : state.effective[action.role];
+            if (!reference) {
+              ctx.ui.notify(
+                `${label} has no model configured, so its thinking policy was not changed.`,
+                "error",
+              );
+              return;
+            }
+            const status = validateModelReference(ctx, reference);
+            if (status.kind !== "available") {
+              ctx.ui.notify(
+                `${label} model ${formatModelRef(reference)} is not available in this session, so its thinking policy was not changed.`,
+                "error",
+              );
+              return;
+            }
             const supported = getSupportedThinkingLevels(status.model);
             const levels =
               "level" in action.policy

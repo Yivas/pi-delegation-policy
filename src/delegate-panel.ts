@@ -2424,23 +2424,23 @@ export class DelegatePanel implements Component, Focusable {
     const state = resolveDelegateState(this.global, this.draft);
     if (!isEntryField(key) && this.modelSetting(this.draft, key) === null)
       return {
-        reason: `${ROLE_LABELS[key]} is disabled for this session; levels cannot be listed.`,
+        reason: `${ROLE_LABELS[key]} is disabled for this session; levels cannot be selected.`,
       };
     const reference = isEntryField(key) ? this.entryList(key) : state[key];
     if (reference === null)
       return {
-        reason: `${ROLE_LABELS[key]} is disabled; levels cannot be listed.`,
+        reason: `${ROLE_LABELS[key]} is disabled; levels cannot be selected.`,
       };
     if (reference === undefined)
       return {
-        reason: `${ROLE_LABELS[key]} is not configured; levels cannot be listed.`,
+        reason: `${ROLE_LABELS[key]} is not configured; levels cannot be selected.`,
       };
     const model = this.candidates.find(
       (candidate) => candidate.provider === reference.provider && candidate.id === reference.model,
     );
     if (!model)
       return {
-        reason: `${ROLE_LABELS[key]} model ${reference.provider}/${reference.model} is not available; levels cannot be listed.`,
+        reason: `${ROLE_LABELS[key]} model ${reference.provider}/${reference.model} is not available; levels cannot be selected.`,
       };
     return {
       levels: getSupportedThinkingLevels(model).filter(isThinkingLevelName),
@@ -2538,7 +2538,7 @@ export class DelegatePanel implements Component, Focusable {
     const header = [...prompt, ...reason];
     const viewport = this.renderBlockViewport(
       blocks,
-      selectedLevel ? selectable.indexOf(selectedLevel) : 0,
+      selectedLevel ? THINKING_LEVEL_NAMES.indexOf(selectedLevel) : 0,
       width,
       Math.max(1, budget - header.length),
     );
@@ -4033,6 +4033,7 @@ export class DelegatePanel implements Component, Focusable {
     if (!choice) return;
     if (choice.action === "inherit") {
       this.setThinkingPolicy(field, undefined);
+      this.reconcileThinking(field);
       this.mode = { kind: "settings" };
       return;
     }
@@ -4547,6 +4548,7 @@ export class DelegatePanel implements Component, Focusable {
       // every slot of it and the rows show the file again.
       if (choice.kind === "global") {
         this.stageEntries(family);
+        this.reconcileThinking(field);
         this.mode = { kind: "settings" };
         return;
       }
@@ -4612,7 +4614,11 @@ export class DelegatePanel implements Component, Focusable {
           kind: "info",
           text: `${blind} Analysis of images will not use ${blind.includes(",") ? "them" : "it"}, only presentation edits.`,
         };
-      this.mode = choice.kind === "model" ? this.thinkingAfterModel(field) : { kind: "settings" };
+      if (choice.kind === "model") this.mode = this.thinkingAfterModel(field);
+      else {
+        this.reconcileThinking(field);
+        this.mode = { kind: "settings" };
+      }
       return;
     }
     if (choice.kind === "global") delete this.draft[field];
@@ -4623,6 +4629,7 @@ export class DelegatePanel implements Component, Focusable {
       this.mode = this.thinkingAfterModel(field);
       return;
     }
+    this.reconcileThinking(field);
     this.mode = { kind: "settings" };
   }
 
