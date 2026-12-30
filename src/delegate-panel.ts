@@ -138,6 +138,24 @@ const AUTO_FOR_SESSION = "Auto (the agent chooses at launch)";
 const FIXED_LEVEL = "Fixed level…";
 const RANGE_LEVELS = "Range (min–max)…";
 
+/** Every role and optional entry with a thinking policy, in the order the Thinking section lists them. */
+const THINKING_OWNERS = [
+  "small",
+  "medium",
+  "large",
+  "uiDesign",
+  "uiDesign2",
+  "uiDesign3",
+  "writing",
+  "writing2",
+  "writing3",
+  ...VISUAL_SPECIALIST_ENTRY_KEYS,
+  ...VIDEO_ENTRY_KEYS,
+] as const;
+/** A row of the Thinking section. It edits the same policy as `t` on the owner's model row. */
+type ThinkingField = `thinking:${(typeof THINKING_OWNERS)[number]}`;
+const THINKING_FIELDS = THINKING_OWNERS.map((owner): ThinkingField => `thinking:${owner}`);
+
 const FIELD_IDS = [
   "intensity",
   "preference",
@@ -150,6 +168,7 @@ const FIELD_IDS = [
   "writing",
   "writing2",
   "writing3",
+  ...THINKING_FIELDS,
   "contextShunt",
   "contextAdvanced",
   "advisorMode",
@@ -261,6 +280,18 @@ function isThinkingKey(field: string): field is ThinkingKey {
 }
 function isThinkingOwner(field: string): field is ThinkingOwner {
   return isThinkingKey(field) || isEntryField(field);
+}
+function isThinkingField(field: string): field is ThinkingField {
+  return field.startsWith("thinking:");
+}
+function thinkingOwnerOf(field: ThinkingField): ThinkingOwner {
+  return field.slice("thinking:".length) as ThinkingOwner;
+}
+/** One text per Thinking row, so a role added to the list cannot miss its label or description. */
+function thinkingFieldTexts(text: (owner: ThinkingOwner) => string): Record<ThinkingField, string> {
+  return Object.fromEntries(
+    THINKING_FIELDS.map((field) => [field, text(thinkingOwnerOf(field))]),
+  ) as Record<ThinkingField, string>;
 }
 /** What a promoted thinking policy is called on the save confirmation. */
 const THINKING_LABELS: Record<ThinkingKey, string> = {
@@ -555,6 +586,7 @@ const FIELD_LABELS: Record<DelegateField, string> = {
   writing: "Writing",
   writing2: "Writing 2",
   writing3: "Writing 3",
+  ...thinkingFieldTexts((owner) => ROLE_LABELS[owner]),
   contextShunt: "Context protection",
   contextAdvanced: "Context advanced",
   advisor: "Advisor 1",
@@ -589,6 +621,7 @@ const SETTINGS_SECTIONS: readonly { label: string; fields: readonly DelegateFiel
     label: "Extras",
     fields: ["uiDesign", "uiDesign2", "uiDesign3", "writing", "writing2", "writing3"],
   },
+  { label: "Thinking", fields: THINKING_FIELDS },
   { label: "Context", fields: ["contextShunt", "contextAdvanced"] },
   {
     label: "Advisors",
@@ -663,6 +696,10 @@ const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
   writing: "Models the user chose for text other people read; public prose and microcopy only.",
   writing2: "Second Writing entry; this conversation until you save it as a default.",
   writing3: "Third Writing entry; this conversation until you save it as a default.",
+  ...thinkingFieldTexts(
+    (owner) =>
+      `Thinking for ${ROLE_LABELS[owner]}: auto, one fixed level, or a range its model supports.`,
+  ),
   contextShunt: "Off, observe, or enforce bounded context protection.",
   contextAdvanced:
     "Reader role, limits, and path patterns; each value can inherit from global defaults.",
@@ -1514,6 +1551,7 @@ export class DelegatePanel implements Component, Focusable {
       ...FIELD_IDS.filter(
         (field) =>
           (!isAdvisorField(field) || advisorIndex(field) <= configured) &&
+          (!isThinkingField(field) || this.thinkingRowVisible(thinkingOwnerOf(field), effective)) &&
           // An entry row appears only once the row that anchors it is configured, so the list never
           // offers a family with a hole in it.
           (!isEntryField(field) || this.entryRowVisible(field, effective)),
@@ -1862,7 +1900,7 @@ export class DelegatePanel implements Component, Focusable {
    * section is drawn, so the panel is as tall as its largest group and not as the whole list.
    */
   private renderSettings(width: number, budget: number): string[] {
-    const effective = resolveDelegateState(this.global, this.draft);
+    const effective = resolveDelegateState(this.global, this.draft, this.draftRoleEntries);
     const items = this.settingsItems();
     const focused = items[this.settingsIndex];
     this.syncSection();
@@ -2080,6 +2118,11 @@ export class DelegatePanel implements Component, Focusable {
     field: DelegateField,
     effective: ReturnType<typeof resolveDelegateState>,
   ): string {
+    if (isThinkingField(field)) {
+      const owner = thinkingOwnerOf(field);
+      const configured = isEntryField(owner) ? this.entryList(owner) : effective[owner];
+      return configured ? this.thinkingLabel(owner) : "no model";
+    }
     if (isEntryField(field)) {
       const current = this.entryList(field);
       const family = entryFamilyOf(field);
@@ -2377,6 +2420,15 @@ export class DelegatePanel implements Component, Focusable {
     return this.entryList(parent) !== undefined;
   }
 
+  /** The first slot of every family always has a Thinking row; the later ones need a model. */
+  private thinkingRowVisible(owner: ThinkingOwner, effective: EffectiveDelegateState): boolean {
+    return (
+      !isEntryField(owner) ||
+      ENTRY_FIELD_PARENT[owner] === "always" ||
+      (this.entryRowVisible(owner, effective) && this.entryList(owner) !== undefined)
+    );
+  }
+
   private thinkingSetting(
     state: GlobalDefaults | SessionDelegateState,
     key: ThinkingKey,
@@ -2436,7 +2488,7 @@ export class DelegatePanel implements Component, Focusable {
     field: ThinkingOwner,
   ): { levels: ThinkingLevelName[]; model: string } | { reason: string } {
     const key = field;
-    const state = resolveDelegateState(this.global, this.draft);
+    const state = resolveDelegateState(this.global, this.draft, this.draftRoleEntries);
     if (!isEntryField(key) && this.modelSetting(this.draft, key) === null)
       return {
         reason: `${ROLE_LABELS[key]} is disabled for this session; levels cannot be selected.`,
@@ -2593,6 +2645,21 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   private sourceDetails(field: DelegateField): string[] {
+    if (isThinkingField(field)) {
+      const owner = thinkingOwnerOf(field);
+      if (isEntryField(owner))
+        return [
+          "built-in auto",
+          `global ${thinkingText(this.entryList(owner, true)?.thinking)}`,
+          `this conversation ${thinkingText(this.entryList(owner)?.thinking)}`,
+        ];
+      const local = this.thinkingSetting(this.draft, owner);
+      return [
+        "built-in auto",
+        `global ${thinkingText(this.thinkingSetting(this.global, owner))}`,
+        `session ${local === undefined ? "inherit" : thinkingText(local)}`,
+      ];
+    }
     if (field === "intensity") {
       return [
         "built-in off",
@@ -3320,16 +3387,7 @@ export class DelegatePanel implements Component, Focusable {
         mode.selected === index,
       ),
     );
-    // The current line stays fixed above the list while it scrolls, but it yields before hiding the
-    // last row: a field inheriting the global default or disabled already reads on the pinned rows.
-    const current = this.currentModelFor(mode.field);
-    const baseFixedRows = 1 + pinnedLines.length;
-    const currentRows = current && budget - (baseFixedRows + 1) >= 1 ? 1 : 0;
-    const currentLine = current
-      ? truncateToWidth(this.theme.fg("muted", `▸ current: ${modelText(current)}`), width, "")
-      : undefined;
-    const fixedRows = baseFixedRows + currentRows;
-    const dividerRows = budget > fixedRows + 2 ? 1 : 0;
+    const dividerRows = budget > pinnedLines.length + 3 ? 1 : 0;
     const selectedChoice = choices[mode.selected];
     const metadata =
       selectedChoice?.kind === "model"
@@ -3340,16 +3398,27 @@ export class DelegatePanel implements Component, Focusable {
             ),
           )
         : [];
-    const reservedModelRows = models.length > 0 && budget > fixedRows + dividerRows ? 1 : 0;
-    const availableDetailRows = Math.max(
-      0,
-      budget - fixedRows - dividerRows - reservedModelRows - 1,
-    );
+    const fixedRows = 1 + pinnedLines.length + dividerRows;
+    const reservedModelRows = models.length > 0 && budget > fixedRows ? 1 : 0;
+    const availableDetailRows = Math.max(0, budget - fixedRows - reservedModelRows - 1);
     const details = metadata.slice(0, availableDetailRows);
     const detailRows = details.length > 0 ? details.length + 1 : 0;
-    const availableListRows = Math.max(0, budget - fixedRows - dividerRows - detailRows);
-    const modelLines = this.renderModelList(mode, models, pinnedCount, width, availableListRows);
-    if (models.length === 0 && modelLines.length < availableListRows) {
+    const availableListRows = Math.max(0, budget - fixedRows - detailRows);
+    const listBudget = Math.min(11, availableListRows);
+    const modelBlocks = models.map((choice, index) => {
+      const combinedIndex = index + pinnedCount;
+      const provider = choice.kind === "model" ? choice.reference.provider : "";
+      const label = provider
+        ? `${choice.label} ${this.theme.fg("muted", `[${provider}]`)}`
+        : choice.label;
+      return [selectedLine(this.theme, label, width, mode.selected === combinedIndex)];
+    });
+    const modelSelected = Math.max(0, mode.selected - pinnedCount);
+    const modelLines =
+      listBudget > 0 && modelBlocks.length > 0
+        ? this.renderBlockViewport(modelBlocks, modelSelected, width, listBudget, 10)
+        : [];
+    if (models.length === 0 && modelLines.length < listBudget) {
       modelLines.push(
         truncateToWidth(
           this.theme.fg(
@@ -3364,114 +3433,10 @@ export class DelegatePanel implements Component, Focusable {
     return [
       truncateToWidth(`Search: ${inputText}`, width, ""),
       ...pinnedLines,
-      ...(currentLine && currentRows ? [currentLine] : []),
       ...(dividerRows ? [this.theme.fg("borderMuted", "─".repeat(width))] : []),
       ...modelLines,
       ...(detailRows ? ["", ...details.map((line) => this.theme.fg("muted", `  ${line}`))] : []),
     ].slice(0, budget);
-  }
-
-  /**
-   * Renders the model rows, grouped under provider headings until the user searches. The list takes
-   * whatever height the viewport leaves instead of a fixed cap, keeping the selected row visible.
-   */
-  private renderModelList(
-    mode: Extract<PanelMode, { kind: "model" }>,
-    models: ModelChoice[],
-    pinnedCount: number,
-    width: number,
-    budget: number,
-  ): string[] {
-    if (budget <= 0 || models.length === 0) return [];
-    const capabilities = new Map(
-      this.candidates.map((candidate) => {
-        const badges = [
-          ...(candidate.reasoning === true ? ["reasoning"] : []),
-          ...(candidate.input?.includes("image") ? ["images"] : []),
-        ];
-        return [
-          modelKey({ provider: candidate.provider, model: candidate.id }),
-          badges.length > 0 ? ` · ${badges.join(" · ")}` : "",
-        ] as const;
-      }),
-    );
-    const grouped = mode.query === "";
-    const selectedModel = Math.max(0, Math.min(mode.selected - pinnedCount, models.length - 1));
-    const lines: string[] = [];
-    const owners: number[] = [];
-    let provider: string | undefined;
-    for (const [index, choice] of models.entries()) {
-      if (choice.kind !== "model") continue;
-      const badges = capabilities.get(choice.key) ?? "";
-      if (grouped && choice.reference.provider !== provider) {
-        provider = choice.reference.provider;
-        lines.push(truncateToWidth(this.theme.fg("muted", `── ${provider} ──`), width, ""));
-        owners.push(-1);
-      }
-      const label = grouped
-        ? `${choice.label}${badges}`
-        : `${choice.label} ${this.theme.fg("muted", `[${choice.reference.provider}]`)}${badges}`;
-      lines.push(
-        truncateToWidth(
-          selectedLine(this.theme, label, width, mode.selected === index + pinnedCount),
-          width,
-          "",
-        ),
-      );
-      owners.push(index);
-    }
-    if (lines.length <= budget) return lines;
-    const contentBudget = Math.max(1, budget - 1);
-    const selectedIndex = Math.max(0, owners.indexOf(selectedModel));
-    const start = Math.max(
-      0,
-      Math.min(selectedIndex - Math.floor(contentBudget / 2), lines.length - contentBudget),
-    );
-    let end = Math.min(lines.length, start + contentBudget);
-    // Never leave a provider heading alone at the foot of the window.
-    if (end - 1 > start && owners[end - 1] === -1) end -= 1;
-    if (grouped && mode.selected === selectedModel + pinnedCount) {
-      let header = selectedIndex;
-      while (header > 0 && owners[header] >= 0) header -= 1;
-      if (header < start || header >= end) {
-        // The heading scrolled away, so the selected row names its provider instead.
-        const choice = models[selectedModel];
-        if (choice.kind === "model") {
-          const label = `${choice.label} ${this.theme.fg("muted", `[${choice.reference.provider}]`)}${capabilities.get(choice.key) ?? ""}`;
-          if (visibleWidth(label) <= width - 2)
-            lines[selectedIndex] = truncateToWidth(
-              selectedLine(this.theme, label, width, true),
-              width,
-              "",
-            );
-        }
-      }
-    }
-    const visible = owners.slice(start, end).filter((owner) => owner >= 0);
-    const first = (visible[0] ?? selectedModel) + 1;
-    const last = (visible[visible.length - 1] ?? selectedModel) + 1;
-    return [
-      ...lines.slice(start, end),
-      truncateToWidth(this.theme.fg("dim", `  ${first}–${last} of ${models.length}`), width, ""),
-    ].slice(0, budget);
-  }
-
-  /**
-   * The model a field sets for this session or branch. A field on the inherited default has no
-   * current line of its own because the pinned rows already name that model.
-   */
-  private currentModelFor(field: PanelModelField): ModelRef | null | undefined {
-    if (field === "guardReviewerModel")
-      return this.draftGuardMode.reviewer.model === this.guardMode.reviewer.model
-        ? undefined
-        : this.reviewerReference();
-    if (isEntryField(field)) {
-      const current = this.entryList(field);
-      return JSON.stringify(current) === JSON.stringify(this.entryList(field, true))
-        ? undefined
-        : current;
-    }
-    return this.modelSetting(this.draft, field);
   }
 
   private paletteFields(query: string): DelegateField[] {
@@ -3493,7 +3458,7 @@ export class DelegatePanel implements Component, Focusable {
     const inputWidth = Math.max(1, width - 8);
     const [input = ""] = this.searchInput.render(inputWidth);
     const inputText = input.startsWith("> ") ? input.slice(2) : input;
-    const effective = resolveDelegateState(this.global, this.draft);
+    const effective = resolveDelegateState(this.global, this.draft, this.draftRoleEntries);
     const matches = this.paletteFields(mode.query);
     const selected = Math.max(0, Math.min(mode.selected, matches.length - 1));
     const blocks = matches.map((field, index) => [
@@ -3819,8 +3784,8 @@ export class DelegatePanel implements Component, Focusable {
       this.mode = { kind: "palette", selected: 0, query: "" };
     } else if (data.toLowerCase() === "t") {
       const field = this.settingsItems()[this.settingsIndex];
-      if (field && isThinkingOwner(field))
-        this.mode = { kind: "thinking", field, selected: this.thinkingSelection(field) };
+      if (field && isThinkingField(field)) this.openThinking(thinkingOwnerOf(field));
+      else if (field && isThinkingOwner(field)) this.openThinking(field);
     } else if (data.toLowerCase() === "a") void this.applyDraft();
     // Save still asks for its own Y, so this key only opens the question.
     else if (data.toLowerCase() === "s") void this.saveDefaults();
@@ -3843,9 +3808,17 @@ export class DelegatePanel implements Component, Focusable {
     this.settingsIndex = (this.settingsIndex + delta + count) % count;
   }
 
+  private openThinking(owner: ThinkingOwner): void {
+    this.mode = { kind: "thinking", field: owner, selected: this.thinkingSelection(owner) };
+  }
+
   private activateSettingsItem(): void {
     const item = this.settingsItems()[this.settingsIndex];
     if (!item) return;
+    if (isThinkingField(item)) {
+      this.openThinking(thinkingOwnerOf(item));
+      return;
+    }
     if (item === "visionEnabled" || item === "design3dEnabled" || item === "videoEnabled") {
       const family = specialistSwitch(item);
       const inherited = this.globalSpecialistEnabled(family);
@@ -4149,7 +4122,9 @@ export class DelegatePanel implements Component, Focusable {
       const next = policy === undefined ? this.entryList(field, true)?.thinking : policy;
       if (next) entry.thinking = next;
       else delete entry.thinking;
-      this.stageEntries(family, entries);
+      // A list equal to the file's is the file's: staging it would only hide later global changes.
+      const inherited = JSON.stringify(entries) === JSON.stringify(this.entriesFor(family, true));
+      this.stageEntries(family, inherited ? undefined : entries);
       return;
     }
     const key = field;

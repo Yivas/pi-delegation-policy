@@ -1226,7 +1226,8 @@ test("Context advanced stages reader enabled, role, answer cap, and reset with k
     assert.ok(lines.every((line) => visibleWidth(line) <= width));
   }
   terminal.rows = 30;
-  // The context rows are their own section, two → from the first one.
+  // The context rows are their own section, three → from the first one.
+  panel.handleInput("\x1b[C");
   panel.handleInput("\x1b[C");
   panel.handleInput("\x1b[C");
   const wideSettings = panel.render(100);

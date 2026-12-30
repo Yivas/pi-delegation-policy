@@ -27,24 +27,25 @@ decision: an exact provider/model that Pi offers, or **Disable for this session*
 a decision, not a missing model, and it is not validated. At least one ordinary role must stay
 enabled. **Visual Design** and **Advisor** are optional and do not count toward that minimum.
 
-Every model selector pins **Use global default** and **Disable for this session** above the
-searchable list, keeps a fixed `▸ current: provider/model` line when the session sets the field's own
-model, and marks rows with `· reasoning` and `· images` when the model supports them. Without a
-search the list groups rows under `── provider ──` headings. Typing a search switches to a flat list
-with `[provider]` on each row and searches provider, model ID, and display name. The list uses the
-height the terminal leaves instead of a fixed ten-row window. When Pi supplies public model metadata,
-the focused row can show name, API, reasoning support, context window, and maximum output. That
-metadata is transient and is never stored. The panel uses text, not only colour, to distinguish
-`disabled`, `not configured`, and an exact reference.
+Every model selector pins **Use global default** and **Disable for this session** above a flat
+searchable list of `model [provider]` rows. It shows at most ten rows at a time with a position
+indicator, both before and while searching, and searches provider, model ID, and display name. When
+Pi supplies public model metadata, the focused row can show name, API, reasoning support, context
+window, and maximum output. That metadata is transient and is never stored. The panel uses text, not
+only colour, to distinguish `disabled`, `not configured`, and an exact reference.
 
-Thinking is optional for each ordinary role and for Visual Design, and Advisor thinking is not a
+Thinking is optional for each ordinary role and optional entry, and Advisor thinking is not a
 setting. Leave a row's policy auto to let the main agent choose a level for each launch, or configure
-one fixed level or an inclusive range. Each role and optional entry row shows `model · policy`
-(`· auto` with no policy), and `T` edits the policy of any row that has one. The picker offers
+one fixed level or an inclusive range. The **Thinking** section sits between **Extras** and
+**Context** and lists Small, Medium, Large, Visual Design, and the first Writing, Vision, 3D Design
+and Video entries, plus slots 2 and 3 once they have a model (a row without a model shows `no model`
+and `Enter` edits it). Each role and optional entry row also keeps its inline `model · policy` text
+(`· auto` with no policy), and `T` opens the same picker on any row that has one. The picker offers
 **Auto (the agent chooses at launch)**, **Fixed level…** and **Range (min–max)…** and lists all seven
 level names. Levels the row's model cannot run stay visible, dimmed, and cannot be chosen.
-`/delegate thinking <role> <level|min..max|default>` sets the same branch policy from the command
-line, and `default` returns the row to auto.
+`/delegate thinking` sets the same session policy from the command line for `small`, `medium`,
+`large`, and `visual-design`, `writing`, `vision`, `3d-design` or `video` (each with an optional slot
+`2` or `3`), followed by a level, a `min..max` range, or `default` for auto.
 
 Open **Visual** in `/delegate`. Choose a model with image input for **Vision** or a model for **3D Design** or **Video**. Fill the slots in order, up to three per role. **Extras** keeps the three Visual Design slots. Press `T` on a configured entry or on the Visual Design row to set its thinking policy.
 

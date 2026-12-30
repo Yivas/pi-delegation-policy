@@ -78,7 +78,8 @@ written without one, never as `null`.
 Admitting a provider extension is the one choice that is never per conversation: it decides which
 installed code may run, so it is stored for every session where you make it, after its own
 confirmation, and is not part of Apply. `/delegate reset`
-writes `off` for both intensity and Advisor mode and returns the other fields to global inheritance;
+writes `off` for both intensity and Advisor mode and returns the other fields to global inheritance,
+including session overrides for Writing, Visual Design slots 2 and 3, and Video entries.
 **Reset to off** is only a draft until Apply.
 
 ## Configuration change notice
@@ -136,12 +137,24 @@ A policy per role is optional and has three states:
 - **Range** (`{ "min": "<name>", "max": "<name>" }`) — the main agent chooses a level inside the
   inclusive bounds.
 
-In the panel the unset state is labelled **Auto (the agent chooses at launch)**. Each role and
-optional entry row shows its policy beside the model as `model · policy`, with `· auto` when no
-policy applies. A session policy of `null` means auto for that branch and shadows a global policy.
-The panel dims and blocks levels the model does not support, and
-`/delegate thinking <role> <level|min..max|default>` sets the same session entry for `small`,
-`medium`, `large`, `uiDesign` or `visual-design`. `default` writes the auto state.
+In the panel the unset state is labelled **Auto (the agent chooses at launch)**. The **Thinking**
+section between **Extras** and **Context** lists Small, Medium, Large, Visual Design, and the first
+Writing, Vision, 3D Design and Video entries, plus slots 2 and 3 once they have a model. A row
+without a model shows `no model`, and `Enter` edits the policy. Each role and optional entry row
+also keeps its inline `model · policy` text, with `· auto` when no policy applies, and `t` opens the
+same picker. A session policy of `null` means auto for that branch and shadows a global policy. The
+panel dims and blocks levels the model does not support, and `/delegate thinking` sets the same
+session policy for `small`, `medium`, `large`, and `visual-design` (or `uiDesign`), `writing`,
+`vision`, `3d-design` or `video` with an optional slot `2` or `3`, followed by `LEVEL`, `MIN..MAX` or
+`default` (for example `/delegate thinking 3d-design 2 high`). `default` sets auto rather than inherit. Setting a level or range needs an available model that
+supports it, for every role, or the command refuses without writing. Small, Medium, Large and the
+first Visual Design entry accept `default` even without a model, while Visual Design 2 and 3,
+Writing, Vision, 3D Design and Video need a model for `default` too. The first Visual Design entry
+keeps its level on its own, like Small, Medium and Large. For Visual Design 2 and 3, Writing,
+Vision, 3D Design and Video, changing a level through the command or the panel stores that family's
+whole list in the session, so later changes to the shared file for that family stay hidden in that
+session until the override is cleared. That happens only when the level actually changes, and in the
+panel a list that ends up equal to the shared file goes back to inheriting it.
 
 Level names are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`, in lower case. A range
 whose `min` and `max` are equal is normalized to a fixed level. A configured policy is binding for
@@ -283,16 +296,20 @@ Writing entries before you downgrade. Visual Design entry 1 is mirrored into the
 which is what the panel and older versions read. When the two disagree the document wins and the sidecar
 keeps the remaining entries, because the other writer was a version that cannot see this file: the
 document's model takes slot 1 and the sidecar's own slot 1 is not kept. Entry commands therefore write
-the global state only. They are refused while the branch owns a family's first slot, because that value
+the global state only and never copy this session's entry overrides into the shared file. They are
+refused while the branch owns a family's first slot, because that value
 belongs to the branch and must not become the shared default. `/delegate … remove` closes the gap, so
 the entry behind the removed one moves up into its slot. Slot 1 of Visual Design is edited in the panel,
 which also offers a row per entry (`Visual Design 2`, `Visual Design 3`, `Writing`, `Writing 2`,
 `Writing 3`). Each family's first row is always offered, so a family can be started from the
 panel, and the rest follow the one before them. In the panel those rows behave like every other row:
 **Apply** sets the family's whole list for this conversation only, **Use global default** drops it,
-and only **Save** writes the sidecar. Press `T` on a configured entry to edit its thinking policy.
-**Apply** keeps that policy with the branch's list, and **Save** writes it to the sidecar. `visual-design 1 …` is rejected because a slot number is only `2` or
-`3`.
+and only **Save** writes the sidecar. Edit a configured entry's thinking policy from the **Thinking**
+section, by pressing `T` on the entry row, or with `/delegate thinking`. Changing the level on
+Visual Design 2 or 3, Writing, Vision, 3D Design or Video stores that family's whole list in the
+session (Visual Design 1 keeps its level on its own, and in the panel a list equal to the shared
+file goes back to inheriting it), and **Save** writes it to the sidecar. `visual-design 1 …` is
+rejected because a slot number is only `2` or `3`.
 
 ### Validation
 

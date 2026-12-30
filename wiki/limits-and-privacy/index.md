@@ -666,10 +666,9 @@ and no absence of cost. A failed reader call leaves no answer artifact.
 ## Panel and status limits
 
 The panel shows a compact preview, one row per setting, and a hint block with the focused row's
-explanation and sources. Model selection groups rows under `── provider ──` headings until you search, when it switches to a
-flat list with `[provider]` on each row. It marks `· reasoning` and `· images`, pins the field's own
-model as `▸ current: provider/model` when the field is set for the session and there is room, and
-can show transient public metadata that the extension never persists.
+explanation and sources. Model selection is a flat list of `model [provider]` rows, showing at most
+ten at a time with a position indicator both before and while searching, and can show transient
+public metadata that the extension never persists.
 
 `/delegate status` shows exact effective references and provenance (`default`, `global`, or
 `session`), one `thinking-<role>` token per role, and sanitized diagnostics. `D:NORM`, `D:AGG`, and

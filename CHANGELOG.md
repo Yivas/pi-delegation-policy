@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Add a **Thinking** section to `/delegate` between **Extras** and **Context** with rows for Small, Medium, Large, Visual Design, and the first Writing, Vision, 3D Design and Video entries, plus slots 2 and 3 once they have a model. A row without a model shows `no model`, and `Enter` edits the policy. The inline `model · policy` text and `t` shortcut on model rows still work and edit the same policy.
+- Extend `/delegate thinking` to accept `visual-design`, `writing`, `vision`, `3d-design` and `video` with an optional slot `2` or `3` (for example `/delegate thinking 3d-design 2 high`), in addition to `small`, `medium` and `large`. The command writes to the current session only, writes nothing when the requested level is already in effect, and treats `default` as auto rather than inherit. Setting a level or range needs an available model that supports it, while `default` is accepted without a model for Small, Medium, Large and the first Visual Design entry only. Changing the level on Visual Design 2 or 3, Writing, Vision, 3D Design or Video stores that family's whole list in the session, while Visual Design 1 keeps its level on its own.
+
+### Changed
+
+- Return the `/delegate` model picker to a flat list of `model [provider]` rows, showing at most ten at a time with a position indicator both before and while searching. Provider headings, the `current:` line, `reasoning` and `images` labels, and terminal-height list growth are removed.
+
+### Fixed
+
+- Clear session overrides for Writing, Visual Design slots 2 and 3, and Video entries when running `/delegate reset`.
+- Stop `/delegate writing` and `/delegate visual-design` from copying the current session's entry overrides into the shared file.
+- Recognize a first Visual Design model that only the optional entries file holds in `/delegate`, instead of showing it as disabled or without a model.
+- Refuse writes from `/delegate writing` and `/delegate visual-design` while the entries file still holds a pending retired `vision` list, instead of dropping those models. Review the entries in `/delegate` and save defaults first.
+
 ## 0.46.1 - 2026-12-30
 
 ### Fixed

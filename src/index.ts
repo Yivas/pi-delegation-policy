@@ -192,7 +192,10 @@ import {
   VISUAL_SPECIALIST_FAMILIES,
   type VisualSpecialistFamily,
   type VideoFamily,
+  type LaunchEntryKey,
+  type ModelRole,
   type RoleEntry,
+  type RoleFamily,
   optionalRoleEntryKeys,
   OPTIONAL_ROLE_ENTRY_KEYS,
   OPTIONAL_ROLE_FAMILIES,
@@ -207,9 +210,22 @@ import { openDelegateEditor, type ContinuityActions } from "./ui.ts";
 import { copyVisualSpecialists, writeVisualSpecialists } from "./visual-specialists.ts";
 import { copyVideoRole, writeVideoRole } from "./video-role.ts";
 import {
+  copySessionOverrides,
+  copySessionVideoRole,
+  copySessionVisualSpecialists,
+  emptySessionOverrides,
+  emptySessionVideoRole,
   emptySessionVisualSpecialists,
+  isEmptySessionVideoRole,
   isEmptySessionVisualSpecialists,
+  SESSION_OVERRIDES_ENTRY_TYPE,
+  sessionOverrides,
+  sessionOverridesEntry,
+  sessionVideoRole,
+  sessionVideoRoleEntry,
   sessionVisualSpecialists,
+  sessionVisualSpecialistsEntry,
+  VIDEO_SESSION_ENTRY_TYPE,
   VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE,
 } from "./session-overrides.ts";
 
@@ -242,11 +258,7 @@ export type CommandAction =
   | { kind: "advisor-specialty"; index: number; tags: string[] }
   | { kind: "advisor-thinking" }
   | { kind: "advisor-threads"; action: AdvisorThreadsAction }
-  | {
-      kind: "thinking";
-      role: "small" | "medium" | "large" | "uiDesign";
-      policy: ThinkingPolicy | null;
-    }
+  | { kind: "thinking"; role: ThinkingCommandOwner; policy: ThinkingPolicy | null }
   | { kind: "status" }
   | { kind: "reset" }
   | { kind: "context-mode"; mode: ContextShuntMode }
@@ -263,6 +275,17 @@ export type CommandAction =
     }
   | { kind: "invalid" };
 type SpecialistCommandFamily = VisualSpecialistFamily | VideoFamily;
+type ThinkingCommandOwner = ModelRole | LaunchEntryKey;
+/** The names `/delegate thinking` accepts. The families also take a slot number, 2 or 3. */
+const THINKING_COMMAND_ROLES = ["small", "medium", "large"] as const;
+const THINKING_COMMAND_FAMILIES = {
+  uiDesign: "uiDesign",
+  "visual-design": "uiDesign",
+  writing: "writing",
+  vision: "imageAnalysis",
+  "3d-design": "design3d",
+  video: "video",
+} as const;
 export const ADVISOR_THREADS_ACTIONS = ["status", "recover", "reset"] as const;
 export type AdvisorThreadsAction = (typeof ADVISOR_THREADS_ACTIONS)[number];
 const ADVISOR_LEVEL_CHOICES = [...ADVISOR_LEVELS, "default"] as const;
@@ -365,18 +388,18 @@ export function parseCommand(args: string): CommandAction {
     return { kind: "invalid" };
   }
   if (parts[0] === "thinking") {
-    const role =
-      parts[1] === "visual-design"
-        ? "uiDesign"
-        : parts[1] === "small" || parts[1] === "medium" || parts[1] === "large"
-          ? parts[1]
-          : parts[1] === "uidesign"
-            ? "uiDesign"
-            : undefined;
+    const family = Object.entries(THINKING_COMMAND_FAMILIES).find(
+      ([name]) => name.toLowerCase() === parts[1],
+    )?.[1];
+    const slot = family && (parts[2] === "2" || parts[2] === "3") ? Number(parts[2]) : 1;
+    const role: ThinkingCommandOwner | undefined = family
+      ? optionalRoleEntryKeys(family)[slot - 1]
+      : THINKING_COMMAND_ROLES.find((name) => name === parts[1]);
     if (!role) return { kind: "invalid" };
-    const value = parts[2];
-    if (parts.length === 3 && value === "default") return { kind: "thinking", role, policy: null };
-    if (parts.length === 3 && value !== undefined) {
+    const [value, extra] = parts.slice(slot === 1 ? 2 : 3);
+    if (extra !== undefined) return { kind: "invalid" };
+    if (value === "default") return { kind: "thinking", role, policy: null };
+    if (value !== undefined) {
       const single = THINKING_LEVEL_NAMES.find((name) => name === value);
       if (single) return { kind: "thinking", role, policy: { level: single } };
       const [from, to, rest] = value.split("..");
@@ -469,7 +492,10 @@ export function getArgumentCompletions(prefix: string): AutocompleteItem[] | nul
     ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context global ${mode}`),
     ...Array.from({ length: MAX_ADVISORS }, (_, index) => `advisor ${index + 1} model`),
     ...Array.from({ length: MAX_ADVISORS }, (_, index) => `advisor specialty ${index + 1}`),
-    ...["small", "medium", "large", "uiDesign", "visual-design"].flatMap((role) => [
+    ...[
+      ...THINKING_COMMAND_ROLES,
+      ...Object.keys(THINKING_COMMAND_FAMILIES).flatMap((name) => [name, `${name} 2`, `${name} 3`]),
+    ].flatMap((role) => [
       `thinking ${role}`,
       ...THINKING_LEVEL_NAMES.map((level) => `thinking ${role} ${level}`),
       `thinking ${role} default`,
@@ -1186,12 +1212,93 @@ async function saveSession(
       ctx.ui.notify("Delegation is off. Could not clear visual specialist overrides.", "error");
     }
   }
+  // Only after the guarded write: a failed reset has to keep everything the branch held.
+  if (result === "success" && resetVisual) clearEntryOverrides(pi, ctx);
   const updated = await loadRuntime(ctx);
   updateStatus(ctx, updated);
   if (result !== "success") notifyAppendFailure(ctx, result);
   else ctx.ui.notify(message, "info");
   return updated;
 }
+/** The list a family runs now, with this branch's own entries already applied. */
+function currentFamilyEntries(state: RuntimeState, family: RoleFamily | VideoFamily): RoleEntry[] {
+  if (family === "video") return state.videoRole?.entries ?? [];
+  if (family === "imageAnalysis" || family === "design3d")
+    return state.visualSpecialists?.[family].entries ?? [];
+  return state.roleEntries?.[family] ?? [];
+}
+
+/**
+ * The stored entry behind an effective slot. Resolution can drop a repeated Visual Design model and
+ * move the later ones up, so those two families match by model and not by position. The specialists
+ * have no such step, and theirs has to be found while the switch is off.
+ */
+function storedEntry(
+  state: RuntimeState,
+  key: LaunchEntryKey,
+  entries: RoleEntry[],
+): RoleEntry | undefined {
+  const family = launchEntryFamily(key);
+  if (family === "video" || family === "imageAnalysis" || family === "design3d")
+    return entries[optionalRoleEntryKeys(family).indexOf(key)];
+  const effective = state.effective[key];
+  return (
+    effective &&
+    entries.find(
+      (entry) => entry.provider === effective.provider && entry.model === effective.model,
+    )
+  );
+}
+
+/**
+ * Set or clear one optional entry's level in this branch. The snapshot replaces a family's list
+ * whole, so it carries the other slots unchanged, exactly as Apply does from the panel.
+ */
+function appendEntryThinking(
+  pi: ExtensionAPI,
+  state: RuntimeState,
+  key: LaunchEntryKey,
+  policy: ThinkingPolicy | null,
+): boolean {
+  const family = launchEntryFamily(key);
+  const entries = structuredClone(currentFamilyEntries(state, family));
+  const entry = storedEntry(state, key, entries);
+  if (!entry) return false;
+  const before = JSON.stringify(entries);
+  if (policy) entry.thinking = policy;
+  else delete entry.thinking;
+  // A snapshot hides later changes to the family's file, so an unchanged level writes none.
+  if (JSON.stringify(entries) === before) return true;
+  try {
+    if (family === "video") {
+      const next = copySessionVideoRole(state.videoRoleOverrides ?? emptySessionVideoRole());
+      next.video = { ...next.video, entries };
+      pi.appendEntry(VIDEO_SESSION_ENTRY_TYPE, sessionVideoRoleEntry(next));
+    } else if (family === "imageAnalysis" || family === "design3d") {
+      const next = copySessionVisualSpecialists(
+        state.visualSpecialistsOverrides ?? emptySessionVisualSpecialists(),
+      );
+      next[family] = { ...next[family], entries };
+      pi.appendEntry(VISUAL_SPECIALISTS_SESSION_ENTRY_TYPE, sessionVisualSpecialistsEntry(next));
+    } else {
+      const next = copySessionOverrides(state.sessionOverrides ?? emptySessionOverrides());
+      next.roleEntries = { ...next.roleEntries, [family]: entries };
+      pi.appendEntry(SESSION_OVERRIDES_ENTRY_TYPE, sessionOverridesEntry(next));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function launchEntryFamily(key: LaunchEntryKey): RoleFamily | VideoFamily {
+  return (
+    ([...OPTIONAL_ROLE_FAMILIES, ...VISUAL_SPECIALIST_FAMILIES] as const).find((family) =>
+      key.startsWith(family),
+    ) ?? "video"
+  );
+}
+
 async function setSessionIntensity(
   pi: ExtensionAPI,
   ctx: ExtensionCommandContext,
@@ -1222,6 +1329,22 @@ async function setContextMode(
     `Context protection: ${mode}.`,
   );
 }
+/** Drop the optional entries this branch overrides, so a reset leaves no level or model behind. */
+function clearEntryOverrides(pi: ExtensionAPI, ctx: ExtensionCommandContext): void {
+  const branch = ctx.sessionManager.getBranch();
+  const overrides = copySessionOverrides(sessionOverrides(branch));
+  try {
+    if (overrides.roleEntries) {
+      delete overrides.roleEntries;
+      pi.appendEntry(SESSION_OVERRIDES_ENTRY_TYPE, sessionOverridesEntry(overrides));
+    }
+    if (!isEmptySessionVideoRole(sessionVideoRole(branch)))
+      pi.appendEntry(VIDEO_SESSION_ENTRY_TYPE, sessionVideoRoleEntry(emptySessionVideoRole()));
+  } catch {
+    ctx.ui.notify("Delegation is off. Could not clear optional entry overrides.", "error");
+  }
+}
+
 async function resetSession(pi: ExtensionAPI, ctx: ExtensionCommandContext): Promise<RuntimeState> {
   return saveSession(
     pi,
@@ -2924,6 +3047,14 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
             );
             return;
           }
+          // This writer drops the retired `vision` key, so it waits until those models have a slot.
+          if (current.diagnostics.some(({ scope }) => scope === "role-entries-migration")) {
+            ctx.ui.notify(
+              `${getRoleEntriesPath()} still holds models of the retired vision list. Review them in /delegate and save as defaults before adding entries.`,
+              "error",
+            );
+            return;
+          }
           // A branch value applies to this session only and cannot be written to the global sidecar,
           // so an entry command refuses instead of persisting it as "the global default".
           const firstKey = optionalRoleEntryKeys(family)[0]!;
@@ -2939,7 +3070,7 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           // branch's own values, which must never reach the shared file.
           const index = optionalRoleEntryKeys(family).indexOf(action.key);
           const documentEntry = current.global.uiDesign;
-          let next = copyRoleEntries(current.roleEntries ?? emptyRoleEntries());
+          let next = copyRoleEntries(current.sidecarFiles?.roleEntries ?? emptyRoleEntries());
           if (family === "uiDesign" && documentEntry) {
             const first = next.uiDesign[0];
             if (
@@ -3266,10 +3397,22 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
         }
         if (action.kind === "thinking") {
           const state = await loadRuntime(ctx);
-          const label = ROLE_LABELS[action.role];
-          if (action.policy) {
-            const reference =
-              action.role === "uiDesign" ? state.effective.uiDesign : state.effective[action.role];
+          const { role } = action;
+          const label = ROLE_LABELS[role];
+          // The first Visual Design entry keeps its level in the session document, like the roles.
+          const documentRole =
+            role === "small" || role === "medium" || role === "large" || role === "uiDesign"
+              ? role
+              : undefined;
+          const entryKey = documentRole ? undefined : (role as LaunchEntryKey);
+          if (action.policy || entryKey) {
+            const reference = entryKey
+              ? storedEntry(
+                  state,
+                  entryKey,
+                  currentFamilyEntries(state, launchEntryFamily(entryKey)),
+                )
+              : state.effective[role];
             if (!reference) {
               ctx.ui.notify(
                 `${label} has no model configured, so its thinking policy was not changed.`,
@@ -3277,48 +3420,61 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
               );
               return;
             }
-            const status = validateModelReference(ctx, reference);
-            if (status.kind !== "available") {
-              ctx.ui.notify(
-                `${label} model ${formatModelRef(reference)} is not available in this session, so its thinking policy was not changed.`,
-                "error",
-              );
+            if (action.policy) {
+              const status = validateModelReference(ctx, reference);
+              if (status.kind !== "available") {
+                ctx.ui.notify(
+                  `${label} model ${formatModelRef(reference)} is not available in this session, so its thinking policy was not changed.`,
+                  "error",
+                );
+                return;
+              }
+              const supported = getSupportedThinkingLevels(status.model);
+              const levels =
+                "level" in action.policy
+                  ? [action.policy.level]
+                  : [action.policy.min, action.policy.max];
+              const unsupported = levels.filter((level) => !supported.includes(level));
+              if (unsupported.length) {
+                ctx.ui.notify(
+                  `${label} thinking level "${unsupported[0]}" is not supported by ${formatModelRef(reference)}. Supported levels: ${supported.length ? supported.join(", ") : "none"}.`,
+                  "error",
+                );
+                return;
+              }
+            }
+          }
+          const saved = `${label} thinking set to ${action.policy ? thinkingToken(action.policy) : "auto"} for this session.`;
+          if (entryKey) {
+            if (!appendEntryThinking(pi, state, entryKey, action.policy)) {
+              ctx.ui.notify("Could not save session settings. No change was applied.", "error");
               return;
             }
-            const supported = getSupportedThinkingLevels(status.model);
-            const levels =
-              "level" in action.policy
-                ? [action.policy.level]
-                : [action.policy.min, action.policy.max];
-            const unsupported = levels.filter((level) => !supported.includes(level));
-            if (unsupported.length) {
-              ctx.ui.notify(
-                `${label} thinking level "${unsupported[0]}" is not supported by ${formatModelRef(reference)}. Supported levels: ${supported.length ? supported.join(", ") : "none"}.`,
-                "error",
-              );
-              return;
-            }
+            updateStatus(ctx, rememberRuntime(await loadRuntime(ctx)));
+            ctx.ui.notify(saved, "info");
+            return;
+          }
+          if (!documentRole) return;
+          if (
+            JSON.stringify(state.effective.thinking[documentRole] ?? null) ===
+            JSON.stringify(action.policy)
+          ) {
+            ctx.ui.notify(saved, "info");
+            return;
           }
           const draft = structuredClone(state.session);
           const thinking: SessionThinkingSettings = { ...(draft.thinking ?? {}) };
-          thinking[action.role] = action.policy;
+          thinking[documentRole] = action.policy;
           draft.thinking = thinking;
           if (!parseSessionState(draft)) {
             ctx.ui.notify("Invalid thinking policy.", "error");
             return;
           }
-          rememberRuntime(
-            await saveSession(
-              pi,
-              ctx,
-              draft,
-              `${label} thinking set to ${action.policy ? thinkingToken(action.policy) : "default"} for this session.`,
-            ),
-          );
+          rememberRuntime(await saveSession(pi, ctx, draft, saved));
           return;
         }
         ctx.ui.notify(
-          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|advisor specialty 1|2|3|4 TAG[,TAG]|none|vision, 3d-design or video on|off|[2|3] PROVIDER/MODEL [LEVEL or MIN..MAX]|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES|thinking small|medium|large|uiDesign LEVEL|MIN..MAX|default]",
+          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|advisor specialty 1|2|3|4 TAG[,TAG]|none|vision, 3d-design or video on|off|[2|3] PROVIDER/MODEL [LEVEL or MIN..MAX]|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES|thinking small|medium|large LEVEL|MIN..MAX|default|thinking visual-design|writing|vision|3d-design|video [2|3] LEVEL|MIN..MAX|default]",
           "error",
         );
       },

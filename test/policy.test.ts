@@ -89,9 +89,9 @@ import {
   sessionVideoRoleEntry,
 } from "../src/session-overrides.ts";
 import { readProviderAdmissions, writeProviderAdmissions } from "../src/provider-admissions.ts";
-import { getRoleEntriesPath, readRoleEntries } from "../src/role-entries.ts";
-import { getVideoRolePath } from "../src/video-role.ts";
-import { getVisualSpecialistsPath } from "../src/visual-specialists.ts";
+import { getRoleEntriesPath, readRoleEntries, writeRoleEntries } from "../src/role-entries.ts";
+import { getVideoRolePath, writeVideoRole } from "../src/video-role.ts";
+import { getVisualSpecialistsPath, writeVisualSpecialists } from "../src/visual-specialists.ts";
 import { ADVISOR_WORKSPACE_PREFIX } from "../src/advisor-workspace.ts";
 import { getAdvisorReadPath } from "../src/advisor-read-mode.ts";
 import { REVIEWED_PACKAGE } from "../src/advisor-provider-extension.ts";
@@ -2254,6 +2254,161 @@ test("parseCommand reads thinking for the four roles", () => {
   );
 });
 
+test("the thinking command reaches every optional entry and keeps the rest of its family", async () => {
+  const slots = [
+    ["visual-design 2", "uiDesign2"],
+    ["writing", "writing"],
+    ["writing 3", "writing3"],
+    ["vision", "imageAnalysis"],
+    ["3d-design", "design3d"],
+    ["3d-design 2", "design3d2"],
+    ["video 3", "video3"],
+  ] as const;
+  for (const [name, role] of slots) {
+    assert.deepEqual(parseCommand(`thinking ${name} low..high`), {
+      kind: "thinking",
+      role,
+      policy: { min: "low", max: "high" },
+    });
+    assert.ok(
+      getArgumentCompletions(`thinking ${name} `)?.some(
+        (item) => item.value === `thinking ${name} default`,
+      ),
+    );
+  }
+  for (const input of ["thinking small 2 high", "thinking video 4 high", "thinking video 2"])
+    assert.deepEqual(parseCommand(input), { kind: "invalid" }, input);
+
+  await withAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, { ...defaults, intensity: "normal" });
+    const smallEntry = { provider: "example", model: "small" };
+    const largeEntry = { provider: "example", model: "large", thinking: { level: "low" as const } };
+    const entries = [smallEntry, largeEntry];
+    await writeRoleEntries({ uiDesign: [], writing: entries }, path);
+    await writeVisualSpecialists(
+      {
+        imageAnalysis: { enabled: false, entries: [] },
+        design3d: { enabled: true, entries },
+      },
+      path,
+    );
+    await writeVideoRole({ enabled: true, entries }, path);
+    let failSession = false;
+    const branch: Array<Record<string, unknown>> = [];
+    const commands = new Map<
+      string,
+      { handler: (args: string, ctx: ExtensionContext) => Promise<void> }
+    >();
+    piDelegationPolicy({
+      on: () => undefined,
+      registerTool: () => undefined,
+      getAllTools: () => [],
+      registerCommand: (
+        name: string,
+        options: { handler: (args: string, ctx: ExtensionContext) => Promise<void> },
+      ) => commands.set(name, options),
+      registerShortcut: () => undefined,
+      appendEntry: (customType: string, data?: unknown) => {
+        if (failSession && customType === "pi-delegation-policy:session") throw new Error("append");
+        branch.push({ type: "custom", customType, data });
+      },
+    } as never);
+    const notices: string[] = [];
+    const current = context({ branch });
+    current.ui.notify = (message: string) => notices.push(message);
+    const run = (args: string) => commands.get("delegate")!.handler(args, current);
+
+    await run("thinking small default");
+    assert.equal(branch.length, 0, "clearing nothing writes nothing");
+    for (const name of ["small", "visual-design"]) {
+      await run(`thinking ${name} high`);
+      const once: number = branch.length;
+      assert.ok(once > 0);
+      await run(`thinking ${name} high`);
+      assert.equal(branch.length, once, `${name} keeps an unchanged level without writing`);
+    }
+    branch.length = 0;
+
+    await run("thinking 3d-design max");
+    assert.match(notices.at(-1) ?? "", /3D Design thinking level "max" is not supported/);
+    await run("thinking vision high");
+    assert.match(notices.at(-1) ?? "", /Vision has no model configured/);
+    assert.equal(branch.length, 0, "a refused level writes nothing");
+
+    for (const name of ["3d-design", "video", "writing"]) await run(`thinking ${name} high`);
+    const loaded = await loadRuntime(current);
+    const expected = [{ ...smallEntry, thinking: { level: "high" } }, largeEntry];
+    assert.deepEqual(loaded.visualSpecialists?.design3d, { enabled: true, entries: expected });
+    assert.deepEqual(loaded.videoRole, { enabled: true, entries: expected });
+    assert.deepEqual(loaded.roleEntries?.writing, expected);
+    assert.deepEqual(loaded.effective.thinking.design3d, { level: "high" });
+    assert.deepEqual(loaded.sidecarFiles?.videoRole.entries, entries, "the file is untouched");
+
+    await run("thinking video 2 default");
+    const cleared = await loadRuntime(current);
+    assert.deepEqual(cleared.videoRole?.entries, [
+      expected[0],
+      { provider: "example", model: "large" },
+    ]);
+    assert.deepEqual(cleared.roleEntries?.writing, expected, "another family keeps its levels");
+
+    const written = branch.length;
+    await run("thinking video high");
+    assert.equal(branch.length, written, "an unchanged level writes no new snapshot");
+
+    await run("writing 2 example/medium");
+    assert.deepEqual(
+      (await readRoleEntries(path)).entries.writing,
+      [smallEntry, { provider: "example", model: "medium" }],
+      "a level of this branch never reaches the shared file",
+    );
+
+    const before = await loadRuntime(current);
+    failSession = true;
+    await run("reset");
+    failSession = false;
+    assert.ok(notices.some((notice) => /No change was applied/.test(notice)));
+    const kept = await loadRuntime(current);
+    assert.deepEqual(kept.videoRole, before.videoRole, "a failed reset clears nothing");
+    assert.deepEqual(kept.roleEntries, before.roleEntries);
+
+    await run("reset");
+    const reset = await loadRuntime(current);
+    assert.deepEqual(reset.videoRole?.entries, entries);
+    assert.deepEqual(reset.visualSpecialists?.design3d.entries, entries);
+    assert.equal(reset.roleEntries?.writing[0]?.thinking, undefined);
+
+    // The document's first model repeats the second stored one, so the third becomes slot 2.
+    const mediumEntry = { provider: "example", model: "medium" };
+    const plainLarge = { provider: "example", model: "large" };
+    await writeConfig(path, { ...defaults, intensity: "normal", uiDesign: mediumEntry });
+    await writeRoleEntries({ uiDesign: [smallEntry, mediumEntry, plainLarge], writing: [] }, path);
+    branch.length = 0;
+    await run("thinking visual-design 2 high");
+    const shifted = await loadRuntime(current);
+    assert.equal(shifted.effective.uiDesign2?.model, "large");
+    assert.deepEqual(shifted.effective.thinking.uiDesign2, { level: "high" });
+    assert.deepEqual(shifted.roleEntries?.uiDesign, [
+      smallEntry,
+      mediumEntry,
+      { ...plainLarge, thinking: { level: "high" } },
+    ]);
+
+    // Models of the retired vision list survive a command that has nothing to do with them.
+    branch.length = 0;
+    const pending = JSON.stringify({
+      schemaVersion: 1,
+      uiDesign: [mediumEntry, plainLarge],
+      vision: [smallEntry, plainLarge],
+    });
+    await writeFile(getRoleEntriesPath(path), pending);
+    await run("writing example/large");
+    assert.match(notices.at(-1) ?? "", /retired vision list/);
+    assert.equal(await readFile(getRoleEntriesPath(path), "utf8"), pending);
+  });
+});
+
 test("thinking command rejects a level the model does not support", async () => {
   await withAgentDirectory(async (directory) => {
     const path = getGlobalConfigPath(directory);
@@ -2313,7 +2468,9 @@ test("thinking command rejects a level the model does not support", async () => 
     assert.equal(cleared.thinking?.small, null);
     assert.equal(await readFile(path, "utf8"), globalBefore, "no global file is written");
 
-    await writeConfig(path, { ...defaults, intensity: "normal", small: null });
+    // A global level gives `default` something to clear in both cases below.
+    const thinking = { small: { level: "low" as const } };
+    await writeConfig(path, { ...defaults, intensity: "normal", small: null, thinking });
     branch.length = 0;
     await run("thinking small high");
     assert.match(notices.at(-1) ?? "", /Small has no model configured/);
@@ -2329,6 +2486,7 @@ test("thinking command rejects a level the model does not support", async () => 
       ...defaults,
       intensity: "normal",
       small: { provider: "example", model: "ghost" },
+      thinking,
     });
     branch.length = 0;
     await run("thinking small high");
@@ -3428,27 +3586,25 @@ test("the delegate panel is responsive and exposes values with all sources", () 
   assert.ok(modelLines.length <= 40);
   assert.ok(modelLines.every((line) => visibleWidth(line) <= 64));
   assert.match(modelView, /Use global default/);
-  // Rows group under provider headings and use the whole height instead of a ten-row window.
-  assert.equal((modelView.match(/── provider-/g) ?? []).length, 3);
-  assert.doesNotMatch(modelView, /\[provider-/, "the heading already names the provider");
-  assert.equal((modelView.match(/model-\d+ · reasoning/g) ?? []).length, 24);
+  assert.match(modelView, /of 24/);
+  assert.ok((modelView.match(/\[provider-/g) ?? []).length <= 10);
 
   const elevenModelViewport = createPanelHarness({ rows: 40, candidates: manyModels.slice(0, 11) });
   sendKeys(elevenModelViewport.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   const elevenView = elevenModelViewport.panel.render(64).join("\n");
-  assert.equal((elevenView.match(/model-\d+ · reasoning/g) ?? []).length, 11);
-  assert.doesNotMatch(elevenView, /of 11/, "every model fits with the height available");
+  assert.match(elevenView, /of 11/);
+  assert.equal((elevenView.match(/\[provider-/g) ?? []).length, 10);
 
   const minimumViewport = createPanelHarness({ rows: 9, candidates: manyModels });
   sendKeys(minimumViewport.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   const minimumLines = minimumViewport.panel.render(26).join("\n");
   assert.match(minimumLines, /Disable for this session/);
-  assert.match(minimumLines, /model-0 · reasoning/);
+  assert.match(minimumLines, /model-0 \[provider-0\]/);
   sendKeys(minimumViewport.panel, KEY_DOWN, KEY_DOWN);
-  assert.match(minimumViewport.panel.render(26).join("\n"), /model-0 · reasoning/);
+  assert.match(minimumViewport.panel.render(26).join("\n"), /model-0 \[provider-0\]/);
   minimumViewport.terminal.rows = 11;
   const minimumWithMetadata = minimumViewport.panel.render(26).join("\n");
-  assert.match(minimumWithMetadata, /model-0 · reasoning/);
+  assert.match(minimumWithMetadata, /model-0 \[provider-0\]/);
   assert.match(minimumWithMetadata, /Model Name: Model 0/);
 
   const uiModelViewport = createPanelHarness({ rows: 9, candidates: manyModels });
@@ -3552,8 +3708,7 @@ test("the delegate panel explains fields, enum choices, previews, and selected m
   const settings = panel.render(100).join("\n");
   assert.match(settings, /off · no policy injected/);
   assert.match(settings, /^> Intensity\s+off\s*$/m);
-  // The Thinking section is gone: the role rows carry their thinking inline.
-  assert.doesNotMatch(settings, /Small thinking|\[Thinking\]/);
+  // The role rows carry their thinking inline, besides their row in the Thinking section.
   focusField(panel, "large");
   assert.match(panel.render(100).join("\n"), /^> Large model\s+example\/large · auto\s*$/m);
   sendKeys(panel, KEY_HOME);
@@ -3654,7 +3809,9 @@ test("the settings list shows one section at a time, every row once, and one hin
     tallest = Math.max(tallest, lines.length);
     const focused = lines.find((line) => line.startsWith("> "));
     assert.ok(focused, `step ${step} shows its focused row`);
-    focusedRows.push(labelOf(focused));
+    // A role has a model row and a Thinking row with the same name, so the section tells them apart.
+    const section = lines.join("\n").match(/\[(\w+)\]/)?.[1];
+    focusedRows.push(`${section} › ${labelOf(focused)}`);
     assert.equal(
       (lines.join("\n").match(/built-in/g) ?? []).length,
       1,
@@ -3676,11 +3833,13 @@ test("the settings list shows one section at a time, every row once, and one hin
   sendKeys(harness.panel, KEY_HOME);
   assert.match(harness.panel.render(100).join("\n"), /\[Delegation\]/);
   sendKeys(harness.panel, KEY_RIGHT, KEY_RIGHT);
+  assert.match(harness.panel.render(100).join("\n"), /\[Thinking\]/);
+  sendKeys(harness.panel, KEY_RIGHT);
   const context = harness.panel.render(100).join("\n");
   assert.match(context, /\[Context\]/);
   assert.match(context, /^> Context protection/m);
   assert.match(context, /Off, observe, or enforce bounded context protection/);
-  sendKeys(harness.panel, KEY_LEFT, KEY_LEFT, KEY_LEFT);
+  sendKeys(harness.panel, KEY_LEFT, KEY_LEFT, KEY_LEFT, KEY_LEFT);
   assert.match(harness.panel.render(100).join("\n"), /\[Guard\]/);
 });
 
@@ -4520,8 +4679,7 @@ test("the editor excludes the main model from the reviewer picker and stores obs
     });
     await openDelegateEditor(editorContext, { appendEntry: () => undefined } as never);
     assert.match(picker, /rules only, no reviewer calls/);
-    assert.match(picker, /── example ──/);
-    assert.match(picker, /large · reasoning/);
+    assert.match(picker, /large \[example\]/);
     assert.doesNotMatch(picker, /medium/, "the main model is never offered");
     assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
       schemaVersion: 2,
@@ -6150,105 +6308,76 @@ test("model selectors retain pinned ordering and page navigation", () => {
   assert.equal("small" in inherited.panel.getDraft(), false);
 });
 
-test("the model picker groups by provider, pins the current model and shows capability badges", () => {
-  const candidates = [
-    {
-      ...model({ provider: "provider-a", model: "alpha" }, "Alpha"),
-      reasoning: true,
-      input: ["text", "image"],
-    } as TestModel,
-    { ...model({ provider: "provider-a", model: "beta" }, "Beta"), reasoning: false } as TestModel,
-    {
-      ...model({ provider: "provider-b", model: "yankee" }, "Yankee"),
-      reasoning: true,
-    } as TestModel,
-    {
-      ...model({ provider: "provider-b", model: "zulu" }, "Zulu"),
-      reasoning: false,
-      input: ["image"],
-    } as TestModel,
-  ];
-  const { panel, terminal } = createPanelHarness({
-    rows: 18,
-    candidates,
-    session: {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      small: { provider: "provider-b", model: "zulu" },
-    },
-  });
-  sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
-  const grouped = panel.render(70).join("\n");
-  assert.match(grouped, /▸ current: provider-b\/zulu/);
-  assert.match(grouped, /── provider-a ──/);
-  assert.match(grouped, /── provider-b ──/);
-  assert.match(grouped, /alpha · reasoning · images/);
-  assert.doesNotMatch(grouped, /beta ·/);
-  assert.match(grouped, /yankee · reasoning/);
-  assert.match(grouped, /zulu · images/);
-  assert.doesNotMatch(grouped, /zulu · reasoning/);
-  assert.match(grouped, /^> zulu · images/m, "the picker opens on the current model");
-
-  // The current line stays fixed while the list scrolls, and it is not one of the choices.
-  terminal.rows = 14;
-  sendKeys(panel, KEY_UP, KEY_UP, KEY_UP);
-  const scrolled = panel.render(70).join("\n");
-  assert.match(scrolled, /▸ current: provider-b\/zulu/);
-  assert.match(
-    scrolled,
-    /^> alpha \[provider-a\] · reasoning · images/m,
-    "a scrolled row names its provider when the heading left the window",
-  );
-  sendKeys(panel, KEY_ENTER);
-  assert.deepEqual(panel.getDraft().small, { provider: "provider-a", model: "alpha" });
-
-  const searching = createPanelHarness({
-    rows: 18,
-    candidates,
-    session: {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      small: { provider: "provider-b", model: "zulu" },
-    },
-  });
-  sendKeys(searching.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
-  for (const character of "provider-a") sendKeys(searching.panel, character);
-  const flat = searching.panel.render(70).join("\n");
-  assert.doesNotMatch(flat, /── /, "a filtered list drops the provider headings");
-  assert.match(flat, /alpha \[provider-a\] · reasoning · images/);
-  assert.match(flat, /beta \[provider-a\]/);
-  assert.doesNotMatch(flat, /zulu \[provider-b\]/);
-
-  // A nine-row terminal with a notice still shows the selected model: current gives way first.
-  const tight = createPanelHarness({
-    rows: 9,
-    candidates,
-    diagnostics: ["Diagnostic line that takes one body row."],
-    session: {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      small: { provider: "provider-b", model: "zulu" },
-    },
-  });
-  sendKeys(tight.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
-  const tightView = tight.panel.render(64).join("\n");
-  assert.match(tightView, /zulu \[provider-b\] · images/);
-  assert.doesNotMatch(tightView, /▸ current:/);
-});
-
-test("the model list uses the terminal height instead of a fixed cap", () => {
+test("the model picker is a flat ten-row list that names each provider", () => {
   const candidates = Array.from({ length: 24 }, (_, index) =>
     model({ provider: `provider-${index % 3}`, model: `model-${index}` }, `Model ${index}`),
   );
-  const { panel, terminal } = createPanelHarness({ rows: 40, candidates });
+  const { panel } = createPanelHarness({ rows: 50, candidates });
   sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
-  const tall = panel.render(64);
-  assert.ok(tall.length <= 40);
-  assert.equal((tall.join("\n").match(/model-\d+ · reasoning/g) ?? []).length, 24);
-  assert.doesNotMatch(tall.join("\n"), /of 24/, "every row fits when the terminal is tall enough");
-  terminal.rows = 12;
-  const short = panel.render(64);
-  assert.ok(short.length <= 12);
-  assert.match(short.join("\n"), /\d+–\d+ of 24/, "a short viewport keeps the window indicator");
-  const visible = short.join("\n").match(/model-\d+ · reasoning/g) ?? [];
-  assert.ok(visible.length > 0 && visible.length < 24);
+  const view = panel.render(80).join("\n");
+  assert.equal((view.match(/model-\d+ \[provider-\d\]/g) ?? []).length, 10);
+  assert.match(view, /1–10 of 24/, "a tall terminal does not stretch the list");
+  assert.doesNotMatch(view, /── provider|▸ current|· reasoning|· images/);
+});
+
+test("a Visual Design model that only the entries file holds can take a level", () => {
+  const withoutVisual = structuredClone(defaults);
+  delete withoutVisual.uiDesign;
+  for (const width of [60, 120]) {
+    const { panel } = createPanelHarness({
+      rows: 40,
+      global: withoutVisual,
+      roleEntries: { uiDesign: [uiDesign, small], writing: [] },
+    });
+    focusField(panel, "thinking:uiDesign");
+    assert.match(panel.render(width).join("\n"), /> Visual Design\s+auto/);
+    sendKeys(panel, KEY_ENTER, KEY_HOME, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_END, KEY_ENTER);
+    assert.deepEqual(panel.getDraft().thinking, { uiDesign: { level: "high" } });
+  }
+});
+
+test("the Thinking section lists every role and configured entry and edits it", async () => {
+  const writes: BranchWrite[] = [];
+  const entry = (name: string) => ({ provider: "example", model: name });
+  const { panel } = createPanelHarness({
+    rows: 40,
+    roleEntries: { uiDesign: [], writing: [entry("small"), entry("medium")] },
+    onApply: async (write) => {
+      writes.push(write);
+      return { kind: "applied" };
+    },
+  });
+  assert.deepEqual(
+    panel.visibleFields().filter((field) => field.startsWith("thinking:")),
+    [
+      "thinking:small",
+      "thinking:medium",
+      "thinking:large",
+      "thinking:uiDesign",
+      "thinking:writing",
+      "thinking:writing2",
+      "thinking:imageAnalysis",
+      "thinking:design3d",
+      "thinking:video",
+    ],
+  );
+  focusField(panel, "thinking:design3d");
+  const section = panel.render(120).join("\n");
+  assert.match(section, /\[Thinking\]/);
+  assert.match(section, /> 3D Design\s+no model\s*$/m);
+  assert.match(section, / Vision\s+no model\s*$/m);
+  assert.match(section, / Video\s+no model\s*$/m);
+  assert.match(section, / Writing 2\s+auto\s*$/m);
+
+  focusField(panel, "thinking:writing2");
+  sendKeys(panel, KEY_ENTER, KEY_HOME, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_END, KEY_ENTER);
+  assert.match(panel.render(120).join("\n"), /> Writing 2\s+high\s*$/m);
+  sendKeys(panel, "a");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(writes.at(-1)?.overrides?.roleEntries?.writing, [
+    entry("small"),
+    { ...entry("medium"), thinking: { level: "high" } },
+  ]);
 });
 
 test("the palette jumps to a setting across sections", () => {
@@ -7138,7 +7267,7 @@ test("a role without a usable model lists seven locked levels with its reason", 
   assert.equal("thinking" in missingModel.panel.getDraft(), false, "no level is written");
 });
 
-test("role and entry rows show their thinking inline and the Thinking section is gone", () => {
+test("role and entry rows show their thinking inline", () => {
   const harness = createPanelHarness({
     rows: 30,
     global: { ...defaults, thinking: { large: { min: "low", max: "medium" } } },
@@ -7148,8 +7277,6 @@ test("role and entry rows show their thinking inline and the Thinking section is
     },
   });
   const view = harness.panel.render(120).join("\n");
-  assert.doesNotMatch(view, /\[Thinking\]/);
-  assert.doesNotMatch(view, /Small thinking|Large thinking|Visual Design thinking/);
   assert.match(view, /Small model\s+example\/small · auto\s*$/m);
   assert.match(view, /Large model\s+example\/large · low\.\.medium\s*$/m);
   sendKeys(harness.panel, KEY_RIGHT);
