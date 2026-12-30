@@ -200,6 +200,7 @@ import {
   type OptionalRoleEntryKey,
   THINKING_LEVEL_NAMES,
   THINKING_ROLE_KEYS,
+  type SessionThinkingSettings,
   type ThinkingPolicy,
 } from "./types.ts";
 import { openDelegateEditor, type ContinuityActions } from "./ui.ts";
@@ -241,6 +242,11 @@ export type CommandAction =
   | { kind: "advisor-specialty"; index: number; tags: string[] }
   | { kind: "advisor-thinking" }
   | { kind: "advisor-threads"; action: AdvisorThreadsAction }
+  | {
+      kind: "thinking";
+      role: "small" | "medium" | "large" | "uiDesign";
+      policy: ThinkingPolicy | null;
+    }
   | { kind: "status" }
   | { kind: "reset" }
   | { kind: "context-mode"; mode: ContextShuntMode }
@@ -358,6 +364,38 @@ export function parseCommand(args: string): CommandAction {
       };
     return { kind: "invalid" };
   }
+  if (parts[0] === "thinking") {
+    const role =
+      parts[1] === "visual-design"
+        ? "uiDesign"
+        : parts[1] === "small" || parts[1] === "medium" || parts[1] === "large"
+          ? parts[1]
+          : parts[1] === "uidesign"
+            ? "uiDesign"
+            : undefined;
+    if (!role) return { kind: "invalid" };
+    const value = parts[2];
+    if (parts.length === 3 && value === "default") return { kind: "thinking", role, policy: null };
+    if (parts.length === 3 && value !== undefined) {
+      const single = THINKING_LEVEL_NAMES.find((name) => name === value);
+      if (single) return { kind: "thinking", role, policy: { level: single } };
+      const [from, to, rest] = value.split("..");
+      const min = THINKING_LEVEL_NAMES.find((name) => name === from);
+      const max = THINKING_LEVEL_NAMES.find((name) => name === to);
+      if (
+        rest === undefined &&
+        min &&
+        max &&
+        THINKING_LEVEL_NAMES.indexOf(min) <= THINKING_LEVEL_NAMES.indexOf(max)
+      )
+        return {
+          kind: "thinking",
+          role,
+          policy: min === max ? { level: min } : { min, max },
+        };
+    }
+    return { kind: "invalid" };
+  }
   if (parts[0] === "vision" || parts[0] === "3d-design" || parts[0] === "video") {
     const family: SpecialistCommandFamily =
       parts[0] === "vision" ? "imageAnalysis" : parts[0] === "3d-design" ? "design3d" : "video";
@@ -431,6 +469,11 @@ export function getArgumentCompletions(prefix: string): AutocompleteItem[] | nul
     ...ADVISOR_CONTEXT_CHOICES.map((mode) => `advisor context global ${mode}`),
     ...Array.from({ length: MAX_ADVISORS }, (_, index) => `advisor ${index + 1} model`),
     ...Array.from({ length: MAX_ADVISORS }, (_, index) => `advisor specialty ${index + 1}`),
+    ...["small", "medium", "large", "uiDesign", "visual-design"].flatMap((role) => [
+      `thinking ${role}`,
+      ...THINKING_LEVEL_NAMES.map((level) => `thinking ${role} ${level}`),
+      `thinking ${role} default`,
+    ]),
     ...["vision", "3d-design", "video"].flatMap((name) => [
       name,
       ...["on", "off", "model", "2 model", "3 model"].map((suffix) => `${name} ${suffix}`),
@@ -445,7 +488,7 @@ export function getArgumentCompletions(prefix: string): AutocompleteItem[] | nul
     "context enforce",
     "context status",
   ];
-  const matches = options.filter((option) => option.startsWith(prefix.toLowerCase()));
+  const matches = options.filter((option) => option.toLowerCase().startsWith(prefix.toLowerCase()));
   return matches.length ? matches.map((value) => ({ value, label: value })) : null;
 }
 function updateStatus(ctx: ExtensionContext, state: RuntimeState): void {
@@ -3221,8 +3264,61 @@ export function createPiDelegationPolicy(options: PiDelegationPolicyOptions = {}
           updateStatus(ctx, state);
           return;
         }
+        if (action.kind === "thinking") {
+          const state = await loadRuntime(ctx);
+          const reference =
+            action.role === "uiDesign" ? state.effective.uiDesign : state.effective[action.role];
+          const label = ROLE_LABELS[action.role];
+          if (!reference) {
+            ctx.ui.notify(
+              `${label} has no model configured, so its thinking policy was not changed.`,
+              "error",
+            );
+            return;
+          }
+          const status = validateModelReference(ctx, reference);
+          if (status.kind !== "available") {
+            ctx.ui.notify(
+              `${label} model ${formatModelRef(reference)} is not available in this session, so its thinking policy was not changed.`,
+              "error",
+            );
+            return;
+          }
+          if (action.policy) {
+            const supported = getSupportedThinkingLevels(status.model);
+            const levels =
+              "level" in action.policy
+                ? [action.policy.level]
+                : [action.policy.min, action.policy.max];
+            const unsupported = levels.filter((level) => !supported.includes(level));
+            if (unsupported.length) {
+              ctx.ui.notify(
+                `${label} thinking level "${unsupported[0]}" is not supported by ${formatModelRef(reference)}. Supported levels: ${supported.length ? supported.join(", ") : "none"}.`,
+                "error",
+              );
+              return;
+            }
+          }
+          const draft = structuredClone(state.session);
+          const thinking: SessionThinkingSettings = { ...(draft.thinking ?? {}) };
+          thinking[action.role] = action.policy;
+          draft.thinking = thinking;
+          if (!parseSessionState(draft)) {
+            ctx.ui.notify("Invalid thinking policy.", "error");
+            return;
+          }
+          rememberRuntime(
+            await saveSession(
+              pi,
+              ctx,
+              draft,
+              `${label} thinking set to ${action.policy ? thinkingToken(action.policy) : "default"} for this session.`,
+            ),
+          );
+          return;
+        }
         ctx.ui.notify(
-          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|advisor specialty 1|2|3|4 TAG[,TAG]|none|vision, 3d-design or video on|off|[2|3] PROVIDER/MODEL [LEVEL or MIN..MAX]|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES]",
+          "Usage: /delegate [off|normal|aggressive|orchestrator|status|reset|advisor off|on|with-delegation|advisor specialty 1|2|3|4 TAG[,TAG]|none|vision, 3d-design or video on|off|[2|3] PROVIDER/MODEL [LEVEL or MIN..MAX]|visual-design 2|3 PROVIDER/MODEL|writing [2|3] PROVIDER/MODEL|context off|observe|enforce|status|allow TOKEN MAX_LINES MAX_BYTES|thinking small|medium|large|uiDesign LEVEL|MIN..MAX|default]",
           "error",
         );
       },

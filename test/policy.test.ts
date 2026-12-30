@@ -2194,6 +2194,127 @@ test("commands expose only the supported quick actions and completions", () => {
   );
 });
 
+test("parseCommand reads thinking for the four roles", () => {
+  for (const role of ["small", "medium", "large", "uiDesign"] as const) {
+    assert.deepEqual(parseCommand(`thinking ${role} high`), {
+      kind: "thinking",
+      role,
+      policy: { level: "high" },
+    });
+    assert.deepEqual(parseCommand(`thinking ${role} low..high`), {
+      kind: "thinking",
+      role,
+      policy: { min: "low", max: "high" },
+    });
+    assert.deepEqual(parseCommand(`thinking ${role} default`), {
+      kind: "thinking",
+      role,
+      policy: null,
+    });
+  }
+  assert.deepEqual(parseCommand("thinking visual-design medium"), {
+    kind: "thinking",
+    role: "uiDesign",
+    policy: { level: "medium" },
+  });
+  assert.deepEqual(parseCommand("thinking small medium..medium"), {
+    kind: "thinking",
+    role: "small",
+    policy: { level: "medium" },
+  });
+  for (const input of [
+    "thinking small",
+    "thinking small high extra",
+    "thinking small high..low",
+    "thinking small nope",
+    "thinking advisor high",
+    "thinking advisor 2 high",
+  ])
+    assert.deepEqual(parseCommand(input), { kind: "invalid" }, input);
+  assert.deepEqual(
+    getArgumentCompletions("thinking small ")?.map((item) => item.value),
+    [
+      "thinking small off",
+      "thinking small minimal",
+      "thinking small low",
+      "thinking small medium",
+      "thinking small high",
+      "thinking small xhigh",
+      "thinking small max",
+      "thinking small default",
+    ],
+  );
+  const roles = getArgumentCompletions("thinking ")?.map((item) => item.value) ?? [];
+  assert.ok(roles.includes("thinking visual-design"));
+  assert.ok(roles.includes("thinking uiDesign"));
+  assert.ok(
+    getArgumentCompletions("thinking uidesign ")?.some(
+      (item) => item.value === "thinking uiDesign high",
+    ),
+  );
+});
+
+test("thinking command rejects a level the model does not support", async () => {
+  await withAgentDirectory(async (directory) => {
+    const path = getGlobalConfigPath(directory);
+    await writeConfig(path, { ...defaults, intensity: "normal" });
+    const globalBefore = await readFile(path, "utf8");
+    const branch: Array<Record<string, unknown>> = [];
+    const commands = new Map<
+      string,
+      { handler: (args: string, ctx: ExtensionContext) => Promise<void> }
+    >();
+    const pi = {
+      on: () => undefined,
+      registerTool: () => undefined,
+      getAllTools: () => [],
+      registerCommand: (
+        name: string,
+        options: { handler: (args: string, ctx: ExtensionContext) => Promise<void> },
+      ) => commands.set(name, options),
+      registerShortcut: () => undefined,
+      appendEntry: (customType: string, data?: unknown) =>
+        branch.push({ type: "custom", customType, data }),
+    };
+    piDelegationPolicy(pi as never);
+    const notices: string[] = [];
+    const current = context({ branch });
+    current.ui.notify = (message: string) => notices.push(message);
+    const run = (args: string) => commands.get("delegate")!.handler(args, current);
+
+    await run("thinking small max");
+    assert.match(
+      notices.at(-1) ?? "",
+      /Small thinking level "max" is not supported by example\/small/,
+    );
+    assert.match(notices.at(-1) ?? "", /Supported levels: off, minimal, low, medium, high/);
+    assert.equal(branch.length, 0, "an unsupported level writes nothing");
+    await run("thinking small low..max");
+    assert.match(notices.at(-1) ?? "", /"max" is not supported by example\/small/);
+    assert.equal(branch.length, 0, "an unsupported range endpoint writes nothing");
+
+    await run("thinking small low..high");
+    const first = branch.at(-1)?.data as {
+      thinking?: Record<string, unknown>;
+      intensity?: string;
+    };
+    assert.deepEqual(first.thinking, { small: { min: "low", max: "high" } });
+    assert.equal(first.intensity, undefined, "the command changes only the thinking key");
+    const loaded = await loadRuntime(current);
+    assert.deepEqual(loaded.effective.thinking.small, { min: "low", max: "high" });
+
+    await run("thinking visual-design medium");
+    const alias = await loadRuntime(current);
+    assert.deepEqual(alias.effective.thinking.uiDesign, { level: "medium" });
+    assert.deepEqual(alias.effective.thinking.small, { min: "low", max: "high" });
+
+    await run("thinking small default");
+    const cleared = branch.at(-1)?.data as { thinking?: Record<string, unknown> };
+    assert.equal(cleared.thinking?.small, null);
+    assert.equal(await readFile(path, "utf8"), globalBefore, "no global file is written");
+  });
+});
+
 test("context_with_system applies current branch policy to the next LLM request only", async () => {
   await withAgentDirectory(async (directory) => {
     await writeConfig(getGlobalConfigPath(directory), { ...defaults, intensity: "normal" });
