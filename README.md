@@ -56,7 +56,7 @@ Visual Design, Writing and Video each take up to three models. In `/delegate`, t
 
 **Image read routing** is a separate global setting, `off` by default. Turn it on and save as defaults for a one-time `read` prompt per image path. It suggests Vision when enabled, otherwise Visual Design. If Vision has no usable image reader, the read passes without a substitute. See [image reads and settings](https://yivas.github.io/pi-delegation-policy/configuration/#image-reads-by-the-main-agent).
 
-Thinking is unset by default, or a fixed level, or an inclusive range. Advisor thinking is not a setting, and the level chosen for one run is never stored. The [configuration reference](https://yivas.github.io/pi-delegation-policy/configuration/#roles-and-validation) covers entries, sidecars, and validation.
+Thinking is auto by default, or a fixed level, or an inclusive range. In `/delegate`, each role and optional entry row shows its model and policy together as `model · policy`, with `· auto` when no policy applies, and `t` opens the policy picker on any row that has one. The picker lists all seven level names and dims the levels the model cannot run so they cannot be chosen. `/delegate thinking <role> <level|min..max|default>` sets the same branch policy from the command line. Advisor thinking is not a setting, and the level chosen for one run is never stored. The [configuration reference](https://yivas.github.io/pi-delegation-policy/configuration/#roles-and-validation) covers entries, sidecars, and validation.
 
 ## Advisor
 
@@ -94,6 +94,7 @@ ContextShunt is a separate opt-in layer, off by default. `observe` records what 
 /delegate advisor 1|2|3|4 model remove           Remove an entry
 /delegate advisor specialty 1|2|3|4 TAG[,TAG]|none  Set or clear an Advisor's specialties
 /delegate advisor threads status|recover|reset  Inspect, recover or reset threads
+/delegate thinking small|medium|large|uiDesign|visual-design LEVEL|MIN..MAX|default  Set the branch thinking policy
 /delegate visual-design 2|3 PROVIDER/MODEL    Add a Visual Design entry
 /delegate vision [2|3] PROVIDER/MODEL        Set an image reader
 /delegate 3d-design [2|3] PROVIDER/MODEL     Set a 3D modeler
@@ -103,7 +104,7 @@ ContextShunt is a separate opt-in layer, off by default. `observe` records what 
 /delegate context allow TOKEN LINES BYTES     Approve the next blocked read once
 ```
 
-Panel changes stay in a draft until **Apply to this conversation** (`A`), which changes this conversation only. **Save as defaults** (`S`) is the one panel action that writes the shared files. The commands above write when they run. Status tokens carry their source, for example `advisor-mode=with-delegation (global)` and `A:OFF`. `D:OFF`, `D:NORM`, `D:AGG`, and `D:ORCH` describe delegation, while `launches=` counts launches by role, so a configured role that never ran stays visible at zero. [Commands and status](https://yivas.github.io/pi-delegation-policy/commands-and-status/) covers the panel keys and the status fields.
+Panel changes stay in a draft until **Apply to this conversation** (`A`), which changes this conversation only. **Save as defaults** (`S`) is the one panel action that writes the shared files. The commands above write when they run. In the panel, the model selector groups models under `── provider ──` headings, pins the field's own model as `▸ current: provider/model`, marks `· reasoning` and `· images`, and uses the terminal height, while typing a search switches to a flat list. In the settings list, `/` opens a palette that filters every visible setting by section, label and description, and `Enter` jumps to the chosen row. At 110 columns or wider, a section with at least as many rows as visible sections lists the sections in a left column instead of the tab strip. Status tokens carry their source, for example `advisor-mode=with-delegation (global)` and `A:OFF`. `D:OFF`, `D:NORM`, `D:AGG`, and `D:ORCH` describe delegation, while `launches=` counts launches by role, so a configured role that never ran stays visible at zero. [Commands and status](https://yivas.github.io/pi-delegation-policy/commands-and-status/) covers the panel keys and the status fields.
 
 ## Where state lives
 

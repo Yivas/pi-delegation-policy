@@ -10,32 +10,33 @@ description: Operate the /delegate panel and interpret its status in Pi.
 Use `/delegate` in Pi's TUI to open the keyboard-first editor; `Alt+G` opens the same editor when
 available. The editor requires TUI mode, while these arguments also work in other modes:
 
-| Command                                                                | Effect                                                                    |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `/delegate`                                                            | Open the keyboard-first selector.                                         |
-| `/delegate off`                                                        | Disable execution-delegation guidance; an enabled Advisor stays active.   |
-| `/delegate normal`                                                     | Enable balanced delegation guidance.                                      |
-| `/delegate aggressive`                                                 | Enable delegation-first guidance.                                         |
-| `/delegate orchestrator`                                               | Delegate all transferable execution while the main agent keeps ownership. |
-| `/delegate status`                                                     | Show the effective session state.                                         |
-| `/delegate reset`                                                      | Turn delegation and Advisor off for the branch.                           |
-| `/delegate advisor off`                                                | Silence consultation and keep its model.                                  |
-| `/delegate advisor on`                                                 | Enable consultation even with delegation off.                             |
-| `/delegate advisor with-delegation`                                    | Keep the default coupling to active delegation.                           |
-| `/delegate advisor level off\|standard\|strict\|guard\|default`        | Set the branch Advisor nudge level; `default` clears it.                  |
-| `/delegate advisor level global off\|standard\|strict\|guard\|default` | Set the global Advisor nudge level; `default` clears it.                  |
-| `/delegate advisor level model off\|standard\|strict\|guard\|default`  | Set the level for the current main model; `default` clears it.            |
-| `/delegate advisor context composed\|manual\|default`                  | Set who writes the consultation context for this branch.                  |
-| `/delegate advisor context global composed\|manual\|default`           | Set it in the shared file every session reads.                            |
-| `/delegate context off`                                                | Stop ContextShunt work for this branch.                                   |
-| `/delegate context observe`                                            | Record what enforcement would block without changing calls.               |
-| `/delegate context enforce`                                            | Enforce recognized budgets and bounded recovery.                          |
-| `/delegate context status`                                             | Show the effective ContextShunt state.                                    |
-| `/delegate context allow TOKEN MAX_LINES MAX_BYTES`                    | Approve the next matching blocked read once.                              |
-| `/delegate visual-design 2\|3 PROVIDER/MODEL`                          | Set Visual Design entry 2 or 3; `remove` clears it.                       |
-| `/delegate writing [2\|3] PROVIDER/MODEL`                              | Set a Writing entry; `remove` clears it.                                  |
-| `/delegate video [2\|3] PROVIDER/MODEL`                                | Set a Video entry; `remove` clears it.                                    |
-| `/delegate advisor specialty 1\|2\|3\|4 TAG[,TAG]\|none`               | Set or clear one Advisor's specialties.                                   |
+| Command                                                                                     | Effect                                                                    |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `/delegate`                                                                                 | Open the keyboard-first selector.                                         |
+| `/delegate off`                                                                             | Disable execution-delegation guidance; an enabled Advisor stays active.   |
+| `/delegate normal`                                                                          | Enable balanced delegation guidance.                                      |
+| `/delegate aggressive`                                                                      | Enable delegation-first guidance.                                         |
+| `/delegate orchestrator`                                                                    | Delegate all transferable execution while the main agent keeps ownership. |
+| `/delegate status`                                                                          | Show the effective session state.                                         |
+| `/delegate reset`                                                                           | Turn delegation and Advisor off for the branch.                           |
+| `/delegate advisor off`                                                                     | Silence consultation and keep its model.                                  |
+| `/delegate advisor on`                                                                      | Enable consultation even with delegation off.                             |
+| `/delegate advisor with-delegation`                                                         | Keep the default coupling to active delegation.                           |
+| `/delegate advisor level off\|standard\|strict\|guard\|default`                             | Set the branch Advisor nudge level; `default` clears it.                  |
+| `/delegate advisor level global off\|standard\|strict\|guard\|default`                      | Set the global Advisor nudge level; `default` clears it.                  |
+| `/delegate advisor level model off\|standard\|strict\|guard\|default`                       | Set the level for the current main model; `default` clears it.            |
+| `/delegate advisor context composed\|manual\|default`                                       | Set who writes the consultation context for this branch.                  |
+| `/delegate advisor context global composed\|manual\|default`                                | Set it in the shared file every session reads.                            |
+| `/delegate context off`                                                                     | Stop ContextShunt work for this branch.                                   |
+| `/delegate context observe`                                                                 | Record what enforcement would block without changing calls.               |
+| `/delegate context enforce`                                                                 | Enforce recognized budgets and bounded recovery.                          |
+| `/delegate context status`                                                                  | Show the effective ContextShunt state.                                    |
+| `/delegate context allow TOKEN MAX_LINES MAX_BYTES`                                         | Approve the next matching blocked read once.                              |
+| `/delegate visual-design 2\|3 PROVIDER/MODEL`                                               | Set Visual Design entry 2 or 3; `remove` clears it.                       |
+| `/delegate writing [2\|3] PROVIDER/MODEL`                                                   | Set a Writing entry; `remove` clears it.                                  |
+| `/delegate video [2\|3] PROVIDER/MODEL`                                                     | Set a Video entry; `remove` clears it.                                    |
+| `/delegate advisor specialty 1\|2\|3\|4 TAG[,TAG]\|none`                                    | Set or clear one Advisor's specialties.                                   |
+| `/delegate thinking small\|medium\|large\|uiDesign\|visual-design LEVEL\|MIN..MAX\|default` | Set the branch thinking policy; `default` returns it to auto.             |
 
 **Vision, 3D Design and Video.** Each command below changes global defaults except a bare role name, which shows its effective settings. Replace the example references with models in your registry.
 
@@ -55,7 +56,7 @@ available. The editor requires TUI mode, while these arguments also work in othe
 
 All three commands accept the same forms. Omit the number for slot 1. Fill slots 2 and 3 in order. A model takes an optional fixed level or inclusive range. Omitting the level on replacement clears the old policy. Use `remove` instead of a model to close a gap. For example, `/delegate vision 2 remove` moves the third model and its level to slot 2. Turning a family off preserves the list. A session override takes precedence over a global command.
 
-In the panel, configure Visual Design under **Extras** and Vision, 3D Design and Video under **Visual**. Press `T` on a configured entry to edit its level. The first Visual Design slot uses **Visual Design thinking** instead. **Apply** sets a list on this branch, **Use global default** restores the inherited list and **Save as defaults** promotes it. Visual Design slot 1 uses `uiDesign` in the main document. Its entry commands refuse to copy a session-only first model to global defaults.
+In the panel, configure Visual Design under **Extras** and Vision, 3D Design and Video under **Visual**. Press `T` on a configured entry or on the Visual Design row to edit its thinking policy. **Apply** sets a list on this branch, **Use global default** restores the inherited list and **Save as defaults** promotes it. Visual Design slot 1 uses `uiDesign` in the main document. Its entry commands refuse to copy a session-only first model to global defaults.
 
 Advisor configuration also works without the panel:
 
@@ -89,38 +90,57 @@ and `global` writes `delegation-policy.advisor-level.json` for every session. `d
 value at that scope. `global` is not a mode value, so the two forms cannot be confused. A branch that
 records its own mode keeps it, and a file write the branch overrides says so when it is reported.
 
+`/delegate thinking <role> <value>` sets a branch-only thinking policy. `<role>` is `small`, `medium`, `large`, `uiDesign` or `visual-design`. `<value>` is one of the seven level names, an inclusive `min..max` range whose minimum is not above its maximum, or `default` to return the row to auto. A level or endpoint the role's model cannot run is refused with the model and its supported levels, and the command writes no global file.
+
 There is no separate off shortcut: run `/delegate off` or choose `off` in the editor. Quick commands
 write the session branch directly. **Reset to off** only changes the draft until Apply.
 
 ## 2. Edit the panel
 
-The panel shows seven sections one at a time: **Delegation**
+The panel shows six sections one at a time: **Delegation**
 (intensity, preference and the three ordinary roles), **Extras** (Visual Design and Writing),
-**Context**, **Thinking**, **Advisors**, **Visual** and **Guard**. The line under the title brackets the current section. Narrow terminals show just that section name. Under it, one line summarizes the effective intensity, the preference
+**Context**, **Advisors**, **Visual** and **Guard**. At 110 columns or wider, when the active section
+has at least as many rows as sections with rows, a left column lists the sections with the active one
+bracketed (`[Delegation]`) and the rest dimmed. The column shares the rows viewport height and adds no
+lines. Otherwise the tab strip sits under the title with the active section bracketed, and narrow
+terminals show just that section name. Under it, one line summarizes the effective intensity, the preference
 behavior and which ordinary roles are enabled. Each setting occupies one row with its effective value,
 the four actions sit on one bar under the list, and a single hint block explains the focused row or
-action and reports its built-in, global, and session sources.
+action and reports its built-in, global, and session sources. At 80 columns the hint still shows every
+key, including `/ palette` and `Esc`.
 
 Move with `Up` and `Down`, which cross from one section into the next; `Left` and `Right` jump to the
 previous or next section, and move along the action bar when the focus is on it. Press `Enter` or
-`Space` to edit. Every model field — Small, Medium,
-Large, Visual Design, Advisor — starts with two pinned keyboard-selectable rows: **Use global
+`Space` to edit. Press `/` in the list to open the settings palette. It lists every visible setting as
+`<Section> › <Label>` with its value, filters by label, section and description, and `Enter` jumps to
+that row with the focus there. `Escape` returns without changing anything, and typing in the palette
+(including `a`, `s` and `c`) edits the query instead of triggering the list shortcuts. The palette is
+not available in the compact view below 26 columns or 9 rows. Every model field (Small, Medium,
+Large, Visual Design, Advisor) starts with two pinned keyboard-selectable rows: **Use global
 default**, described as an exact reference, `disabled`, or `not configured`, and **Disable for this
 session**. A configured Advisor's selector adds a third pinned row, **Content filter: none** or
 **cyber, on (softens security briefs)**, which toggles that slot's filter flag and leaves the selector
-open. The selector shows the model ID first and `[provider]` last, fuzzy-searches provider, model ID,
-and display name, and shows at most 10 rows; `Page Up` and `Page Down` move through longer results.
+open. When the field sets its own model for this session, a fixed `▸ current: provider/model` line
+sits above the list. Inherited defaults and disabled fields omit it. Without a search the list groups
+models under `── provider ──` headings, and typing a search switches to a flat list with `[provider]`
+on each row. Each model row ends with `· reasoning` when the model reports reasoning support and
+`· images` when its input includes images, in that order. The list uses the height the terminal leaves
+instead of a fixed ten-row window, and shows a `first–last of total` line when it does not fit. The
+selector shows the model ID first, fuzzy-searches provider, model ID,
+and display name, and `Page Up` and `Page Down` move through longer results.
 When Pi supplies public model metadata, the selected row can show name, API, reasoning support,
 context window, and maximum output; that metadata is transient and never saved.
 
-The thinking rows — **Small thinking**, **Medium thinking**, **Large thinking** and **Visual Design
-thinking** — show the effective policy as `unset`, a level such as `high`,
-or an inclusive range such as `low..high`. Editing one offers **Use global default**, **Unset for this
-session (no policy)**, **Fixed level…**, and **Range (min–max)…**; a range asks for the minimum and
-then for the maximum, and the maximum list never goes below the chosen minimum. Both level lists
-contain only the levels the role's configured model supports. When the role is disabled or not
-configured, or its model is not selectable, the panel states the reason and offers only the unset
-actions. Fixed and range are distinguishable from their text, not only from colour.
+Each role row and optional entry row shows its model and policy together as `model · policy`, with
+`· auto` when no policy applies. Pressing `T` on a row with thinking opens its picker. The picker
+offers **Auto (the agent chooses at launch)**, **Fixed level…**, and **Range (min–max)…**. A range asks
+for the minimum and then for the maximum, and the maximum never goes below the chosen minimum. The
+level picker always lists all seven names. Levels the row's model cannot run appear dimmed with the
+reason and cannot be chosen with the arrows, `Home`, `End` or `Enter`. When the row is disabled, has
+no configured model, or its model is not selectable, all seven levels stay locked and the picker
+states the reason. Fixed and range are distinguishable from their text, not only from colour.
+Choosing a model in a row with thinking opens its thinking picker next, and a policy the new model
+cannot honour is reset to auto with a message.
 
 The Advisor rows are **Advisor mode** (inheritance, `off`, `on`, `with-delegation`), **Advisor
 launch** (`role` or `tool`), **Advisor nudge** (`standard`, `strict`, `guard` or `off`) and **Advisor 1**.

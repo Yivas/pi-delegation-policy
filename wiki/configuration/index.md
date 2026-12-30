@@ -136,6 +136,13 @@ A policy per role is optional and has three states:
 - **Range** (`{ "min": "<name>", "max": "<name>" }`) — the main agent chooses a level inside the
   inclusive bounds.
 
+In the panel the unset state is labelled **Auto (the agent chooses at launch)**. Each role and
+optional entry row shows its policy beside the model as `model · policy`, with `· auto` when no
+policy applies. A session policy of `null` means auto for that branch and shadows a global policy.
+The panel dims and blocks levels the model does not support, and
+`/delegate thinking <role> <level|min..max|default>` sets the same session entry for `small`,
+`medium`, `large`, `uiDesign` or `visual-design`. `default` writes the auto state.
+
 Level names are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`, in lower case. A range
 whose `min` and `max` are equal is normalized to a fixed level. A configured policy is binding for
 that role and cannot come from an ambient launcher default or from another role. With `pi-subagents`
