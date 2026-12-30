@@ -2410,6 +2410,16 @@ export class DelegatePanel implements Component, Focusable {
     };
   }
 
+  /**
+   * Restoring a family from the file can bring back any slot's policy, so every entry row of the
+   * family is revalidated instead of only the row that triggered the restore.
+   */
+  private reconcileEntryFamily(family: RoleFamily | VideoFamily): void {
+    for (const key of optionalRoleEntryKeys(family)) {
+      if (isEntryField(key)) this.reconcileThinking(key);
+    }
+  }
+
   /** After a model choice the same row's thinking opens next, with any stale policy already gone. */
   private thinkingAfterModel(owner: ThinkingOwner): PanelMode {
     this.reconcileThinking(owner);
@@ -4548,7 +4558,7 @@ export class DelegatePanel implements Component, Focusable {
       // every slot of it and the rows show the file again.
       if (choice.kind === "global") {
         this.stageEntries(family);
-        this.reconcileThinking(field);
+        this.reconcileEntryFamily(family);
         this.mode = { kind: "settings" };
         return;
       }
@@ -4616,7 +4626,7 @@ export class DelegatePanel implements Component, Focusable {
         };
       if (choice.kind === "model") this.mode = this.thinkingAfterModel(field);
       else {
-        this.reconcileThinking(field);
+        this.reconcileEntryFamily(family);
         this.mode = { kind: "settings" };
       }
       return;

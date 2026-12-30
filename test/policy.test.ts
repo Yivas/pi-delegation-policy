@@ -7197,7 +7197,7 @@ test("the thinking level viewport keeps the selected row visible", () => {
   assert.deepEqual(panel.getDraft().thinking, { small: { level: "high" } });
 });
 
-test("inheriting a global model or policy revalidates thinking", () => {
+test("inheriting a global model or policy revalidates thinking", async () => {
   const limitedLarge = { ...model(large), thinkingLevelMap: { high: null } } as TestModel;
   const weakSmall = { ...model(small), thinkingLevelMap: { high: null } } as TestModel;
   const inheritedModel = createPanelHarness({
@@ -7251,6 +7251,43 @@ test("inheriting a global model or policy revalidates thinking", () => {
     /Writing thinking reset to Auto: example\/limited-writer does not support high\./,
   );
   assert.match(entryView, /Writing\s+example\/limited-writer · auto/);
+
+  const writes: unknown[] = [];
+  const family = createPanelHarness({
+    rows: 30,
+    candidates: [model(small), model(medium), model(large), model(uiDesign), limitedWriter],
+    roleEntries: {
+      uiDesign: [],
+      writing: [
+        { provider: "example", model: "writing-one" },
+        { provider: "example", model: "limited-writer", thinking: { level: "high" } },
+      ],
+    },
+    onApply: async (write) => {
+      writes.push(write);
+      return { kind: "applied" };
+    },
+  });
+  focusField(family.panel, "writing2");
+  sendKeys(family.panel, "t", KEY_UP, KEY_ENTER);
+  assert.match(family.panel.render(120).join("\n"), /Writing 2\s+example\/limited-writer · auto/);
+  focusField(family.panel, "writing");
+  sendKeys(family.panel, KEY_ENTER, KEY_ENTER);
+  const familyView = family.panel.render(120).join("\n");
+  assert.match(
+    familyView,
+    /Writing 2 thinking reset to Auto: example\/limited-writer does not support high\./,
+  );
+  assert.match(familyView, /Writing 2\s+example\/limited-writer · auto/);
+  sendKeys(family.panel, "a");
+  await new Promise((resolve) => setImmediate(resolve));
+  const staged = (
+    writes.at(-1) as {
+      overrides?: { roleEntries?: { writing?: Array<{ thinking?: unknown }> } };
+    }
+  ).overrides?.roleEntries?.writing;
+  assert.ok(staged, "Apply carries the restored family list");
+  assert.equal(staged?.[1]?.thinking, undefined, "the incompatible level does not return");
 });
 
 test("a model change that cannot honour the policy resets it to auto", () => {
