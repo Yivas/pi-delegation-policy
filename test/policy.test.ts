@@ -3400,10 +3400,10 @@ test("the delegate panel explains fields, enum choices, previews, and selected m
   const settings = panel.render(100).join("\n");
   assert.match(settings, /off · no policy injected/);
   assert.match(settings, /^> Intensity\s+off\s*$/m);
-  // The thinking rows are their own section, one → away.
-  assert.doesNotMatch(settings, /Small thinking/);
-  sendKeys(panel, KEY_RIGHT, KEY_RIGHT, KEY_RIGHT);
-  assert.match(panel.render(100).join("\n"), /^> Small thinking\s+unset\s*$/m);
+  // The Thinking section is gone: the role rows carry their thinking inline.
+  assert.doesNotMatch(settings, /Small thinking|\[Thinking\]/);
+  focusField(panel, "large");
+  assert.match(panel.render(100).join("\n"), /^> Large model\s+example\/large · auto\s*$/m);
   sendKeys(panel, KEY_HOME);
   assert.match(settings, /When delegation is worth considering/);
   assert.equal(
@@ -6628,14 +6628,14 @@ test("the thinking field sets fixed, sets a range, normalizes one level, and ret
     session: { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" },
   });
   const openSmallThinking = () => {
-    focusField(panel, "thinkingSmall");
-    sendKeys(panel, KEY_ENTER);
+    focusField(panel, "small");
+    sendKeys(panel, "t");
   };
 
   openSmallThinking();
   const modes = panel.render(100).join("\n");
   assert.match(modes, /Use global default \(none\)/);
-  assert.match(modes, /Unset for this session \(no policy\)/);
+  assert.match(modes, /Auto \(the agent chooses at launch\)/);
   assert.match(modes, /Fixed level…/);
   assert.match(modes, /Range \(min–max\)…/);
 
@@ -6644,15 +6644,15 @@ test("the thinking field sets fixed, sets a range, normalizes one level, and ret
   assert.match(fixedLevels, /Fixed level for every launch of this role\./);
   assert.match(fixedLevels, /^[> ] off\s*$/m);
   assert.match(fixedLevels, /^[> ] high\s*$/m);
-  assert.doesNotMatch(fixedLevels, /xhigh/);
+  assert.match(fixedLevels, /xhigh {2}not supported by example\/small/);
   sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   assert.deepEqual(panel.getDraft().thinking, { small: { level: "high" } });
   const fixedRow = panel.render(100).join("\n");
-  assert.match(fixedRow, /^> Small thinking\s+high\s*$/m);
+  assert.match(fixedRow, /^> Small model\s+example\/small · high\s*$/m);
   assert.doesNotMatch(fixedRow, /fixed high/);
-  assert.match(fixedRow, /built-in unset/);
-  assert.match(fixedRow, /global —/);
-  assert.match(fixedRow, /session high/);
+  assert.match(fixedRow, /built-in not configured/);
+  assert.match(fixedRow, /thinking global —/);
+  assert.match(fixedRow, /thinking session high/);
 
   openSmallThinking();
   sendKeys(panel, KEY_DOWN, KEY_ENTER);
@@ -6661,14 +6661,12 @@ test("the thinking field sets fixed, sets a range, normalizes one level, and ret
   const maximumView = panel.render(100).join("\n");
   assert.match(maximumView, /Inclusive maximum, never below the chosen minimum\./);
   assert.match(maximumView, /^[> ] low\s*$/m);
-  assert.doesNotMatch(maximumView, /^[> ] off\s*$/m);
-  assert.doesNotMatch(maximumView, /^[> ] minimal\s*$/m);
+  assert.match(maximumView, /off {2}below the minimum/);
   sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   assert.deepEqual(panel.getDraft().thinking, { small: { min: "low", max: "high" } });
   const rangeRow = panel.render(100).join("\n");
-  assert.match(rangeRow, /^> Small thinking\s+low\.\.high\s*$/m);
-  assert.match(rangeRow, /session low\.\.high/);
-  assert.doesNotMatch(rangeRow, /\(session\)/);
+  assert.match(rangeRow, /^> Small model\s+example\/small · low\.\.high\s*$/m);
+  assert.match(rangeRow, /thinking session low\.\.high/);
 
   openSmallThinking();
   sendKeys(panel, KEY_ENTER, KEY_DOWN, KEY_ENTER, KEY_UP, KEY_ENTER);
@@ -6686,49 +6684,154 @@ test("the thinking field sets fixed, sets a range, normalizes one level, and ret
   assert.match(panel.render(60).join("\n"), /Terminal too small/);
 });
 
-test("the thinking selector lists only the role model's supported levels and explains why not", () => {
+test("unsupported thinking levels are listed dimmed and cannot be chosen", () => {
   const nonReasoning = { ...model(small), reasoning: false } as TestModel;
   const withMax = { ...model(small), thinkingLevelMap: { max: "max" } } as TestModel;
 
   const plain = createPanelHarness({
     candidates: [nonReasoning, model(medium), model(large), model(uiDesign)],
   });
-  focusField(plain.panel, "thinkingSmall");
-  sendKeys(plain.panel, KEY_ENTER);
+  focusField(plain.panel, "small");
+  sendKeys(plain.panel, "t");
   sendKeys(plain.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
   const plainLevels = plain.panel.render(100).join("\n");
-  assert.match(plainLevels, /^[> ] off\s*$/m);
-  assert.doesNotMatch(plainLevels, /minimal/);
-  assert.doesNotMatch(plainLevels, /^[> ] high\s*$/m);
+  assert.match(plainLevels, /^> off\s*$/m);
+  assert.match(plainLevels, /minimal {2}not supported by example\/small/);
+  assert.match(plainLevels, /high {2}not supported by example\/small/);
+  // Movement never rests on a locked row: only `off` is selectable.
+  sendKeys(plain.panel, KEY_DOWN, KEY_ENTER);
+  assert.deepEqual(plain.panel.getDraft().thinking, { small: { level: "off" } });
 
   const mapped = createPanelHarness({
     candidates: [withMax, model(medium), model(large), model(uiDesign)],
   });
-  focusField(mapped.panel, "thinkingSmall");
-  sendKeys(mapped.panel, KEY_ENTER);
+  focusField(mapped.panel, "small");
+  sendKeys(mapped.panel, "t");
   sendKeys(mapped.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
-  assert.match(mapped.panel.render(100).join("\n"), /^[> ] max\s*$/m);
+  const mappedLevels = mapped.panel.render(100).join("\n");
+  assert.match(mappedLevels, /^ {2}max\s*$/m, "a mapped max is selectable");
+  assert.match(mappedLevels, /xhigh {2}not supported by example\/small/);
+});
 
+test("a role without a usable model lists seven locked levels with its reason", () => {
   const disabledRole = createPanelHarness({
     global: { ...defaults, small: null },
     session: { schemaVersion: CURRENT_SCHEMA_VERSION, intensity: "normal" },
   });
-  focusField(disabledRole.panel, "thinkingSmall");
+  focusField(disabledRole.panel, "small");
+  sendKeys(disabledRole.panel, "t");
+  const choicesView = disabledRole.panel.render(100).join("\n");
+  assert.match(choicesView, /Small is disabled; levels cannot be listed\./);
+  assert.match(choicesView, /Fixed level…/);
+  assert.match(choicesView, /Range \(min–max\)…/);
+  sendKeys(disabledRole.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  const lockedView = disabledRole.panel.render(100).join("\n");
+  assert.match(lockedView, /Small is disabled; levels cannot be listed\./);
+  for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"])
+    assert.match(lockedView, new RegExp(`^  ${level}  blocked\\s*$`, "m"));
   sendKeys(disabledRole.panel, KEY_ENTER);
-  const disabledView = disabledRole.panel.render(100).join("\n");
-  assert.match(disabledView, /Small is disabled; levels cannot be listed\./);
-  assert.match(disabledView, /Unset for this session \(no policy\)/);
-  assert.doesNotMatch(disabledView, /Fixed level|Range \(min–max\)/);
+  assert.equal("thinking" in disabledRole.panel.getDraft(), false, "no level is written");
 
   const missingModel = createPanelHarness({
     candidates: [model(medium), model(large), model(uiDesign)],
   });
-  focusField(missingModel.panel, "thinkingSmall");
-  sendKeys(missingModel.panel, KEY_ENTER);
+  focusField(missingModel.panel, "small");
+  sendKeys(missingModel.panel, "t", KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  const missingView = missingModel.panel.render(100).join("\n");
   assert.match(
-    missingModel.panel.render(100).join("\n"),
+    missingView,
     /Small model example\/small is not available; levels cannot be listed\./,
   );
+  assert.match(missingView, /^ {2}high {2}blocked\s*$/m);
+  sendKeys(missingModel.panel, KEY_ENTER);
+  assert.equal("thinking" in missingModel.panel.getDraft(), false, "no level is written");
+});
+
+test("role and entry rows show their thinking inline and the Thinking section is gone", () => {
+  const harness = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, thinking: { large: { min: "low", max: "medium" } } },
+    roleEntries: {
+      uiDesign: [],
+      writing: [{ provider: "example", model: "writing-one" }],
+    },
+  });
+  const view = harness.panel.render(120).join("\n");
+  assert.doesNotMatch(view, /\[Thinking\]/);
+  assert.doesNotMatch(view, /Small thinking|Large thinking|Visual Design thinking/);
+  assert.match(view, /^ {2}Small model\s+example\/small · auto\s*$/m);
+  assert.match(view, /^ {2}Large model\s+example\/large · low\.\.medium\s*$/m);
+  sendKeys(harness.panel, KEY_RIGHT);
+  const extrasView = harness.panel.render(120).join("\n");
+  assert.match(extrasView, /^[> ] Visual Design\s+example\/ui-design · auto\s*$/m);
+  // `t` edits the thinking of a role row without opening the model picker.
+  focusField(harness.panel, "large");
+  sendKeys(harness.panel, "t");
+  assert.match(harness.panel.render(120).join("\n"), /^> Use global default \(low\.\.medium\)/m);
+  sendKeys(harness.panel, KEY_ESCAPE);
+  // An entry row carries its own thinking too.
+  focusField(harness.panel, "writing");
+  assert.match(harness.panel.render(120).join("\n"), /^> Writing\s+example\/writing-one · auto/m);
+});
+
+test("choosing a model opens its thinking picker", () => {
+  const harness = createPanelHarness({ rows: 30 });
+  focusField(harness.panel, "small");
+  // The picker opens on the global choice, so the first model is two steps below it.
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  const thinking = harness.panel.render(120).join("\n");
+  assert.match(thinking, /^> Use global default/m);
+  assert.match(thinking, /Fixed level…/);
+  assert.deepEqual(harness.panel.getDraft().small, { provider: "example", model: "large" });
+  // Leaving the level picker keeps the model and writes no level.
+  sendKeys(harness.panel, KEY_ESCAPE);
+  assert.equal("thinking" in harness.panel.getDraft(), false);
+  // The picker reopens on the staged model, so one step down picks another one.
+  focusField(harness.panel, "small");
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, KEY_END, KEY_ENTER);
+  assert.deepEqual(harness.panel.getDraft().thinking, { small: { level: "high" } });
+});
+
+test("a model change that cannot honour the policy resets it to auto", () => {
+  const plainLarge = { ...model(large), thinkingLevelMap: { high: null } } as TestModel;
+  const candidates = [model(small), model(medium), plainLarge, model(uiDesign)];
+
+  const fixed = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, thinking: { small: { level: "high" } } },
+    candidates,
+  });
+  focusField(fixed.panel, "small");
+  sendKeys(fixed.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  const fixedView = fixed.panel.render(120).join("\n");
+  assert.match(fixedView, /Small thinking reset to Auto: example\/large does not support high\./);
+  assert.deepEqual(fixed.panel.getDraft().thinking, { small: null });
+  assert.match(fixedView, /^> Auto \(the agent chooses at launch\)/m);
+
+  const ranged = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, thinking: { small: { min: "medium", max: "high" } } },
+    candidates,
+  });
+  focusField(ranged.panel, "small");
+  sendKeys(ranged.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  assert.match(
+    ranged.panel.render(120).join("\n"),
+    /Small thinking reset to Auto: example\/large does not support high\./,
+  );
+  assert.deepEqual(ranged.panel.getDraft().thinking, { small: null });
+
+  const compatible = createPanelHarness({
+    rows: 30,
+    global: { ...defaults, thinking: { small: { level: "low" } } },
+    candidates,
+  });
+  focusField(compatible.panel, "small");
+  sendKeys(compatible.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  assert.doesNotMatch(compatible.panel.render(120).join("\n"), /reset to Auto/);
+  assert.equal("thinking" in compatible.panel.getDraft(), false, "no session value is staged");
 });
 
 test("the launch report lists exactly the roles the guard could launch", () => {
@@ -6931,6 +7034,7 @@ test("the editor applies all nine visual slots, promotes them and keeps models w
             KEY_HOME,
             ...Array<string>(index + 2).fill(KEY_DOWN),
             KEY_ENTER,
+            KEY_ESCAPE,
           );
           assert.match(panel.render(130).join("\n"), /^> .*example\//m);
         }
@@ -6997,7 +7101,7 @@ test("the editor configures Video, applies it to the branch and promotes it", as
         focusField(panel, field);
         sendKeys(panel, KEY_ENTER);
         for (const character of `video-${index + 1}`) sendKeys(panel, character);
-        sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+        sendKeys(panel, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_ESCAPE);
         assert.match(panel.render(130).join("\n"), /^> Video/m);
       }
       sendKeys(panel, "t", KEY_HOME, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_HOME, KEY_ENTER);
@@ -7067,7 +7171,7 @@ test("an entry row stages an override for the branch and Save writes the sidecar
   });
   focusField(harness.panel, "writing");
   // The picker opens on the global choice, so the first model is two steps below it.
-  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_ESCAPE);
   // The row reads the staged model before anything is written.
   assert.match(harness.panel.render(100).join("\n"), /^> Writing\s+example\/\S+/m);
   assert.equal(harness.panel.getDraft().uiDesign, undefined, "the document draft is untouched");
@@ -7790,7 +7894,7 @@ test("an entry edit is staged while the branch owns the family's first slot", ()
     onSaveRoleEntries: async () => "saved",
   });
   focusField(harness.panel, "uiDesign2");
-  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_ESCAPE);
   // Slot 1 is the branch's own value and the entry rows own the slots after it, so this edit is a
   // session override too: nothing here has to be cleared first, and no file is written here.
   assert.equal(harness.panel.isDirty(), true, "the edit is staged for the branch");
@@ -7822,12 +7926,12 @@ test("two entry edits in one session build on each other", () => {
   });
   // Entry 1, then entry 2, both staged before anything is written.
   focusField(harness.panel, "writing");
-  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_ENTER, KEY_ESCAPE);
   assert.match(harness.panel.render(100).join("\n"), /^> Writing\s+example\/\S+/m);
   focusField(harness.panel, "writing2");
   assert.match(harness.panel.render(100).join("\n"), /^> Writing 2\s+disabled/m);
   // A different model: the same one twice in a family is refused on purpose.
-  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_ESCAPE);
   assert.match(harness.panel.render(100).join("\n"), /^> Writing 2\s+example\/\S+/m);
   saveAsDefaults(harness.panel);
   return new Promise<void>((resolve) =>
@@ -7893,7 +7997,7 @@ test("changing an entry model keeps that entry's thinking policy", () => {
     },
   });
   focusField(harness.panel, "writing");
-  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_ESCAPE);
   saveAsDefaults(harness.panel);
   return new Promise<void>((resolve) =>
     setImmediate(() => {
@@ -7907,7 +8011,7 @@ test("changing an entry model keeps that entry's thinking policy", () => {
   );
 });
 
-test("an entry slot overridden on the branch without a level opens on Unset and keeps it", async () => {
+test("an entry slot overridden on the branch without a level opens on Auto and keeps it", async () => {
   const writes: BranchWrite[] = [];
   const harness = createPanelHarness({
     rows: 30,
@@ -7927,7 +8031,7 @@ test("an entry slot overridden on the branch without a level opens on Unset and 
   focusField(harness.panel, "writing");
   sendKeys(harness.panel, "t");
   const choices = harness.panel.render(120).join("\n");
-  assert.match(choices, /^> Unset for this session \(no policy\)/m);
+  assert.match(choices, /^> Auto \(the agent chooses at launch\)/m);
   assert.doesNotMatch(choices, /^> Use global default/m);
   sendKeys(harness.panel, KEY_ENTER);
   const row = harness.panel.render(120).join("\n");
@@ -7936,11 +8040,11 @@ test("an entry slot overridden on the branch without a level opens on Unset and 
 
   sendKeys(harness.panel, "t");
   const reopened = harness.panel.render(120).join("\n");
-  assert.match(reopened, /^> Unset for this session \(no policy\)/m);
+  assert.match(reopened, /^> Auto \(the agent chooses at launch\)/m);
   sendKeys(harness.panel, KEY_ENTER);
   // A model change makes the draft dirty. Apply must not receive the global level either.
   focusField(harness.panel, "writing");
-  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER);
+  sendKeys(harness.panel, KEY_ENTER, KEY_DOWN, KEY_DOWN, KEY_ENTER, KEY_ESCAPE);
   sendKeys(harness.panel, "a");
   await new Promise((resolve) => setImmediate(resolve));
   const entry = writes[0]?.overrides?.roleEntries?.writing?.[0];

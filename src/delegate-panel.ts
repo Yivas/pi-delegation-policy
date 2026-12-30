@@ -99,6 +99,7 @@ import {
   type RoleEntry,
   type SessionDelegateState,
   type SessionThinkingSettings,
+  THINKING_LEVEL_NAMES,
   type ThinkingLevelName,
   type ThinkingPolicy,
 } from "./types.ts";
@@ -133,7 +134,7 @@ const DISABLE_FOR_SESSION = "Disable for this session";
 const REMOVE_ENTRY = "Remove entry";
 /** A suffix on a row value that this conversation set instead of inheriting. */
 const SESSION_MARK = " · session";
-const UNSET_FOR_SESSION = "Unset for this session (no policy)";
+const AUTO_FOR_SESSION = "Auto (the agent chooses at launch)";
 const FIXED_LEVEL = "Fixed level…";
 const RANGE_LEVELS = "Range (min–max)…";
 
@@ -151,10 +152,6 @@ const FIELD_IDS = [
   "writing3",
   "contextShunt",
   "contextAdvanced",
-  "thinkingSmall",
-  "thinkingMedium",
-  "thinkingLarge",
-  "thinkingUiDesign",
   "advisorMode",
   "advisorLaunch",
   ...ADVISOR_SLOT_KEYS,
@@ -184,13 +181,6 @@ type GuardField = (typeof GUARD_FIELDS)[number];
 function isGuardField(field: string): field is GuardField {
   return (GUARD_FIELDS as readonly string[]).includes(field);
 }
-const THINKING_FIELDS = [
-  "thinkingSmall",
-  "thinkingMedium",
-  "thinkingLarge",
-  "thinkingUiDesign",
-] as const;
-type ThinkingField = (typeof THINKING_FIELDS)[number];
 /** Roles with a configurable thinking policy; Advisor thinking is chosen per launch. */
 type ThinkingKey = ModelRole | "uiDesign";
 /** Advisor rows follow list order; each row also carries that entry's provider profile. */
@@ -215,7 +205,8 @@ type ModelField = ThinkingKey | AdvisorField | EntryField;
  * guard companion, in user scope, like the two rows around it.
  */
 type PanelModelField = ModelField | "guardReviewerModel";
-type LevelField = ThinkingField | EntryField;
+/** A row whose thinking policy the panel edits: the four roles and the optional entries. */
+type ThinkingOwner = ThinkingKey | EntryField;
 function specialistSwitch(
   field: "visionEnabled" | "design3dEnabled" | "videoEnabled",
 ): VisualSpecialistFamily | VideoFamily {
@@ -259,21 +250,25 @@ const ENTRY_FIELD_PARENT: Record<EntryField, EntryField | "uiDesign" | "always">
   writing2: "writing",
   writing3: "writing2",
 };
-const THINKING_FIELD_KEYS: Record<ThinkingField, ThinkingKey> = {
-  thinkingSmall: "small",
-  thinkingMedium: "medium",
-  thinkingLarge: "large",
-  thinkingUiDesign: "uiDesign",
-};
 function isAdvisorField(field: string): field is AdvisorField {
   return (ADVISOR_FIELDS as readonly string[]).includes(field);
 }
 function advisorIndex(field: AdvisorField): number {
   return ADVISOR_FIELDS.indexOf(field);
 }
-function isThinkingField(field: string): field is ThinkingField {
-  return (THINKING_FIELDS as readonly string[]).includes(field);
+function isThinkingKey(field: string): field is ThinkingKey {
+  return field === "small" || field === "medium" || field === "large" || field === "uiDesign";
 }
+function isThinkingOwner(field: string): field is ThinkingOwner {
+  return isThinkingKey(field) || isEntryField(field);
+}
+/** What a promoted thinking policy is called on the save confirmation. */
+const THINKING_LABELS: Record<ThinkingKey, string> = {
+  small: "Small thinking",
+  medium: "Medium thinking",
+  large: "Large thinking",
+  uiDesign: "Visual Design thinking",
+};
 function isDelegateField(item: string): item is DelegateField {
   return (FIELD_IDS as readonly string[]).includes(item);
 }
@@ -324,10 +319,10 @@ type PanelMode =
   | { kind: "advanced-reader-enabled"; selected: number }
   | { kind: "advanced-reader-role"; selected: number }
   | { kind: "advanced-input"; field: EditableAdvancedField }
-  | { kind: "thinking"; field: LevelField; selected: number }
+  | { kind: "thinking"; field: ThinkingOwner; selected: number }
   | {
       kind: "thinking-level";
-      field: LevelField;
+      field: ThinkingOwner;
       target: "fixed" | "min" | "max";
       selected: number;
       minimum?: ThinkingLevelName;
@@ -561,10 +556,6 @@ const FIELD_LABELS: Record<DelegateField, string> = {
   writing3: "Writing 3",
   contextShunt: "Context protection",
   contextAdvanced: "Context advanced",
-  thinkingSmall: "Small thinking",
-  thinkingMedium: "Medium thinking",
-  thinkingLarge: "Large thinking",
-  thinkingUiDesign: "Visual Design thinking",
   advisor: "Advisor 1",
   advisor2: "Advisor 2",
   advisor3: "Advisor 3",
@@ -598,10 +589,6 @@ const SETTINGS_SECTIONS: readonly { label: string; fields: readonly DelegateFiel
     fields: ["uiDesign", "uiDesign2", "uiDesign3", "writing", "writing2", "writing3"],
   },
   { label: "Context", fields: ["contextShunt", "contextAdvanced"] },
-  {
-    label: "Thinking",
-    fields: ["thinkingSmall", "thinkingMedium", "thinkingLarge", "thinkingUiDesign"],
-  },
   {
     label: "Advisors",
     fields: ["advisorMode", "advisorLaunch", ...ADVISOR_FIELDS, "advisorLevel"],
@@ -650,9 +637,9 @@ const SECTION_LABEL_WIDTHS = SETTINGS_SECTIONS.map((section) =>
 const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
   intensity: "When delegation is worth considering.",
   preference: "Tie-break only; task fit decides the role first.",
-  small: "Bounded, planned, and verifiable execution.",
-  medium: "Planning, ambiguity, synthesis, and coordination.",
-  large: "Exceptional unblocker for persistent hard problems.",
+  small: "Bounded, planned, and verifiable execution. T edits thinking.",
+  medium: "Planning, ambiguity, synthesis, and coordination. T edits thinking.",
+  large: "Exceptional unblocker for persistent hard problems. T edits thinking.",
   visionEnabled:
     "Enter toggles standalone image analysis. Off keeps the list and lets Visual Design handle analysis.",
   design3dEnabled: "Enter toggles 3D work without removing the models.",
@@ -668,7 +655,8 @@ const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
   video: "Edit video in an editor or with code, check frames and export. T edits thinking.",
   video2: "Second model for video work. T edits thinking.",
   video3: "Third model for video work. T edits thinking.",
-  uiDesign: "Presentation edits and visual checks. Handles standalone analysis when Vision is off.",
+  uiDesign:
+    "Presentation edits and visual checks. Handles standalone analysis when Vision is off. T edits thinking.",
   uiDesign2: "Second presentation model. T edits thinking.",
   uiDesign3: "Third presentation model. T edits thinking.",
   writing: "Models the user chose for text other people read; public prose and microcopy only.",
@@ -677,14 +665,6 @@ const FIELD_DESCRIPTIONS: Record<DelegateField, string> = {
   contextShunt: "Off, observe, or enforce bounded context protection.",
   contextAdvanced:
     "Reader role, limits, and path patterns; each value can inherit from global defaults.",
-  thinkingSmall:
-    "Unset, one fixed level, or an inclusive range; levels come from the role's model.",
-  thinkingMedium:
-    "Unset, one fixed level, or an inclusive range; levels come from the role's model.",
-  thinkingLarge:
-    "Unset, one fixed level, or an inclusive range; levels come from the role's model.",
-  thinkingUiDesign:
-    "Unset, one fixed level, or an inclusive range; levels come from the role's model.",
   advisorMode:
     "On works independently of delegation; off disables advice; with-delegation preserves legacy behavior. Consultations may incur cost.",
   advisor:
@@ -992,6 +972,10 @@ function sameThinking(
 
 function thinkingSummary(policy: ThinkingPolicy): string {
   return "level" in policy ? policy.level : `${policy.min}..${policy.max}`;
+}
+/** A row's short text for its policy: the summary, or `auto` when the agent chooses at launch. */
+function thinkingText(policy: ThinkingPolicy | null | undefined): string {
+  return policy ? thinkingSummary(policy) : "auto";
 }
 
 export function sameSessionState(left: SessionDelegateState, right: SessionDelegateState): boolean {
@@ -1846,7 +1830,7 @@ export class DelegatePanel implements Component, Focusable {
   private renderFooter(width: number): string[] {
     const hint =
       this.mode.kind === "settings"
-        ? "↑↓ move · ←→ section · Enter edit · A apply · S save defaults · C continuity · Esc close"
+        ? "↑↓ move · ←→ section · Enter edit · t thinking · A apply · S save · C continuity · Esc close"
         : this.mode.kind === "global-write-confirm"
           ? "Y saves · Esc keeps editing"
           : this.mode.kind === "admission-confirm"
@@ -2037,14 +2021,13 @@ export class DelegatePanel implements Component, Focusable {
     field: DelegateField,
     effective: ReturnType<typeof resolveDelegateState>,
   ): string {
-    if (isThinkingField(field)) return this.thinkingValue(field);
     if (isEntryField(field)) {
       const current = this.entryList(field);
       const family = entryFamilyOf(field);
       const fromSession = isSpecialist(family)
         ? this.stagedSpecialistEntries(family)
         : this.stagedOverrides().roleEntries?.[family];
-      const level = current?.thinking ? ` · ${thinkingSummary(current.thinking)}` : "";
+      const level = current ? ` · ${thinkingText(current.thinking)}` : "";
       return `${current ? modelText(current) : "disabled"}${level}${fromSession ? SESSION_MARK : ""}`;
     }
     if (field === "visionEnabled" || field === "design3dEnabled" || field === "videoEnabled") {
@@ -2119,8 +2102,13 @@ export class DelegatePanel implements Component, Focusable {
     if (field === "launchCorrection")
       return `${this.draftLaunchCorrection === "block" ? "block · measurement" : "correct"}${this.stagedOverrides().launchCorrection === undefined ? "" : SESSION_MARK}`;
     if (field === "uiDesign")
-      return effective.uiDesign ? modelText(effective.uiDesign) : "disabled";
-    return rawModelText(effective[field], "not configured");
+      return effective.uiDesign
+        ? `${modelText(effective.uiDesign)} · ${this.thinkingLabel("uiDesign")}`
+        : "disabled";
+    const roleModel = effective[field];
+    return roleModel
+      ? `${modelText(roleModel)} · ${this.thinkingLabel(field)}`
+      : rawModelText(roleModel, "not configured");
   }
 
   /**
@@ -2337,18 +2325,48 @@ export class DelegatePanel implements Component, Focusable {
     return state.thinking?.[key];
   }
 
-  private thinkingValue(field: ThinkingField): string {
-    const key = THINKING_FIELD_KEYS[field];
-    const local = this.thinkingSetting(this.draft, key);
-    const policy = local === undefined ? this.thinkingSetting(this.global, key) : local;
-    return policy ? thinkingSummary(policy) : "unset";
+  /** The policy an owner runs now: the entry's own, or the session/inherited pair for a role. */
+  private thinkingPolicy(owner: ThinkingOwner): ThinkingPolicy | null | undefined {
+    if (isEntryField(owner)) return this.entryList(owner)?.thinking;
+    const local = this.thinkingSetting(this.draft, owner);
+    return local === undefined ? this.thinkingSetting(this.global, owner) : local;
+  }
+
+  /** The row text for an owner's thinking: the policy summary, or `auto` when there is none. */
+  private thinkingLabel(owner: ThinkingOwner): string {
+    return thinkingText(this.thinkingPolicy(owner));
+  }
+
+  /**
+   * Drops a policy the new model cannot honour. The reset lands in this session as `null`, so an
+   * incompatible global policy does not come back through inheritance.
+   */
+  private reconcileThinking(owner: ThinkingOwner): void {
+    const policy = this.thinkingPolicy(owner);
+    if (!policy) return;
+    const availability = this.thinkingAvailability(owner);
+    if (!("levels" in availability)) return;
+    const wanted = "level" in policy ? [policy.level] : [policy.min, policy.max];
+    const missing = wanted.filter((level) => !availability.levels.includes(level));
+    if (missing.length === 0) return;
+    this.setThinkingPolicy(owner, null);
+    this.message = {
+      kind: "info",
+      text: `${ROLE_LABELS[owner]} thinking reset to Auto: ${availability.model} does not support ${missing.join(", ")}.`,
+    };
+  }
+
+  /** After a model choice the same row's thinking opens next, with any stale policy already gone. */
+  private thinkingAfterModel(owner: ThinkingOwner): PanelMode {
+    this.reconcileThinking(owner);
+    return { kind: "thinking", field: owner, selected: this.thinkingSelection(owner) };
   }
 
   /** The selectable thinking levels come from the role's resolved model only. */
   private thinkingAvailability(
-    field: LevelField,
-  ): { levels: ThinkingLevelName[] } | { reason: string } {
-    const key = isEntryField(field) ? field : THINKING_FIELD_KEYS[field];
+    field: ThinkingOwner,
+  ): { levels: ThinkingLevelName[]; model: string } | { reason: string } {
+    const key = field;
     const state = resolveDelegateState(this.global, this.draft);
     if (!isEntryField(key) && this.modelSetting(this.draft, key) === null)
       return {
@@ -2372,14 +2390,14 @@ export class DelegatePanel implements Component, Focusable {
       };
     return {
       levels: getSupportedThinkingLevels(model).filter(isThinkingLevelName),
+      model: `${reference.provider}/${reference.model}`,
     };
   }
 
-  private thinkingChoices(field: LevelField): ThinkingChoice[] {
+  private thinkingChoices(field: ThinkingOwner): ThinkingChoice[] {
     const global = isEntryField(field)
       ? this.entryList(field, true)?.thinking
-      : this.thinkingSetting(this.global, THINKING_FIELD_KEYS[field]);
-    const availability = this.thinkingAvailability(field);
+      : this.thinkingSetting(this.global, field);
     return [
       {
         label: `${USE_GLOBAL_DEFAULT} (${global ? thinkingSummary(global) : "none"})`,
@@ -2389,24 +2407,20 @@ export class DelegatePanel implements Component, Focusable {
         action: "inherit",
       },
       {
-        label: UNSET_FOR_SESSION,
+        label: AUTO_FOR_SESSION,
         description: "Keep no thinking policy for this role in this session.",
         action: "unset",
       },
-      ...("levels" in availability
-        ? [
-            {
-              label: FIXED_LEVEL,
-              description: "Every launch of this role uses exactly one level.",
-              action: "fixed" as const,
-            },
-            {
-              label: RANGE_LEVELS,
-              description: "The main agent chooses inside an inclusive minimum and maximum.",
-              action: "range" as const,
-            },
-          ]
-        : []),
+      {
+        label: FIXED_LEVEL,
+        description: "Every launch of this role uses exactly one level.",
+        action: "fixed",
+      },
+      {
+        label: RANGE_LEVELS,
+        description: "The main agent chooses inside an inclusive minimum and maximum.",
+        action: "range",
+      },
     ];
   }
 
@@ -2438,7 +2452,7 @@ export class DelegatePanel implements Component, Focusable {
     budget: number,
     mode: Extract<PanelMode, { kind: "thinking-level" }>,
   ): string[] {
-    const header = wrapTextWithAnsi(
+    const prompt = wrapTextWithAnsi(
       this.theme.fg(
         "dim",
         mode.target === "fixed"
@@ -2449,25 +2463,28 @@ export class DelegatePanel implements Component, Focusable {
       ),
       width,
     );
-    const levels = this.availableThinkingLevels(mode);
-    if (levels.length === 0)
-      return [...header, truncateToWidth("No supported levels are available.", width, "")].slice(
-        0,
-        budget,
-      );
-    const blocks = levels.map((level, index) => [
-      selectedLine(this.theme, level, width, index === mode.selected),
-      ...wrapTextWithAnsi(
-        this.theme.fg(
-          "dim",
-          `  ${mode.target === "fixed" ? "fixed level" : mode.target === "min" ? "range minimum" : "range maximum"}`,
-        ),
-        width,
-      ),
-    ]);
+    const availability = this.thinkingAvailability(mode.field);
+    const selectable = this.availableThinkingLevels(mode);
+    const selectedLevel = selectable[mode.selected];
+    const reason =
+      "reason" in availability
+        ? wrapTextWithAnsi(this.theme.fg("warning", availability.reason), width)
+        : [];
+    const blocks = THINKING_LEVEL_NAMES.map((level) => {
+      if (selectable.includes(level))
+        return [selectedLine(this.theme, level, width, level === selectedLevel)];
+      const note =
+        "levels" in availability
+          ? availability.levels.includes(level)
+            ? "below the minimum"
+            : `not supported by ${availability.model}`
+          : "blocked";
+      return [this.theme.fg("dim", `  ${level}  ${note}`)];
+    });
+    const header = [...prompt, ...reason];
     const viewport = this.renderBlockViewport(
       blocks,
-      mode.selected,
+      selectedLevel ? selectable.indexOf(selectedLevel) : 0,
       width,
       Math.max(1, budget - header.length),
     );
@@ -2588,21 +2605,22 @@ export class DelegatePanel implements Component, Focusable {
         `global ${this.launchCorrection}`,
         `session ${this.originalOverrides.launchCorrection ?? "inherit"}`,
       ];
-    if (field === "uiDesign" || isAdvisorField(field)) {
+    if (isThinkingKey(field)) {
+      const globalPolicy = this.thinkingSetting(this.global, field);
+      const localPolicy = this.thinkingSetting(this.draft, field);
+      return [
+        `built-in ${field === "uiDesign" ? "disabled" : "not configured"}`,
+        `global ${rawModelText(this.modelSetting(this.global, field), "—")}`,
+        `session ${rawModelText(this.modelSetting(this.draft, field), "inherit")}`,
+        `thinking global ${globalPolicy ? thinkingSummary(globalPolicy) : "—"}`,
+        `thinking session ${localPolicy !== undefined ? (localPolicy ? thinkingSummary(localPolicy) : "unset") : "inherit"}`,
+      ];
+    }
+    if (isAdvisorField(field)) {
       return [
         "built-in disabled",
         `global ${rawModelText(this.modelSetting(this.global, field), "—")}`,
         `session ${rawModelText(this.modelSetting(this.draft, field), "inherit")}`,
-      ];
-    }
-    if (isThinkingField(field)) {
-      const key = THINKING_FIELD_KEYS[field];
-      const global = this.thinkingSetting(this.global, key);
-      const local = this.thinkingSetting(this.draft, key);
-      return [
-        "built-in unset",
-        `global ${global ? thinkingSummary(global) : "—"}`,
-        `session ${local !== undefined ? (local ? thinkingSummary(local) : "unset") : "inherit"}`,
       ];
     }
     if (isEntryField(field)) {
@@ -3590,7 +3608,7 @@ export class DelegatePanel implements Component, Focusable {
     else if (matchesKey(data, "right")) this.moveSection(1);
     else if (data.toLowerCase() === "t") {
       const field = this.settingsItems()[this.settingsIndex];
-      if (field && isEntryField(field) && this.entryList(field))
+      if (field && isThinkingOwner(field))
         this.mode = { kind: "thinking", field, selected: this.thinkingSelection(field) };
     } else if (data.toLowerCase() === "a") void this.applyDraft();
     // Save still asks for its own Y, so this key only opens the question.
@@ -3662,10 +3680,6 @@ export class DelegatePanel implements Component, Focusable {
       isEntryField(item)
     ) {
       this.openModelSelector(item);
-      return;
-    }
-    if (isThinkingField(item)) {
-      this.mode = { kind: "thinking", field: item, selected: this.thinkingSelection(item) };
       return;
     }
     if (item === "advisorLevel") {
@@ -3785,10 +3799,10 @@ export class DelegatePanel implements Component, Focusable {
     }
   }
 
-  private thinkingSelection(field: LevelField): number {
+  private thinkingSelection(field: ThinkingOwner): number {
     const policy = isEntryField(field)
       ? this.entryList(field)?.thinking
-      : this.thinkingSetting(this.draft, THINKING_FIELD_KEYS[field]);
+      : this.thinkingSetting(this.draft, field);
     if (policy === undefined) {
       if (!isEntryField(field)) return 0;
       const family = entryFamilyOf(field);
@@ -3840,14 +3854,11 @@ export class DelegatePanel implements Component, Focusable {
   }
 
   private thinkingLevelSelection(
-    field: LevelField,
+    field: ThinkingOwner,
     target: "fixed" | "min" | "max",
     minimum?: ThinkingLevelName,
   ): number {
-    const policy = isEntryField(field)
-      ? this.entryList(field)?.thinking
-      : (this.thinkingSetting(this.draft, THINKING_FIELD_KEYS[field]) ??
-        this.thinkingSetting(this.global, THINKING_FIELD_KEYS[field]));
+    const policy = this.thinkingPolicy(field);
     const levels = this.availableThinkingLevels({
       kind: "thinking-level",
       field,
@@ -3917,7 +3928,7 @@ export class DelegatePanel implements Component, Focusable {
     this.mode = { kind: "settings" };
   }
 
-  private setThinkingPolicy(field: LevelField, policy: ThinkingPolicy | null | undefined): void {
+  private setThinkingPolicy(field: ThinkingOwner, policy: ThinkingPolicy | null | undefined): void {
     if (isEntryField(field)) {
       const family = entryFamilyOf(field);
       const entries = structuredClone(this.entriesFor(family));
@@ -3929,7 +3940,7 @@ export class DelegatePanel implements Component, Focusable {
       this.stageEntries(family, entries);
       return;
     }
-    const key = THINKING_FIELD_KEYS[field];
+    const key = field;
     const thinking: SessionThinkingSettings = { ...(this.draft.thinking ?? {}) };
     if (policy === undefined) delete thinking[key];
     else thinking[key] = policy;
@@ -4376,13 +4387,17 @@ export class DelegatePanel implements Component, Focusable {
           kind: "info",
           text: `${blind} Analysis of images will not use ${blind.includes(",") ? "them" : "it"}, only presentation edits.`,
         };
-      this.mode = { kind: "settings" };
+      this.mode = choice.kind === "model" ? this.thinkingAfterModel(field) : { kind: "settings" };
       return;
     }
     if (choice.kind === "global") delete this.draft[field];
     else if (choice.kind === "disabled") {
       this.draft[field] = null;
-    } else if (choice.kind === "model") this.draft[field] = { ...choice.reference };
+    } else if (choice.kind === "model") {
+      this.draft[field] = { ...choice.reference };
+      this.mode = this.thinkingAfterModel(field);
+      return;
+    }
     this.mode = { kind: "settings" };
   }
 
@@ -4946,11 +4961,9 @@ export class DelegatePanel implements Component, Focusable {
     }
     if (effective.advisorMode !== globalOnly.advisorMode) keys.push(FIELD_LABELS.advisorMode);
     if (effective.advisorLaunch !== globalOnly.advisorLaunch) keys.push(FIELD_LABELS.advisorLaunch);
-    for (const field of THINKING_FIELDS) {
-      const key = THINKING_FIELD_KEYS[field];
+    for (const key of ["small", "medium", "large", "uiDesign"] as const)
       if (!sameThinkingPolicy(effective.thinking[key], globalOnly.thinking[key]))
-        keys.push(FIELD_LABELS[field]);
-    }
+        keys.push(THINKING_LABELS[key]);
     if (
       JSON.stringify(shuntShape(effective.contextShunt)) !==
       JSON.stringify(shuntShape(globalOnly.contextShunt))
